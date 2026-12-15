@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
@@ -227,7 +226,6 @@ def test_governance_policy_requires_owner_admin_and_is_versioned(tmp_path):
 
 def test_terraform_drift_scan_uses_refresh_only_and_never_applies(tmp_path, monkeypatch):
     import json
-    from pathlib import Path
     from types import SimpleNamespace
     from app.executor import TerraformExecutor
 

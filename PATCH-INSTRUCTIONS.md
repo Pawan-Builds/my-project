@@ -1,9 +1,9 @@
 # BYOC incremental release instructions
 
-The current release is **v0.18.0 — Continuous Compliance Monitoring & Security Posture**. Apply it as an additive overlay to your tested v0.17.0 `Startup.v2/startupV2` repository.
+The current hotfix is **v0.23.1 — CI/CD reliability** on top of v0.23.0.
 
-Follow [`PATCH-INSTRUCTIONS-v0.18.0.md`](PATCH-INSTRUCTIONS-v0.18.0.md) for backup, migration 0007, test, dashboard build and rollout steps. Review [`PRODUCTION_READINESS-v0.18.0.md`](PRODUCTION_READINESS-v0.18.0.md) before enabling scheduled scans for customer production environments.
+Follow [`PATCH-INSTRUCTIONS-v0.23.1.md`](PATCH-INSTRUCTIONS-v0.23.1.md) to apply the additive CI/dashboard corrections and rerun the complete GitHub Actions workflows. Review [`BUILD_STATUS-v0.23.1.md`](BUILD_STATUS-v0.23.1.md) for the tests actually run and the checks still required.
 
-Do not replace the project directory, overwrite `.env`, reset PostgreSQL, remove Docker volumes, or delete customer Terraform state. The feature uses read-only Terraform refresh-only drift checks and metadata-only posture controls; it never runs automatic remediation.
+This patch has no database migration and does not replace `.env`, credentials, customer data, Docker volumes or Terraform state. Do not relax lint rules or bypass downstream image-publishing dependencies.
 
 Historical release instructions remain in the versioned patch notes.

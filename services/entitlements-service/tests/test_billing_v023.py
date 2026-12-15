@@ -3,16 +3,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from decimal import Decimal
 from types import SimpleNamespace
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.billing import PLAN_CATALOG, financial_year, plans_payload, pricing_summary, tax_breakdown
-from app.db import BillingInvoice, BillingOrder, OrganizationEntitlement
+from app.db import BillingInvoice, BillingOrder
 from app.main import create_app
 from platform_common.auth import get_current_user
 

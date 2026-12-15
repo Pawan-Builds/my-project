@@ -9,7 +9,7 @@ from platform_common.auth import get_current_user
 from sqlalchemy import select
 
 from app.config import Settings
-from app.db import PipelineConfig, PipelinePreviewEventOutbox, PipelineRun, RegistryConnection, utc_now
+from app.db import PipelineConfig, PipelinePreviewEventOutbox, PipelineRun, utc_now
 from app.main import create_app
 from app.archive import UnsafeArchiveError, extract_github_tarball
 from app.security import SecretCipher, sanitize_log_line
@@ -327,7 +327,6 @@ def test_registry_secret_is_encrypted_and_never_returned():
         )
         assert response.status_code == 201, response.text
         assert "password" not in response.json()
-        rows = app.state.test_db_rows if hasattr(app.state, "test_db_rows") else None
         listed = client.get("/v1/organizations/org_acme/registries").json()["items"]
         assert listed[0]["secret_configured"] is True
         assert "do-not-return-this" not in str(listed)

@@ -242,7 +242,6 @@ def _build_overview(db: Session, org_id: str, today: date) -> dict:
     spend_provider_currency: dict[tuple[str, str], Decimal] = {}
     day_totals: dict[tuple[str, str, date], Decimal] = {}
     service_totals: dict[tuple[str, str, str], Decimal] = {}
-    service_currency_totals: dict[tuple[str, str, str], Decimal] = {}
     for row in observations:
         amount = Decimal(row.total_amount)
         spend_currency[row.currency] = spend_currency.get(row.currency, Decimal("0")) + amount

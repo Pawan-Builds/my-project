@@ -1,0 +1,11 @@
+BYOC v0.23.1 patch manifest
+
+Base release: v0.23.0
+Source commit: d7a46937d02af994940201bc903231d334c5b6d3
+Patch type: additive CI/dashboard hotfix
+Database migrations: none
+Environment variable changes: none
+Customer secrets/data/state: not included
+
+The patch contains the paths listed in PATCH-FILES-v0.23.1.txt.
+Validation boundary: see BUILD_STATUS-v0.23.1.md.

@@ -7,7 +7,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import BytesIO
-from typing import Any, NoReturn
+from typing import Any
 
 
 @dataclass(frozen=True)

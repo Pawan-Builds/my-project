@@ -3,8 +3,8 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from sqlalchemy import Boolean, DateTime, Integer, JSON, Numeric, String, Text, UniqueConstraint, Index, create_engine, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy import Boolean, DateTime, Integer, JSON, Numeric, String, UniqueConstraint, Index, create_engine, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
 class Base(DeclarativeBase):
@@ -69,7 +69,6 @@ def entitlement_payload(row: OrganizationEntitlement) -> dict:
         active = False
 
     plan = row.plan_name.lower()
-    enterprise = plan == "enterprise"
     return {
         "org_id": row.org_id,
         "plan": row.plan_name,

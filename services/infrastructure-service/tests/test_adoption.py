@@ -18,7 +18,6 @@ from app.adoption import (
 from app.schemas import AdoptionBundleCreate
 from app.config import Settings
 from app.db import (
-    InfrastructureAdoptionBundle, InfrastructureAdoptionResource,
     Base, InfrastructureConnection, InventoryResource, apply_migrations, build_engine, utc_now,
 )
 from app.main import create_app
@@ -345,7 +344,7 @@ def test_adoption_bundle_can_be_deleted_without_touching_customer_inventory():
         assert deleted.status_code == 204
         assert client.get(f"{path}/bundles/{bundle_id}").status_code == 404
         assert client.get(f"/v1/organizations/org-1/infrastructure/inventory/{inventory_id}").status_code == 200
-        audit = client.get(f"/v1/organizations/org-1/infrastructure/audit").json()["items"]
+        audit = client.get("/v1/organizations/org-1/infrastructure/audit").json()["items"]
         assert any(item["event_type"] == "infrastructure.adoption_bundle.deleted" for item in audit)
 
 

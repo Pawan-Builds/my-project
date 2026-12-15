@@ -24,7 +24,7 @@ from app.adoption import (
     map_aws_import, resource_fingerprint, sha256_hex,
 )
 from app.db import (
-    Base, DiscoveryAgent, DiscoveryRun, InfrastructureAuditEvent,
+    DiscoveryAgent, DiscoveryRun, InfrastructureAuditEvent,
     InfrastructureAdoptionBundle, InfrastructureAdoptionResource,
     InfrastructureConnection, InventoryResource, apply_migrations,
     build_engine, utc_iso, utc_now,
@@ -532,7 +532,8 @@ def create_app(
         )
         db.add(run)
         _audit(db, org_id, "discovery.queued", "Queued read-only local infrastructure discovery", actor_sub=user["sub"], resource_id=run.id, details={"agent_id": agent_id})
-        db.commit(); db.refresh(run)
+        db.commit()
+        db.refresh(run)
         return {"run": _run_payload(run), "reused": False}
 
     @app.post("/v1/agents/jobs/claim")
@@ -649,9 +650,12 @@ def create_app(
     ) -> dict[str, Any]:
         require_access(org_id, user)
         query = select(InventoryResource).where(InventoryResource.organization_id == org_id)
-        if provider: query = query.where(InventoryResource.provider == provider)
-        if resource_type: query = query.where(InventoryResource.resource_type == resource_type)
-        if inventory_status: query = query.where(InventoryResource.inventory_status == inventory_status)
+        if provider:
+            query = query.where(InventoryResource.provider == provider)
+        if resource_type:
+            query = query.where(InventoryResource.resource_type == resource_type)
+        if inventory_status:
+            query = query.where(InventoryResource.inventory_status == inventory_status)
         rows = db.scalars(query.order_by(InventoryResource.last_seen_at.desc()).offset(offset).limit(limit)).all()
         return {"items": [_inventory_payload(row) for row in rows], "limit": limit, "offset": offset}
 

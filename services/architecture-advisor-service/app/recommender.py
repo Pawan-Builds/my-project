@@ -38,7 +38,6 @@ def recommend(payload: RecommendationRequest) -> dict:
     """Deterministic rules-first recommendation. AI may explain, never bypass validation."""
     provider = payload.cloud_provider
     user_count = payload.expected_monthly_users
-    production = payload.environment == "production"
     high_availability = payload.needs_high_availability
 
     candidates = [

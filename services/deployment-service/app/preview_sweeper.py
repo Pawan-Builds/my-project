@@ -5,7 +5,6 @@ import os
 import signal
 import time
 import uuid
-from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker

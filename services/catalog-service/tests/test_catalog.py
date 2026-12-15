@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-from app.catalog import CATALOG, CATALOG_VERSION, get_catalog_item, list_catalog
+from app.catalog import CATALOG, CATALOG_VERSION, get_catalog_item
 from app.main import app
 
 client = TestClient(app)

@@ -28,7 +28,7 @@ from app.crypto import ArtifactCipher
 from app.audit_integrity import GENESIS_HASH, append_audit_event, verify_audit_chain
 from app.db import (
     CloudTarget, AuditChainHead, ProvisioningAuditEvent, ProvisioningDelivery, ProvisioningJob, ProvisioningPlan,
-    ProvisioningStack, ProvisioningAuditEvent, GovernancePolicy, DriftAssessment, GovernanceFinding, RemediationProposal,
+    ProvisioningStack, GovernancePolicy, DriftAssessment, GovernanceFinding, RemediationProposal,
     ComplianceMonitor, ComplianceAssessment, ComplianceFinding,
     apply_migrations, as_utc, build_engine, utc_now,
 )
@@ -39,7 +39,7 @@ from app.compliance import RULE_CATALOG
 from app.schemas import (CustomerDeliveryStatus, GitHubPullRequestCreate, PlanApprove, StackCreate, TargetCreate,
                          GovernancePolicyUpdate, DriftScanCreate, RemediationProposalCreate, RemediationProposalDecision,
                          ComplianceMonitorCreate, ComplianceMonitorUpdate, ComplianceAssessmentCreate)
-from app.security import hash_lease, remote_entitlement_checker, remote_membership_checker, require_feature, request_fingerprint, safe_error
+from app.security import hash_lease, remote_entitlement_checker, remote_membership_checker, request_fingerprint, safe_error
 
 MembershipChecker = Callable[[str, str], dict[str, Any] | None]
 EntitlementChecker = Callable[[str], dict[str, Any]]

@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from platform_common.auth import get_current_user
 from app.config import Settings
-from app.db import Deployment, DeploymentTarget, PreviewEnvironment, build_engine, utc_now
+from app.db import Deployment, PreviewEnvironment, utc_now
 from app.main import create_app
 
 
@@ -205,7 +205,7 @@ def test_lease_expiry_during_apply_requires_reconciliation_not_automatic_replay(
         plan = agent_post(client, token, f"/v1/agent/jobs/{job['id']}/plan", lease=plan_claim["lease_token"], body={"succeeded": True, "output": "ok"}).json()
         approved = client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/approve", json={"plan_hash": plan["plan_hash"]})
         assert approved.status_code == 200
-        claim = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        agent_post(client, token, "/v1/agent/jobs/claim")
         # Expire the lease in the test database to simulate a lost agent during apply.
         db = app.state.session_local()
         row = db.get(Deployment, job["id"])

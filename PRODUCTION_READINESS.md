@@ -1,3 +1,13 @@
+# BYOC production readiness
+
+## v0.23.1 CI hotfix status
+
+This patch is not a production certification. It addresses the supplied CI failure set and passed 291 targeted Python tests plus dashboard route validation. A fresh Ruff run, dashboard lint/production build, Docker/Compose validation, Terraform validation, and a complete GitHub Actions rerun remain required before merge/release promotion. Confirm that downstream images are actually built and published.
+
+See `BUILD_STATUS-v0.23.1.md` and `PATCH-INSTRUCTIONS-v0.23.1.md`.
+
+---
+
 # Production readiness — BYOC Platform v0.14.0
 
 v0.14.0 adds FinOps visibility and budgets. Passing the local automated suite is necessary but is not a production certification.

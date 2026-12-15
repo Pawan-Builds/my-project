@@ -7,7 +7,6 @@ import re
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from app.db import CloudTarget, ProvisioningStack
 from app.executor import TEMPLATES

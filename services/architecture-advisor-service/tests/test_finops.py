@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import Decimal
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app

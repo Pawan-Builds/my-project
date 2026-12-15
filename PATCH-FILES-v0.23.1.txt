@@ -1,0 +1,50 @@
+BYOC Platform v0.23.1 incremental hotfix
+Base: v0.23.0
+Archive root: repository root
+Extract in place; do not replace the repository.
+
+.github/workflows/organization-service.yml
+BUILD_STATUS-v0.23.1.md
+BUILD_STATUS.md
+CHANGELOG-v0.23.1.md
+CHANGELOG.md
+PATCH-INSTRUCTIONS-v0.23.1.md
+PATCH-INSTRUCTIONS.md
+PRODUCTION_READINESS.md
+README.md
+services/architecture-advisor-service/app/finops.py
+services/architecture-advisor-service/app/main.py
+services/architecture-advisor-service/app/recommender.py
+services/architecture-advisor-service/tests/test_architecture_studio.py
+services/architecture-advisor-service/tests/test_finops.py
+services/catalog-service/tests/test_catalog.py
+services/deployment-service/app/adapters.py
+services/deployment-service/app/agent.py
+services/deployment-service/app/main.py
+services/deployment-service/app/preview_sweeper.py
+services/deployment-service/app/schemas.py
+services/deployment-service/tests/test_deployment_service.py
+services/entitlements-service/app/billing.py
+services/entitlements-service/app/db.py
+services/entitlements-service/app/main.py
+services/entitlements-service/app/metering.py
+services/entitlements-service/tests/test_billing_v023.py
+services/github-integration-service/app/main.py
+services/github-integration-service/app/tests/test_github_integration.py
+services/github-integration-service/tests/test_github_integration.py
+services/infrastructure-service/app/adoption.py
+services/infrastructure-service/app/agent.py
+services/infrastructure-service/app/main.py
+services/infrastructure-service/app/providers/aws.py
+services/infrastructure-service/app/providers/gcp.py
+services/infrastructure-service/tests/test_adoption.py
+services/infrastructure-service/tests/test_infrastructure_service.py
+services/pipeline-service/app/executor.py
+services/pipeline-service/app/main.py
+services/pipeline-service/tests/test_pipeline.py
+services/provisioning-service/app/audit_integrity.py
+services/provisioning-service/app/delivery.py
+services/provisioning-service/app/executor.py
+services/provisioning-service/app/main.py
+services/provisioning-service/tests/test_governance.py
+web/dashboard/app/console/build/page.tsx

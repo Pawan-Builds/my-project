@@ -288,7 +288,8 @@ def test_aws_provider_assumes_customer_role_with_connection_external_id(monkeypa
     class FakeSession:
         def __init__(self, assumed=False): self.assumed = assumed
         def client(self, service, **_kwargs):
-            if service == "sts": return FakeStsAssumed() if self.assumed else FakeStsBase()
+            if service == "sts":
+                return FakeStsAssumed() if self.assumed else FakeStsBase()
             return {"ec2": FakeEc2(), "rds": FakeRds(), "eks": FakeEks(), "ecs": FakeEcs(), "s3": FakeS3()}[service]
 
     def fake_session(**kwargs):
@@ -454,11 +455,14 @@ def test_azure_resource_graph_uses_skip_token_pagination(monkeypatch):
                 "resourceGroup": "rg", "subscriptionId": request.subscriptions[0], "tags": {},
             }])
 
-    azure_pkg = types.ModuleType("azure"); azure_pkg.__path__ = []
+    azure_pkg = types.ModuleType("azure")
+    azure_pkg.__path__ = []
     identity_pkg = types.ModuleType("azure.identity")
     identity_pkg.DefaultAzureCredential = FakeDefaultAzureCredential
-    mgmt_pkg = types.ModuleType("azure.mgmt"); mgmt_pkg.__path__ = []
-    rg_pkg = types.ModuleType("azure.mgmt.resourcegraph"); rg_pkg.ResourceGraphClient = FakeClient
+    mgmt_pkg = types.ModuleType("azure.mgmt")
+    mgmt_pkg.__path__ = []
+    rg_pkg = types.ModuleType("azure.mgmt.resourcegraph")
+    rg_pkg.ResourceGraphClient = FakeClient
     rg_models = types.ModuleType("azure.mgmt.resourcegraph.models")
     rg_models.QueryRequest = FakeQueryRequest
     rg_models.QueryRequestOptions = FakeQueryRequestOptions

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Literal
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 RuntimeType = Literal["docker_compose", "kubernetes", "helm"]

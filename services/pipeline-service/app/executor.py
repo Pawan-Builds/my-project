@@ -195,7 +195,6 @@ class BuildKitExecutor:
             config_path = docker_config / "config.json"
             config_path.write_text(json.dumps(config), encoding="utf-8")
             os.chmod(config_path, 0o600)
-            metadata_path = temp_path / "build-metadata.json"
             env = os.environ.copy()
             env["DOCKER_CONFIG"] = str(docker_config)
             env["BYOC_BUILD_CONTEXT"] = str(context_dir)

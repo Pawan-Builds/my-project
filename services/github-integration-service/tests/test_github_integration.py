@@ -203,7 +203,7 @@ def test_oauth_user_must_have_access_to_the_setup_installation():
     try:
         install = client.post("/v1/organizations/org_acme/github/install-url").json()
         state = parse_qs(urlparse(install["install_url"]).query)["state"][0]
-        setup = client.get(
+        client.get(
             "/v1/github/setup-callback",
             params={"state": state, "installation_id": "9876", "setup_action": "install"},
             follow_redirects=False,

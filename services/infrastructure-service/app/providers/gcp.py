@@ -18,7 +18,6 @@ def discover(connection: dict[str, Any], *, max_resources: int = 10000) -> list[
         raise GcpDiscoveryError("gcp_connection_incomplete", "GCP project ID is required")
     try:
         import google.auth
-        from google.api_core.exceptions import Forbidden, PermissionDenied, Unauthorized
         from google.cloud import asset_v1
         credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
         client = asset_v1.AssetServiceClient(credentials=credentials)

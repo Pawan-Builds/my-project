@@ -297,7 +297,7 @@ def create_app(
         ))
         if config is None or not config.enabled:
             raise HTTPException(status_code=409, detail="Configure and enable this repository's pipeline first")
-        repository = verify_selected_repository(org_id, repository_id)
+        verify_selected_repository(org_id, repository_id)
         branch = payload.branch or config.default_branch
         if branch not in (config.branch_allowlist_json or [config.default_branch]):
             raise HTTPException(status_code=422, detail="The requested branch is not included in this pipeline's allowlist")

@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 from datetime import timedelta, timezone
 from typing import Any, Callable
 
-import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -20,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from platform_common.auth import get_current_user
 from app.config import Settings
-from app.db import Base, Deployment, DeploymentEvent, DeploymentTarget, DeploymentTargetEvent, PreviewEnvironment, apply_migrations, build_engine, utc_iso, utc_now
+from app.db import Deployment, DeploymentEvent, DeploymentTarget, DeploymentTargetEvent, PreviewEnvironment, apply_migrations, build_engine, utc_iso, utc_now
 from app.schemas import (
     AgentEnroll, ApprovalInput, DeployResult, DeploymentCreate, HeartbeatInput,
     PlanResult, PreviewCloseInput, RuntimeConfigValidator, TargetCreate,

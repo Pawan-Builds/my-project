@@ -47,7 +47,8 @@ def _json_lines(text: str) -> list[dict[str, Any]]:
     for line in text.splitlines():
         try:
             value = json.loads(line)
-            if isinstance(value, dict): values.append(value)
+            if isinstance(value, dict):
+                values.append(value)
         except json.JSONDecodeError:
             continue
     return values
@@ -80,7 +81,8 @@ def collect_inventory(agent_type: str) -> tuple[list[dict[str, Any]], list[str]]
             if code == 0:
                 for row in _json_lines(output)[:1000]:
                     container_id = str(row.get("ID") or "")
-                    if not container_id: continue
+                    if not container_id:
+                        continue
                     items.append({
                         "provider": "docker", "resource_type": "docker.container", "resource_id": f"docker://{host_id}/container/{container_id}",
                         "name": str(row.get("Names") or container_id), "lifecycle_state": str(row.get("State") or "unknown"),
@@ -187,7 +189,8 @@ class InfrastructureAgent:
 
     def request(self, method: str, path: str, *, lease: str | None = None, body: dict | None = None) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.token}"}
-        if lease: headers["X-Discovery-Lease"] = lease
+        if lease:
+            headers["X-Discovery-Lease"] = lease
         response = self.client.request(method, f"{self.base_url}{path}", headers=headers, json=body)
         if response.status_code >= 400:
             raise RuntimeError(f"Discovery control-plane request failed ({response.status_code})")

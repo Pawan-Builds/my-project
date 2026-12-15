@@ -545,7 +545,8 @@ class TerraformExecutor:
     def _azure_environment(self, target: CloudTarget, credentials: AzureWorkloadCredentials, workdir: Path) -> dict[str, str]:
         home = workdir / ".home"
         tmp = workdir / ".tmp"
-        home.mkdir(mode=0o700); tmp.mkdir(mode=0o700)
+        home.mkdir(mode=0o700)
+        tmp.mkdir(mode=0o700)
         # Azure CLI auth must see the developer's logged-in az profile. Workload
         # identity jobs keep an isolated HOME and only read the projected token file.
         effective_home = os.path.expanduser("~") if self.settings.azure_auth_mode == "azure_cli" else str(home)
@@ -728,7 +729,8 @@ class TerraformExecutor:
     def _gcp_environment(self, target: CloudTarget, credentials: GCPWorkloadCredentials, workdir: Path) -> dict[str, str]:
         home = workdir / ".home"
         tmp = workdir / ".tmp"
-        home.mkdir(mode=0o700); tmp.mkdir(mode=0o700)
+        home.mkdir(mode=0o700)
+        tmp.mkdir(mode=0o700)
         env = {
             "PATH": os.getenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
             "HOME": str(home), "TMPDIR": str(tmp), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",

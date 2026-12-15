@@ -20,7 +20,10 @@ jobs:
           cache-dependency-path: services/organization-service/requirements*.txt
       - run: pip install -r services/organization-service/requirements-dev.txt packages/platform-common
       - run: ruff check services/organization-service packages/platform-common
-      - run: pytest -q packages/platform-common/tests services/organization-service/tests
+      - name: Test organization service and shared platform package
+        env:
+          PYTHONPATH: services/organization-service:packages/platform-common
+        run: pytest -q packages/platform-common/tests services/organization-service/tests
   container:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

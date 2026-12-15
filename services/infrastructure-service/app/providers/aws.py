@@ -79,27 +79,36 @@ def discover(connection: dict[str, Any], *, max_resources: int = 10000) -> list[
                             next((t.get("Value") for t in item.get("Tags", []) if t.get("Key") == "Name"), item.get("InstanceId", "EC2 instance")),
                             region=region, lifecycle_state=item.get("State", {}).get("Name"), tags=_tags(item.get("Tags")),
                             metadata={"instance_type": item.get("InstanceType"), "vpc_id": item.get("VpcId"), "subnet_id": item.get("SubnetId"), "has_internal_address": bool(item.get("PrivateIpAddress")), "launch_time": str(item.get("LaunchTime", ""))}))
-                        if len(found) >= max_resources: break
-                    if len(found) >= max_resources: break
-                if len(found) >= max_resources: break
+                        if len(found) >= max_resources:
+                            break
+                    if len(found) >= max_resources:
+                        break
+                if len(found) >= max_resources:
+                    break
             if len(found) < max_resources:
                 for page in ec2.get_paginator("describe_vpcs").paginate():
                     for item in page.get("Vpcs", []):
                         found.append(resource("aws", "ec2.vpc", item["VpcId"], item.get("Tags", [{}])[0].get("Value") if item.get("Tags") else item["VpcId"], region=region, lifecycle_state=item.get("State"), tags=_tags(item.get("Tags")), metadata={"cidr_block": item.get("CidrBlock"), "is_default": item.get("IsDefault")}))
-                        if len(found) >= max_resources: break
-                    if len(found) >= max_resources: break
+                        if len(found) >= max_resources:
+                            break
+                    if len(found) >= max_resources:
+                        break
             if len(found) < max_resources:
                 for page in ec2.get_paginator("describe_subnets").paginate():
                     for item in page.get("Subnets", []):
                         found.append(resource("aws", "ec2.subnet", item["SubnetId"], item["SubnetId"], region=region, lifecycle_state="available", tags=_tags(item.get("Tags")), metadata={"vpc_id": item.get("VpcId"), "availability_zone": item.get("AvailabilityZone"), "available_ip_count": item.get("AvailableIpAddressCount")}))
-                        if len(found) >= max_resources: break
-                    if len(found) >= max_resources: break
+                        if len(found) >= max_resources:
+                            break
+                    if len(found) >= max_resources:
+                        break
             if len(found) < max_resources:
                 for page in ec2.get_paginator("describe_security_groups").paginate():
                     for item in page.get("SecurityGroups", []):
                         found.append(resource("aws", "ec2.security_group", item["GroupId"], item.get("GroupName", item["GroupId"]), region=region, lifecycle_state="present", tags=_tags(item.get("Tags")), metadata={"vpc_id": item.get("VpcId"), "description": item.get("Description")}))
-                        if len(found) >= max_resources: break
-                    if len(found) >= max_resources: break
+                        if len(found) >= max_resources:
+                            break
+                    if len(found) >= max_resources:
+                        break
         except Exception as exc:
             # Partial discovery is allowed only for a region that explicitly denies one service API.
             code = getattr(exc, "response", {}).get("Error", {}).get("Code", "aws_region_discovery_failed")
@@ -115,8 +124,10 @@ def discover(connection: dict[str, Any], *, max_resources: int = 10000) -> list[
                     for item in page.get("DBInstances", []):
                         arn = item.get("DBInstanceArn") or item.get("DBInstanceIdentifier", "unknown")
                         found.append(resource("aws", "rds.db_instance", arn, item.get("DBInstanceIdentifier", arn), region=region, lifecycle_state=item.get("DBInstanceStatus"), metadata={"engine": item.get("Engine"), "engine_version": item.get("EngineVersion"), "instance_class": item.get("DBInstanceClass"), "multi_az": item.get("MultiAZ"), "publicly_accessible": item.get("PubliclyAccessible")}))
-                        if len(found) >= max_resources: break
-                    if len(found) >= max_resources: break
+                        if len(found) >= max_resources:
+                            break
+                    if len(found) >= max_resources:
+                        break
             except Exception as exc:
                 code = getattr(exc, "response", {}).get("Error", {}).get("Code", "rds_discovery_failed")
                 if code in {"AccessDenied", "AccessDeniedException"}:
@@ -129,14 +140,17 @@ def discover(connection: dict[str, Any], *, max_resources: int = 10000) -> list[
                 token = None
                 while len(found) < max_resources:
                     args = {"maxResults": 100}
-                    if token: args["nextToken"] = token
+                    if token:
+                        args["nextToken"] = token
                     response = eks.list_clusters(**args)
                     for name in response.get("clusters", []):
                         info = eks.describe_cluster(name=name).get("cluster", {})
                         found.append(resource("aws", "eks.cluster", info.get("arn", name), name, region=region, lifecycle_state=info.get("status"), tags=info.get("tags", {}), metadata={"version": info.get("version"), "platform_version": info.get("platformVersion"), "endpoint_present": bool(info.get("endpoint"))}))
-                        if len(found) >= max_resources: break
+                        if len(found) >= max_resources:
+                            break
                     token = response.get("nextToken")
-                    if not token: break
+                    if not token:
+                        break
             except Exception as exc:
                 code = getattr(exc, "response", {}).get("Error", {}).get("Code", "eks_discovery_failed")
                 if code in {"AccessDenied", "AccessDeniedException"}:
@@ -157,8 +171,10 @@ def discover(connection: dict[str, Any], *, max_resources: int = 10000) -> list[
                     for item in described:
                         arn = item.get("clusterArn") or item.get("clusterName", "unknown")
                         found.append(resource("aws", "ecs.cluster", arn, item.get("clusterName", arn), region=region, lifecycle_state=item.get("status"), metadata={"running_tasks": item.get("runningTasksCount"), "services": item.get("activeServicesCount"), "registered_instances": item.get("registeredContainerInstancesCount")}))
-                        if len(found) >= max_resources: break
-                    if len(found) >= max_resources: break
+                        if len(found) >= max_resources:
+                            break
+                    if len(found) >= max_resources:
+                        break
             except Exception as exc:
                 code = getattr(exc, "response", {}).get("Error", {}).get("Code", "ecs_discovery_failed")
                 if code in {"AccessDenied", "AccessDeniedException"}:
@@ -177,8 +193,10 @@ def discover(connection: dict[str, Any], *, max_resources: int = 10000) -> list[
                     except Exception:
                         loc = "unknown"
                     found.append(resource("aws", "s3.bucket", f"arn:aws:s3:::{name}", name, region=loc, lifecycle_state="present", metadata={"creation_date": str(bucket.get("CreationDate", ""))}))
-                    if len(found) >= max_resources: break
-                if len(found) >= max_resources: break
+                    if len(found) >= max_resources:
+                        break
+                if len(found) >= max_resources:
+                    break
         except Exception as exc:
             code = getattr(exc, "response", {}).get("Error", {}).get("Code", "s3_discovery_failed")
             if code in {"AccessDenied", "AccessDeniedException", "AllAccessDisabled"}:

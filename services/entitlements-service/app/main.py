@@ -5,10 +5,9 @@ import hmac
 import json
 import os
 import re
-import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from html import escape as html_escape
 from typing import Callable, Literal
@@ -38,7 +37,7 @@ from app.db import (
     seed_demo_org,
 )
 from app.billing import (
-    PLAN_CATALOG, LEGACY_PLAN_MAP, GSTIN_RE, STATE_CODE_RE,
+    PLAN_CATALOG, LEGACY_PLAN_MAP, STATE_CODE_RE,
     add_months, build_invoice_snapshot, canonical_plan, financial_year,
     plans_payload, pricing_summary, tax_breakdown, valid_gstin,
 )
