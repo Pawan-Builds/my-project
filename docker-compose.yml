@@ -1,0 +1,644 @@
+name: byoc-platform-local
+services:
+  postgres:
+    networks:
+      default: {}
+      provisioning_runtime:
+        aliases:
+          - provisioning-postgres
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-byoc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-byoc_platform}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/local/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-byoc} -d ${POSTGRES_DB:-byoc_platform}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  keycloak:
+    networks:
+      default: {}
+      provisioning_runtime:
+        aliases:
+          - provisioning-keycloak
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--http-port=8080", "--hostname=http://localhost:8088", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-local-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-local-admin-change-me}
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "${KEYCLOAK_PORT:-8088}:8080"
+    volumes:
+      - ./infra/local/keycloak/byoc-local-realm.json:/opt/keycloak/data/import/byoc-local-realm.json:ro
+      - keycloak_data:/opt/keycloak/data
+
+  infrastructure-service:
+    build:
+      context: .
+      dockerfile: services/infrastructure-service/Dockerfile
+    environment:
+      SERVICE_NAME: infrastructure-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/infrastructure
+      APP_ENV: ${APP_ENV:-development}
+      INFRA_AUTO_CREATE_SCHEMA: ${INFRA_AUTO_CREATE_SCHEMA:-}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      INFRA_WORKER_SERVICE_KEY: ${INFRA_WORKER_SERVICE_KEY:-local-only-infra-worker-key-change-me}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8088/realms/byoc-local}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-http://keycloak:8080/realms/byoc-local/protocol/openid-connect/certs}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-byoc-dashboard}
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      INFRA_AGENT_TOKEN_PEPPER: ${INFRA_AGENT_TOKEN_PEPPER:-local-only-infra-agent-pepper-change-me}
+      INFRA_AGENT_POLL_SECONDS: ${INFRA_AGENT_POLL_SECONDS:-5}
+      INFRA_AGENT_ENROLLMENT_TTL_SECONDS: ${INFRA_AGENT_ENROLLMENT_TTL_SECONDS:-1800}
+      INFRA_WORKER_POLL_SECONDS: ${INFRA_WORKER_POLL_SECONDS:-3}
+      INFRA_WORKER_LEASE_SECONDS: ${INFRA_WORKER_LEASE_SECONDS:-900}
+      INFRA_WORKER_CONCURRENCY: ${INFRA_WORKER_CONCURRENCY:-2}
+      INFRA_MAX_RESOURCES_PER_RUN: ${INFRA_MAX_RESOURCES_PER_RUN:-10000}
+      INFRA_MAX_REGIONS_PER_CONNECTION: ${INFRA_MAX_REGIONS_PER_CONNECTION:-10}
+      AWS_DISCOVERY_PLATFORM_PRINCIPAL_ARN: ${AWS_DISCOVERY_PLATFORM_PRINCIPAL_ARN:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_FEDERATED_TOKEN_FILE: ${AZURE_FEDERATED_TOKEN_FILE:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+    ports:
+      - "${INFRASTRUCTURE_PORT:-8008}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  infrastructure-worker:
+    build:
+      context: .
+      dockerfile: services/infrastructure-service/Dockerfile
+    command: ["python", "-m", "app.worker"]
+    environment:
+      SERVICE_NAME: infrastructure-worker
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/infrastructure
+      APP_ENV: ${APP_ENV:-development}
+      INFRA_WORKER_SERVICE_KEY: ${INFRA_WORKER_SERVICE_KEY:-local-only-infra-worker-key-change-me}
+      INFRASTRUCTURE_SERVICE_URL: http://infrastructure-service:8000
+      INFRA_WORKER_POLL_SECONDS: ${INFRA_WORKER_POLL_SECONDS:-3}
+      INFRA_WORKER_LEASE_SECONDS: ${INFRA_WORKER_LEASE_SECONDS:-900}
+      INFRA_WORKER_CONCURRENCY: ${INFRA_WORKER_CONCURRENCY:-2}
+      INFRA_MAX_RESOURCES_PER_RUN: ${INFRA_MAX_RESOURCES_PER_RUN:-10000}
+      INFRA_MAX_REGIONS_PER_CONNECTION: ${INFRA_MAX_REGIONS_PER_CONNECTION:-10}
+      AWS_DISCOVERY_PLATFORM_PRINCIPAL_ARN: ${AWS_DISCOVERY_PLATFORM_PRINCIPAL_ARN:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_FEDERATED_TOKEN_FILE: ${AZURE_FEDERATED_TOKEN_FILE:-}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-ap-south-1}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-/run/gcp/application_default_credentials.json}
+    volumes:
+      - ./secrets/gcp:/run/gcp:ro
+      - ./secrets/azure:/run/secrets/azure:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      infrastructure-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+  catalog-service:
+    build: ./services/catalog-service
+    environment:
+      SERVICE_NAME: catalog-service
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    ports:
+      - "${CATALOG_PORT:-8001}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  entitlements-service:
+    networks:
+      default: {}
+      provisioning_runtime:
+        aliases:
+          - provisioning-entitlements
+    build:
+      context: .
+      dockerfile: services/entitlements-service/Dockerfile
+    environment:
+      SERVICE_NAME: entitlements-service
+      APP_ENV: ${APP_ENV:-development}
+      ENTITLEMENTS_DEV_ENABLE_INFRASTRUCTURE_PROVISIONING: ${ENTITLEMENTS_DEV_ENABLE_INFRASTRUCTURE_PROVISIONING:-false}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/entitlements
+      TRIAL_DAYS: ${TRIAL_DAYS:-30}
+      DEMO_ORG_ID: ${ENTITLEMENTS_DEMO_ORG_ID:-}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8088/realms/byoc-local}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-http://keycloak:8080/realms/byoc-local/protocol/openid-connect/certs}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-byoc-dashboard}
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      ENTITLEMENTS_METERING_ALLOWED_SOURCES: ${ENTITLEMENTS_METERING_ALLOWED_SOURCES:-provisioning-service,infrastructure-service,deployment-service,architecture-advisor-service,pipeline-service}
+      ENTITLEMENTS_PLAN_QUOTAS_JSON: ${ENTITLEMENTS_PLAN_QUOTAS_JSON:-}
+      USAGE_MAX_BACKFILL_DAYS: ${USAGE_MAX_BACKFILL_DAYS:-31}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      RAZORPAY_API_BASE: ${RAZORPAY_API_BASE:-https://api.razorpay.com/v1}
+      BILLING_ADMIN_KEY: ${BILLING_ADMIN_KEY:-}
+      BILLING_SITE_URL: ${BILLING_SITE_URL:-http://localhost:3000}
+      BILLING_BANK_ACCOUNT_NAME: ${BILLING_BANK_ACCOUNT_NAME:-}
+      BILLING_BANK_ACCOUNT_NUMBER: ${BILLING_BANK_ACCOUNT_NUMBER:-}
+      BILLING_BANK_IFSC: ${BILLING_BANK_IFSC:-}
+      BILLING_BANK_NAME: ${BILLING_BANK_NAME:-}
+      BILLING_BANK_BRANCH: ${BILLING_BANK_BRANCH:-}
+      BILLING_SELLER_LEGAL_NAME: ${BILLING_SELLER_LEGAL_NAME:-}
+      BILLING_SELLER_ADDRESS: ${BILLING_SELLER_ADDRESS:-}
+      BILLING_SELLER_STATE_CODE: ${BILLING_SELLER_STATE_CODE:-}
+      BILLING_SELLER_GSTIN: ${BILLING_SELLER_GSTIN:-}
+      BILLING_SELLER_SIGNATORY: ${BILLING_SELLER_SIGNATORY:-}
+      BILLING_SERVICE_ACCOUNTING_CODE: ${BILLING_SERVICE_ACCOUNTING_CODE:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${ENTITLEMENTS_PORT:-8003}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  organization-service:
+    networks:
+      default: {}
+      provisioning_runtime:
+        aliases:
+          - provisioning-organizations
+    build:
+      context: .
+      dockerfile: services/organization-service/Dockerfile
+    environment:
+      SERVICE_NAME: organization-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/organizations
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8088/realms/byoc-local}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-http://keycloak:8080/realms/byoc-local/protocol/openid-connect/certs}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-byoc-dashboard}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      TRIAL_DAYS: ${TRIAL_DAYS:-30}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    ports:
+      - "${ORGANIZATIONS_PORT:-8004}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 3s
+      retries: 15
+
+  architecture-advisor-service:
+    build:
+      context: .
+      dockerfile: services/architecture-advisor-service/Dockerfile
+    environment:
+      SERVICE_NAME: architecture-advisor-service
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/architecture_advisor
+      ARCHITECTURE_AUTO_CREATE_SCHEMA: ${ARCHITECTURE_AUTO_CREATE_SCHEMA:-true}
+      ARCHITECTURE_PRICING_IMPORT_TOKEN: ${ARCHITECTURE_PRICING_IMPORT_TOKEN:-}
+      ARCHITECTURE_PRICING_IMPORT_ENABLED: ${ARCHITECTURE_PRICING_IMPORT_ENABLED:-false}
+      PRICING_SNAPSHOT_MAX_AGE_DAYS: ${PRICING_SNAPSHOT_MAX_AGE_DAYS:-30}
+      FINOPS_ANOMALY_MULTIPLIER: ${FINOPS_ANOMALY_MULTIPLIER:-2.0}
+      FINOPS_FORECAST_MIN_DAYS: ${FINOPS_FORECAST_MIN_DAYS:-7}
+      FINOPS_MAX_IMPORT_AGE_DAYS: ${FINOPS_MAX_IMPORT_AGE_DAYS:-400}
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8088/realms/byoc-local}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-http://keycloak:8080/realms/byoc-local/protocol/openid-connect/certs}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-byoc-dashboard}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+    ports:
+      - "${ADVISOR_PORT:-8002}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  github-integration-service:
+    build:
+      context: .
+      dockerfile: services/github-integration-service/Dockerfile
+    environment:
+      SERVICE_NAME: github-integration-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/github_integrations
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_APP_PRIVATE_KEY_PATH: ${GITHUB_APP_PRIVATE_KEY_PATH:-}
+      GITHUB_APP_PRIVATE_KEY_B64: ${GITHUB_APP_PRIVATE_KEY_B64:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_STATE_ENCRYPTION_KEY: ${GITHUB_STATE_ENCRYPTION_KEY:-}
+      GITHUB_CALLBACK_URL: ${GITHUB_CALLBACK_URL:-http://localhost:8005/v1/github/callback}
+      GITHUB_DASHBOARD_CALLBACK_URL: ${GITHUB_DASHBOARD_CALLBACK_URL:-http://localhost:3000/console/integrations}
+      GITHUB_API_BASE_URL: ${GITHUB_API_BASE_URL:-https://api.github.com}
+      GITHUB_OAUTH_AUTHORIZE_URL: ${GITHUB_OAUTH_AUTHORIZE_URL:-https://github.com/login/oauth/authorize}
+      GITHUB_STATE_TTL_SECONDS: ${GITHUB_STATE_TTL_SECONDS:-600}
+      PIPELINE_SERVICE_URL: http://pipeline-service:8000
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+    ports:
+      - "${GITHUB_INTEGRATION_PORT:-8005}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  pipeline-service:
+    build:
+      context: .
+      dockerfile: services/pipeline-service/Dockerfile
+      target: api
+    environment:
+      SERVICE_NAME: pipeline-service
+      PIPELINE_COMPONENT: api
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/pipelines
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      GITHUB_INTEGRATION_URL: http://github-integration-service:8000
+      PIPELINE_EXECUTOR: ${PIPELINE_EXECUTOR:-mock}
+      PIPELINE_SECRET_ENCRYPTION_KEY: ${PIPELINE_SECRET_ENCRYPTION_KEY:-}
+      PIPELINE_AWS_KMS_KEY_ID: ${PIPELINE_AWS_KMS_KEY_ID:-}
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+      PIPELINE_WORKSPACE_ROOT: /tmp/byoc-builds
+      PIPELINE_LOG_RETENTION_DAYS: ${PIPELINE_LOG_RETENTION_DAYS:-30}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+      github-integration-service:
+        condition: service_healthy
+    ports:
+      - "${PIPELINES_PORT:-8006}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  pipeline-worker:
+    build:
+      context: .
+      dockerfile: services/pipeline-service/Dockerfile
+      target: worker
+    command: ["python", "-m", "app.worker"]
+    environment:
+      SERVICE_NAME: pipeline-worker
+      PIPELINE_COMPONENT: worker
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/pipelines
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      GITHUB_INTEGRATION_URL: http://github-integration-service:8000
+      DEPLOYMENT_SERVICE_URL: http://deployment-service:8000
+      PIPELINE_EXECUTOR: ${PIPELINE_EXECUTOR:-mock}
+      PIPELINE_SECRET_ENCRYPTION_KEY: ${PIPELINE_SECRET_ENCRYPTION_KEY:-}
+      PIPELINE_AWS_KMS_KEY_ID: ${PIPELINE_AWS_KMS_KEY_ID:-}
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+      PIPELINE_WORKSPACE_ROOT: /tmp/byoc-builds
+      PIPELINE_WORKER_POLL_SECONDS: ${PIPELINE_WORKER_POLL_SECONDS:-2}
+      PIPELINE_WORKER_LEASE_SECONDS: ${PIPELINE_WORKER_LEASE_SECONDS:-900}
+      PIPELINE_WORKER_CONCURRENCY: ${PIPELINE_WORKER_CONCURRENCY:-2}
+      PIPELINE_ARCHIVE_MAX_BYTES: ${PIPELINE_ARCHIVE_MAX_BYTES:-104857600}
+      PIPELINE_ARCHIVE_MAX_FILES: ${PIPELINE_ARCHIVE_MAX_FILES:-15000}
+      PIPELINE_ARCHIVE_MAX_EXPANDED_BYTES: ${PIPELINE_ARCHIVE_MAX_EXPANDED_BYTES:-524288000}
+      BUILDKIT_ADDR: ${BUILDKIT_ADDR:-}
+      BUILDKIT_CA_CERT: /run/buildkit/ca.pem
+      BUILDKIT_CLIENT_CERT: /run/buildkit/client.pem
+      BUILDKIT_CLIENT_KEY: /run/buildkit/client-key.pem
+      PIPELINE_LOG_RETENTION_DAYS: ${PIPELINE_LOG_RETENTION_DAYS:-30}
+    volumes:
+      - ./secrets/buildkit:/run/buildkit:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      github-integration-service:
+        condition: service_healthy
+      pipeline-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+
+  deployment-service:
+    build:
+      context: .
+      dockerfile: services/deployment-service/Dockerfile
+    environment:
+      SERVICE_NAME: deployment-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/deployments
+      APP_ENV: ${APP_ENV:-development}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8088/realms/byoc-local}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-http://keycloak:8080/realms/byoc-local/protocol/openid-connect/certs}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-byoc-dashboard}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      PIPELINE_SERVICE_URL: http://pipeline-service:8000
+      DEPLOYMENT_AGENT_TOKEN_PEPPER: ${DEPLOYMENT_AGENT_TOKEN_PEPPER:-local-only-agent-pepper-change-me}
+      DEPLOYMENT_AGENT_POLL_SECONDS: ${DEPLOYMENT_AGENT_POLL_SECONDS:-3}
+      DEPLOYMENT_AGENT_LEASE_SECONDS: ${DEPLOYMENT_AGENT_LEASE_SECONDS:-600}
+      DEPLOYMENT_AGENT_ENROLLMENT_TTL_SECONDS: ${DEPLOYMENT_AGENT_ENROLLMENT_TTL_SECONDS:-1800}
+      PREVIEW_MAX_ACTIVE_PER_ORG: ${PREVIEW_MAX_ACTIVE_PER_ORG:-10}
+      PREVIEW_SWEEP_INTERVAL_SECONDS: ${PREVIEW_SWEEP_INTERVAL_SECONDS:-60}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+      pipeline-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    ports:
+      - "${DEPLOYMENTS_PORT:-8007}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  deployment-preview-sweeper:
+    build:
+      context: .
+      dockerfile: services/deployment-service/Dockerfile
+    command: ["python", "-m", "app.preview_sweeper"]
+    environment:
+      SERVICE_NAME: deployment-preview-sweeper
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/deployments
+      APP_ENV: ${APP_ENV:-development}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      DEPLOYMENT_AGENT_TOKEN_PEPPER: ${DEPLOYMENT_AGENT_TOKEN_PEPPER:-local-only-agent-pepper-change-me}
+      PREVIEW_SWEEP_INTERVAL_SECONDS: ${PREVIEW_SWEEP_INTERVAL_SECONDS:-60}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      deployment-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+  provisioning-service:
+    networks:
+      default: {}
+      provisioning_runtime:
+        aliases:
+          - provisioning-api
+    build:
+      context: .
+      dockerfile: services/provisioning-service/Dockerfile
+    environment:
+      SERVICE_NAME: provisioning-service
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@provisioning-postgres:5432/provisioning
+      APP_ENV: ${APP_ENV:-development}
+      PROVISIONING_AUTO_CREATE_SCHEMA: ${PROVISIONING_AUTO_CREATE_SCHEMA:-}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8088/realms/byoc-local}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-http://keycloak:8080/realms/byoc-local/protocol/openid-connect/certs}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-byoc-dashboard}
+      ORGANIZATION_SERVICE_URL: http://organization-service:8000
+      ENTITLEMENTS_URL: http://entitlements-service:8000
+      GITHUB_INTEGRATION_URL: http://github-integration-service:8000
+      PROVISIONING_EXTERNAL_ID_SECRET: ${PROVISIONING_EXTERNAL_ID_SECRET:-local-only-provisioning-external-id-secret-change-me}
+      PROVISIONING_PLAN_ENCRYPTION_KEY: ${PROVISIONING_PLAN_ENCRYPTION_KEY:-}
+      PROVISIONING_KMS_KEY_ID: ${PROVISIONING_KMS_KEY_ID:-}
+      PROVISIONING_PLATFORM_PRINCIPAL_ARN: ${PROVISIONING_PLATFORM_PRINCIPAL_ARN:-}
+      PROVISIONING_WORKER_POLL_SECONDS: ${PROVISIONING_WORKER_POLL_SECONDS:-3}
+      PROVISIONING_WORKER_LEASE_SECONDS: ${PROVISIONING_WORKER_LEASE_SECONDS:-3000}
+      PROVISIONING_WORKER_TIMEOUT_SECONDS: ${PROVISIONING_WORKER_TIMEOUT_SECONDS:-600}
+      PROVISIONING_PLAN_TTL_SECONDS: ${PROVISIONING_PLAN_TTL_SECONDS:-1800}
+      PROVISIONING_MAX_ATTEMPTS: ${PROVISIONING_MAX_ATTEMPTS:-2}
+      PROVISIONING_AZURE_ENABLED: ${PROVISIONING_AZURE_ENABLED:-false}
+      AZURE_AUTH_MODE: ${AZURE_AUTH_MODE:-workload_identity}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_FEDERATED_TOKEN_FILE: ${AZURE_FEDERATED_TOKEN_FILE:-/run/secrets/azure/azure-identity-token}
+      AZURE_STATE_FEDERATED_TOKEN_FILE: ${AZURE_STATE_FEDERATED_TOKEN_FILE:-/run/secrets/azure/azure-identity-token}
+      PROVISIONING_GCP_ENABLED: ${PROVISIONING_GCP_ENABLED:-false}
+      GCP_AUTH_MODE: ${GCP_AUTH_MODE:-workload_identity}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-/run/gcp/application_default_credentials.json}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+      github-integration-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    ports:
+      - "${PROVISIONING_PORT:-8009}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  provisioning-worker:
+    networks:
+      default: {}
+      provisioning_runtime:
+        aliases:
+          - provisioning-worker
+    build:
+      context: .
+      dockerfile: services/provisioning-service/Dockerfile
+    command: ["python", "-m", "app.worker"]
+    environment:
+      SERVICE_NAME: provisioning-worker
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@provisioning-postgres:5432/provisioning
+      APP_ENV: ${APP_ENV:-development}
+      PROVISIONING_AUTO_CREATE_SCHEMA: ${PROVISIONING_AUTO_CREATE_SCHEMA:-}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
+      PROVISIONING_EXTERNAL_ID_SECRET: ${PROVISIONING_EXTERNAL_ID_SECRET:-local-only-provisioning-external-id-secret-change-me}
+      PROVISIONING_PLAN_ENCRYPTION_KEY: ${PROVISIONING_PLAN_ENCRYPTION_KEY:-}
+      PROVISIONING_KMS_KEY_ID: ${PROVISIONING_KMS_KEY_ID:-}
+      PROVISIONING_PLATFORM_PRINCIPAL_ARN: ${PROVISIONING_PLATFORM_PRINCIPAL_ARN:-}
+      PROVISIONING_WORKER_POLL_SECONDS: ${PROVISIONING_WORKER_POLL_SECONDS:-3}
+      PROVISIONING_DB_CONNECT_ATTEMPTS: ${PROVISIONING_DB_CONNECT_ATTEMPTS:-20}
+      PROVISIONING_DB_CONNECT_INITIAL_DELAY_SECONDS: ${PROVISIONING_DB_CONNECT_INITIAL_DELAY_SECONDS:-1}
+      PROVISIONING_DB_CONNECT_MAX_DELAY_SECONDS: ${PROVISIONING_DB_CONNECT_MAX_DELAY_SECONDS:-15}
+      PROVISIONING_WORKER_LEASE_SECONDS: ${PROVISIONING_WORKER_LEASE_SECONDS:-3000}
+      PROVISIONING_WORKER_TIMEOUT_SECONDS: ${PROVISIONING_WORKER_TIMEOUT_SECONDS:-600}
+      PROVISIONING_PLAN_TTL_SECONDS: ${PROVISIONING_PLAN_TTL_SECONDS:-1800}
+      PROVISIONING_MAX_ATTEMPTS: ${PROVISIONING_MAX_ATTEMPTS:-2}
+      PROVISIONING_WORK_ROOT: /tmp/byoc-terraform
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-ap-south-1}
+      # Local test credentials are injected only for a single Compose command by
+      # scripts/run-provisioning-with-sso.sh. Hosted workers use their task role.
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_EC2_METADATA_DISABLED: ${AWS_EC2_METADATA_DISABLED:-false}
+      PROVISIONING_AZURE_ENABLED: ${PROVISIONING_AZURE_ENABLED:-false}
+      AZURE_AUTH_MODE: ${AZURE_AUTH_MODE:-workload_identity}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_FEDERATED_TOKEN_FILE: ${AZURE_FEDERATED_TOKEN_FILE:-/run/secrets/azure/azure-identity-token}
+      AZURE_STATE_FEDERATED_TOKEN_FILE: ${AZURE_STATE_FEDERATED_TOKEN_FILE:-/run/secrets/azure/azure-identity-token}
+      PROVISIONING_GCP_ENABLED: ${PROVISIONING_GCP_ENABLED:-false}
+      GCP_AUTH_MODE: ${GCP_AUTH_MODE:-workload_identity}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-/run/gcp/application_default_credentials.json}
+    volumes:
+      - ./secrets/azure:/run/secrets/azure:ro
+      - ./secrets/gcp:/run/gcp:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      provisioning-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; from sqlalchemy import create_engine, text; e=create_engine(os.environ['DATABASE_URL'], pool_pre_ping=True); c=e.connect(); c.execute(text('SELECT 1')); c.close(); e.dispose()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: ./web/dashboard
+      args:
+        NEXT_PUBLIC_CATALOG_API: ${NEXT_PUBLIC_CATALOG_API:-http://localhost:8001}
+        NEXT_PUBLIC_ADVISOR_API: ${NEXT_PUBLIC_ADVISOR_API:-http://localhost:8002}
+        NEXT_PUBLIC_ORGANIZATIONS_API: ${NEXT_PUBLIC_ORGANIZATIONS_API:-http://localhost:8004}
+        NEXT_PUBLIC_GITHUB_API: ${NEXT_PUBLIC_GITHUB_API:-http://localhost:8005}
+        NEXT_PUBLIC_PIPELINES_API: ${NEXT_PUBLIC_PIPELINES_API:-http://localhost:8006}
+        NEXT_PUBLIC_DEPLOYMENTS_API: ${NEXT_PUBLIC_DEPLOYMENTS_API:-http://localhost:8007}
+        NEXT_PUBLIC_INFRASTRUCTURE_API: ${NEXT_PUBLIC_INFRASTRUCTURE_API:-http://localhost:8008}
+        NEXT_PUBLIC_PROVISIONING_API: ${NEXT_PUBLIC_PROVISIONING_API:-http://localhost:8009}
+        NEXT_PUBLIC_ENTITLEMENTS_API: ${NEXT_PUBLIC_ENTITLEMENTS_API:-http://localhost:8003}
+        NEXT_PUBLIC_OIDC_URL: ${NEXT_PUBLIC_OIDC_URL:-http://localhost:8088}
+        NEXT_PUBLIC_OIDC_REALM: ${NEXT_PUBLIC_OIDC_REALM:-byoc-local}
+        NEXT_PUBLIC_OIDC_CLIENT_ID: ${NEXT_PUBLIC_OIDC_CLIENT_ID:-byoc-dashboard}
+    environment:
+      NEXT_PUBLIC_CATALOG_API: ${NEXT_PUBLIC_CATALOG_API:-http://localhost:8001}
+      NEXT_PUBLIC_ADVISOR_API: ${NEXT_PUBLIC_ADVISOR_API:-http://localhost:8002}
+      NEXT_PUBLIC_ORGANIZATIONS_API: ${NEXT_PUBLIC_ORGANIZATIONS_API:-http://localhost:8004}
+      NEXT_PUBLIC_GITHUB_API: ${NEXT_PUBLIC_GITHUB_API:-http://localhost:8005}
+      NEXT_PUBLIC_PIPELINES_API: ${NEXT_PUBLIC_PIPELINES_API:-http://localhost:8006}
+      NEXT_PUBLIC_DEPLOYMENTS_API: ${NEXT_PUBLIC_DEPLOYMENTS_API:-http://localhost:8007}
+      NEXT_PUBLIC_INFRASTRUCTURE_API: ${NEXT_PUBLIC_INFRASTRUCTURE_API:-http://localhost:8008}
+      NEXT_PUBLIC_PROVISIONING_API: ${NEXT_PUBLIC_PROVISIONING_API:-http://localhost:8009}
+      NEXT_PUBLIC_ENTITLEMENTS_API: ${NEXT_PUBLIC_ENTITLEMENTS_API:-http://localhost:8003}
+      NEXT_PUBLIC_OIDC_URL: ${NEXT_PUBLIC_OIDC_URL:-http://localhost:8088}
+      NEXT_PUBLIC_OIDC_REALM: ${NEXT_PUBLIC_OIDC_REALM:-byoc-local}
+      NEXT_PUBLIC_OIDC_CLIENT_ID: ${NEXT_PUBLIC_OIDC_CLIENT_ID:-byoc-dashboard}
+    depends_on:
+      catalog-service:
+        condition: service_healthy
+      architecture-advisor-service:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      github-integration-service:
+        condition: service_healthy
+      pipeline-service:
+        condition: service_healthy
+      deployment-service:
+        condition: service_healthy
+      infrastructure-service:
+        condition: service_healthy
+      provisioning-service:
+        condition: service_healthy
+      entitlements-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    ports:
+      - "3000:3000"
+
+volumes:
+  # These are the pre-v0.21 Compose names generated by the explicit project name above.
+  # External volumes are not removed by `docker compose down -v`, protecting identity and tenant data.
+  postgres_data:
+    external: true
+    name: ${BYOC_POSTGRES_VOLUME:-byoc-platform-local_postgres_data}
+  redis_data:
+    external: true
+    name: ${BYOC_REDIS_VOLUME:-byoc-platform-local_redis_data}
+  keycloak_data:
+    external: true
+    name: ${BYOC_KEYCLOAK_VOLUME:-byoc-platform-local_keycloak_data}
+
+networks:
+  provisioning_runtime:
+    name: ${BYOC_PROVISIONING_NETWORK:-byoc-platform-local_provisioning}
+    driver: bridge

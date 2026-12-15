@@ -1,0 +1,43 @@
+BYOC Platform v0.9.0 incremental patch
+
+Archive root is the repository root. Extract in place into the existing Startup.v2/startupV2 repository.
+No .env, credentials, Terraform state, databases, or volumes are included.
+
+.env.example
+.github/workflows/provisioning-service.yml
+BUILD_STATUS.md
+CHANGELOG.md
+Makefile
+PATCH-INSTRUCTIONS.md
+PRODUCTION_READINESS.md
+README.md
+docker-compose.yml
+docs/provisioning/aws-target-setup-v0.9.md
+docs/roadmap.md
+infra/local/postgres-init/06-create-provisioning-database.sh
+requirements-dev.txt
+scripts/create-provisioning-db.sh
+scripts/migrate-provisioning-v09.sh
+services/entitlements-service/app/db.py
+services/provisioning-service/Dockerfile
+services/provisioning-service/PRODUCTION_READINESS.md
+services/provisioning-service/README.md
+services/provisioning-service/app/__init__.py
+services/provisioning-service/app/config.py
+services/provisioning-service/app/crypto.py
+services/provisioning-service/app/db.py
+services/provisioning-service/app/executor.py
+services/provisioning-service/app/main.py
+services/provisioning-service/app/schemas.py
+services/provisioning-service/app/security.py
+services/provisioning-service/app/worker.py
+services/provisioning-service/app/templates/private_ecr_repository.tf
+services/provisioning-service/app/templates/private_s3_bucket.tf
+services/provisioning-service/migrations/0001_provisioning.sql
+services/provisioning-service/requirements-dev.txt
+services/provisioning-service/requirements.txt
+services/provisioning-service/tests/test_provisioning_service.py
+web/dashboard/Dockerfile
+web/dashboard/app/console/provisioning/page.tsx
+web/dashboard/components/auth-provider.tsx
+web/dashboard/components/console-shell.tsx

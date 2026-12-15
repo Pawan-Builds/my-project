@@ -1,0 +1,60 @@
+BYOC v0.20.1 Dashboard Navigation & Route Hotfix
+
+Archive payload files:
+- BUILD_STATUS-v0.20.1.md
+- CHANGELOG-v0.20.1.md
+- PATCH-INSTRUCTIONS-v0.20.1.md
+- PRODUCTION_READINESS-v0.20.1.md
+- docs/operations/dashboard-navigation-hotfix-v0.20.1.md
+- web/dashboard/.dockerignore
+- web/dashboard/Dockerfile
+- web/dashboard/app/console/administration/page.tsx
+- web/dashboard/app/console/agents/page.tsx
+- web/dashboard/app/console/architecture/page.tsx
+- web/dashboard/app/console/architectures/page.tsx
+- web/dashboard/app/console/audit-logs/page.tsx
+- web/dashboard/app/console/audit/page.tsx
+- web/dashboard/app/console/billing/page.tsx
+- web/dashboard/app/console/build/page.tsx
+- web/dashboard/app/console/clusters/page.tsx
+- web/dashboard/app/console/compliance/page.tsx
+- web/dashboard/app/console/console.css
+- web/dashboard/app/console/costs/page.tsx
+- web/dashboard/app/console/deploy/page.tsx
+- web/dashboard/app/console/deployments/page.tsx
+- web/dashboard/app/console/drift/page.tsx
+- web/dashboard/app/console/finops/page.tsx
+- web/dashboard/app/console/governance/page.tsx
+- web/dashboard/app/console/infrastructure/page.tsx
+- web/dashboard/app/console/integrations/page.tsx
+- web/dashboard/app/console/layout.tsx
+- web/dashboard/app/console/manage/page.tsx
+- web/dashboard/app/console/not-found.tsx
+- web/dashboard/app/console/operate/page.tsx
+- web/dashboard/app/console/operations/page.tsx
+- web/dashboard/app/console/overview/page.tsx
+- web/dashboard/app/console/page.tsx
+- web/dashboard/app/console/pipeline/page.tsx
+- web/dashboard/app/console/pipelines/page.tsx
+- web/dashboard/app/console/provisioning/page.tsx
+- web/dashboard/app/console/security/page.tsx
+- web/dashboard/app/console/settings/page.tsx
+- web/dashboard/app/console/usage/page.tsx
+- web/dashboard/app/console/workspace/page.tsx
+- web/dashboard/app/console/workspaces/page.tsx
+- web/dashboard/app/layout.tsx
+- web/dashboard/app/not-found.tsx
+- web/dashboard/app/page.tsx
+- web/dashboard/app/styles.css
+- web/dashboard/components/auth-provider.tsx
+- web/dashboard/components/console-section-page.tsx
+- web/dashboard/components/console-shell.tsx
+- web/dashboard/lib/console-navigation.ts
+- web/dashboard/next-env.d.ts
+- web/dashboard/next.config.ts
+- web/dashboard/package.json
+- web/dashboard/public/silent-check-sso.html
+- web/dashboard/scripts/check-routes.mjs
+- web/dashboard/tsconfig.json
+
+The archive is an overlay to be extracted from the repository root.

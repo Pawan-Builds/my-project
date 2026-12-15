@@ -1,0 +1,5 @@
+title: BYOC GCS State Project Reader
+description: Read the project identity associated with a dedicated GCS Terraform state bucket.
+stage: GA
+includedPermissions:
+  - resourcemanager.projects.get

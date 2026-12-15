@@ -1,0 +1,12 @@
+title: BYOC Provisioner
+description: Least-privilege create-only permissions for the v0.16 GCP Storage and Artifact Registry templates.
+stage: GA
+includedPermissions:
+  - resourcemanager.projects.get
+  - serviceusage.services.get
+  - storage.buckets.create
+  - storage.buckets.get
+  - storage.buckets.update
+  - artifactregistry.repositories.create
+  - artifactregistry.repositories.get
+  - artifactregistry.repositories.list

@@ -1,0 +1,36 @@
+BYOC v0.10.0 incremental overlay patch
+
+Target: existing Startup.v2/startupV2 repository at v0.9.0.
+This archive contains only added/modified files. It does NOT include .env, credentials, PostgreSQL data, Keycloak data, Terraform state, .git, .venv, or node_modules.
+
+Added:
+- PATCH-INSTRUCTIONS-v0.10.0.md
+- README-v0.10.0.md
+- docs/provisioning/aws-account-bootstrap-v0.10.md
+- infra/aws/byoc-provisioning-sandbox-v0.10.json
+- scripts/diagnose-provisioning-runtime.sh
+- scripts/migrate-provisioning-v010.sh
+- scripts/run-provisioning-with-sso.sh
+- services/provisioning-service/migrations/0002_provisioning_verification.sql
+- services/provisioning-service/tests/test_worker_database_wait.py
+
+Modified:
+- .env.example
+- BUILD_STATUS.md
+- CHANGELOG.md
+- Makefile
+- docker-compose.yml
+- docs/roadmap.md
+- services/provisioning-service/PRODUCTION_READINESS.md
+- services/provisioning-service/README.md
+- services/provisioning-service/app/db.py
+- services/provisioning-service/app/executor.py
+- services/provisioning-service/app/main.py
+- services/provisioning-service/app/worker.py
+- services/provisioning-service/tests/test_provisioning_service.py
+
+Important:
+- Preserve your real .env. Do not replace it with .env.example.
+- Back up PostgreSQL before running migration commands.
+- AWS integration requires the dedicated sandbox CloudFormation stack and temporary IAM Identity Center credentials.
+- This is an AWS sandbox engineering milestone, not production certification.

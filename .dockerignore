@@ -1,0 +1,48 @@
+# Local credentials and secrets must never enter any Docker build context.
+.env
+.env.*
+!.env.example
+secrets/
+**/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Source-control metadata and local development state.
+.git/
+.gitignore
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+**/.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+*.py[cod]
+
+# Frontend dependencies/build outputs.
+node_modules/
+**/node_modules/
+.next/
+**/.next/
+dist/
+**/dist/
+build/
+**/build/
+coverage/
+**/coverage/
+
+# Local artifacts and logs.
+*.log
+*.sqlite
+*.db
+*.zip
+.DS_Store
+.idea/
+.vscode/

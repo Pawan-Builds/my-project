@@ -1,0 +1,33 @@
+BYOC Platform v0.17.0 — file manifest
+Incremental overlay for the tested v0.16.0 Startup.v2/startupV2 repository.
+
+Root:
+  BUILD_STATUS.md
+  CHANGELOG.md
+  Makefile
+  PATCH-INSTRUCTIONS.md
+  PATCH-INSTRUCTIONS-v0.17.0.md
+  PATCH-FILES-v0.17.0.txt
+  PRODUCTION_READINESS-v0.17.0.md
+  README.md
+
+Backend:
+  services/provisioning-service/app/db.py
+  services/provisioning-service/app/executor.py
+  services/provisioning-service/app/governance.py
+  services/provisioning-service/app/main.py
+  services/provisioning-service/app/schemas.py
+  services/provisioning-service/app/worker.py
+  services/provisioning-service/migrations/0006_governance_drift.sql
+  services/provisioning-service/tests/test_governance.py
+  services/provisioning-service/tests/test_provisioning_service.py
+
+Scripts and documentation:
+  scripts/migrate-provisioning-v017.sh
+  docs/provisioning/governance-v0.17.md
+
+Dashboard:
+  web/dashboard/app/console/governance/page.tsx
+  web/dashboard/components/console-shell.tsx
+
+No .env files, credentials, keys, state files, plan artifacts, databases, Docker volumes, caches or Python bytecode are included.

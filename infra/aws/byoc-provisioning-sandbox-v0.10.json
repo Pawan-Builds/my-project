@@ -1,0 +1,313 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "BYOC v0.10.0 disposable AWS sandbox bootstrap: one S3 Terraform state bucket plus narrowly scoped platform and target roles for create-only S3/ECR templates.",
+  "Parameters": {
+    "BootstrapPrincipalArn": {
+      "Type": "String",
+      "Description": "Exact IAM role ARN of the AWS IAM Identity Center permission-set role allowed to assume the platform worker role.",
+      "AllowedPattern": "^arn:aws:iam::[0-9]{12}:role/.+$",
+      "ConstraintDescription": "Enter an IAM role ARN, not an STS assumed-role session ARN."
+    },
+    "StateBucketName": {
+      "Type": "String",
+      "Description": "Globally unique S3 bucket name for Terraform state, e.g. byoc-platform-state-123456789012-unique.",
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+      "MinLength": 3,
+      "MaxLength": 63
+    },
+    "StateKeyPrefix": {
+      "Type": "String",
+      "Default": "byoc-state",
+      "AllowedPattern": "^[A-Za-z0-9/_-]{3,120}$"
+    },
+    "ExternalId": {
+      "Type": "String",
+      "Default": "REPLACE-AFTER-TARGET-REGISTRATION",
+      "Description": "Temporary placeholder. Replace it in this CloudFormation stack with the per-target ExternalId returned by the BYOC target-registration API before running target verification.",
+      "MinLength": 12,
+      "MaxLength": 1224
+    }
+  },
+  "Resources": {
+    "TerraformStateBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BucketName": {
+          "Ref": "StateBucketName"
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "IgnorePublicAcls": true,
+          "BlockPublicPolicy": true,
+          "RestrictPublicBuckets": true
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "managed-by",
+            "Value": "byoc-platform"
+          },
+          {
+            "Key": "purpose",
+            "Value": "terraform-state"
+          }
+        ]
+      }
+    },
+    "TerraformStateBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "TerraformStateBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "TerraformStateBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${TerraformStateBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ProvisioningWorkerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "ByocProvisioningWorker",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Ref": "BootstrapPrincipalArn"
+                }
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "AssumeSandboxTarget",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "sts:AssumeRole",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ByocProvisioningSandbox"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "managed-by",
+            "Value": "byoc-platform"
+          },
+          {
+            "Key": "purpose",
+            "Value": "provisioning-worker"
+          }
+        ]
+      }
+    },
+    "ProvisioningSandboxRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "ByocProvisioningSandbox",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::GetAtt": [
+                    "ProvisioningWorkerRole",
+                    "Arn"
+                  ]
+                }
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "sts:ExternalId": {
+                    "Ref": "ExternalId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ByocProvisioningCreateOnlyV1",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "StateBucketMetadata",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetBucketLocation",
+                    "s3:ListBucket",
+                    "s3:GetBucketVersioning",
+                    "s3:GetPublicAccessBlock",
+                    "s3:GetEncryptionConfiguration"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::${StateBucketName}"
+                  }
+                },
+                {
+                  "Sid": "StateObjectReadWriteAndLock",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::${StateBucketName}/${StateKeyPrefix}/*"
+                  }
+                },
+                {
+                  "Sid": "StateLockDeleteOnly",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:DeleteObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::${StateBucketName}/${StateKeyPrefix}/*.tflock"
+                  }
+                },
+                {
+                  "Sid": "CreateAndConfigureByocBuckets",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:CreateBucket",
+                    "s3:PutBucketTagging",
+                    "s3:GetBucketLocation",
+                    "s3:ListBucket",
+                    "s3:GetBucketVersioning",
+                    "s3:PutBucketVersioning",
+                    "s3:GetPublicAccessBlock",
+                    "s3:PutBucketPublicAccessBlock",
+                    "s3:GetEncryptionConfiguration",
+                    "s3:PutEncryptionConfiguration",
+                    "s3:GetBucketOwnershipControls",
+                    "s3:PutBucketOwnershipControls"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::byoc-*"
+                  }
+                },
+                {
+                  "Sid": "CreateAndVerifyByocEcrRepositories",
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:CreateRepository",
+                    "ecr:DescribeRepositories",
+                    "ecr:ListTagsForResource",
+                    "ecr:TagResource",
+                    "ecr:PutImageTagMutability",
+                    "ecr:PutImageScanningConfiguration"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/byoc-*"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "managed-by",
+            "Value": "byoc-platform"
+          },
+          {
+            "Key": "purpose",
+            "Value": "provisioning-sandbox"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "ProvisioningWorkerRoleArn": {
+      "Description": "Set PROVISIONING_PLATFORM_PRINCIPAL_ARN to this value.",
+      "Value": {
+        "Fn::GetAtt": [
+          "ProvisioningWorkerRole",
+          "Arn"
+        ]
+      }
+    },
+    "ProvisioningSandboxRoleArn": {
+      "Description": "Enter this ARN as the role ARN when registering the AWS target in BYOC.",
+      "Value": {
+        "Fn::GetAtt": [
+          "ProvisioningSandboxRole",
+          "Arn"
+        ]
+      }
+    },
+    "TerraformStateBucketName": {
+      "Value": {
+        "Ref": "TerraformStateBucket"
+      }
+    },
+    "TerraformStateKeyPrefix": {
+      "Value": {
+        "Ref": "StateKeyPrefix"
+      }
+    }
+  }
+}

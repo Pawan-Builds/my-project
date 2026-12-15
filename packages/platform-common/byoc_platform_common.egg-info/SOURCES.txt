@@ -1,0 +1,9 @@
+pyproject.toml
+byoc_platform_common.egg-info/PKG-INFO
+byoc_platform_common.egg-info/SOURCES.txt
+byoc_platform_common.egg-info/dependency_links.txt
+byoc_platform_common.egg-info/requires.txt
+byoc_platform_common.egg-info/top_level.txt
+platform_common/__init__.py
+platform_common/auth.py
+tests/test_auth.py

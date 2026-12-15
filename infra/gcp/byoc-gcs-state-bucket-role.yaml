@@ -1,0 +1,10 @@
+title: BYOC GCS State Bucket Access
+description: Object read/write/delete and bucket metadata access for one dedicated Terraform state bucket.
+stage: GA
+includedPermissions:
+  - storage.buckets.get
+  - storage.objects.create
+  - storage.objects.delete
+  - storage.objects.get
+  - storage.objects.list
+  - storage.objects.update

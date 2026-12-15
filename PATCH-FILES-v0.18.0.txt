@@ -1,0 +1,35 @@
+BYOC Platform v0.18.0 — incremental patch manifest
+
+Root:
+  BUILD_STATUS.md
+  CHANGELOG.md
+  PATCH-INSTRUCTIONS.md
+  PATCH-INSTRUCTIONS-v0.18.0.md
+  PATCH-FILES-v0.18.0.txt
+  PRODUCTION_READINESS-v0.18.0.md
+  README.md
+  Makefile
+
+Provisioning service:
+  services/provisioning-service/app/compliance.py
+  services/provisioning-service/app/db.py
+  services/provisioning-service/app/main.py
+  services/provisioning-service/app/schemas.py
+  services/provisioning-service/app/worker.py
+  services/provisioning-service/migrations/0007_compliance_monitoring.sql
+  services/provisioning-service/tests/test_compliance.py
+  services/provisioning-service/tests/test_compliance_monitoring.py
+  services/provisioning-service/tests/test_azure_provisioning.py
+  services/provisioning-service/tests/test_provisioning_service.py
+
+Scripts and docs:
+  scripts/migrate-provisioning-v018.sh
+  docs/provisioning/compliance-v0.18.md
+
+Dashboard:
+  web/dashboard/app/console/compliance/page.tsx
+  web/dashboard/components/console-shell.tsx
+
+Migration sequence:
+  Existing provisioning migrations through 0006 are preserved.
+  v0.18.0 adds 0007_compliance_monitoring.sql.

@@ -1,0 +1,12 @@
+# Customer-side agent base. Install Docker Engine/Compose, kubectl and Helm
+# on the customer host or provide them in a separately hardened agent image.
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HOME=/home/byoc
+WORKDIR /app
+RUN useradd --system --uid 65532 --create-home byoc
+COPY services/deployment-service/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir httpx PyYAML \
+    && chown -R 65532:65532 /app
+COPY services/deployment-service/app ./app
+USER 65532:65532
+ENTRYPOINT ["python", "-m", "app.agent"]

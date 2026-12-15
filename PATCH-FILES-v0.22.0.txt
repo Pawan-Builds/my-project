@@ -1,0 +1,17 @@
+Makefile
+README.md
+docs/releases/product-surface-matrix-v0.22.0.md
+services/organization-service/app/main.py
+services/organization-service/tests/test_organizations.py
+services/catalog-service/tests/test_catalog.py
+web/dashboard/app/page.tsx
+web/dashboard/app/styles.css
+web/dashboard/app/capabilities/page.tsx
+web/dashboard/app/console/settings/page.tsx
+web/dashboard/app/console/pipelines/page.tsx
+web/dashboard/app/console/deployments/page.tsx
+web/dashboard/components/console-shell.tsx
+web/dashboard/lib/console-navigation.ts
+web/dashboard/scripts/check-routes.mjs
+web/dashboard/scripts/check-product-surface.mjs
+web/dashboard/package.json

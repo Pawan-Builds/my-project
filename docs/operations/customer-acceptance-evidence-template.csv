@@ -1,0 +1,2 @@
+release_commit,environment,tested_at_utc,organization_ref_masked,operator,reviewer,capability,test_case,result,evidence_reference,known_limitations,rollback_verified
+,,,,,,,,BLOCKED_EXTERNAL,,,

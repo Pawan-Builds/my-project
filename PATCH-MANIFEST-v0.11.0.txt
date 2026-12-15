@@ -1,0 +1,47 @@
+BYOC PLATFORM INCREMENTAL PATCH MANIFEST
+Release: v0.11.0
+Codename: Customer Deployment Modes
+Base: tested BYOC v0.10.0
+Archive: byoc-customer-deployment-modes-patch-v0.11.0.zip
+Patch type: in-place overlay; not a full project replacement
+
+PRIMARY IMPLEMENTATION
+- Customer-owned deterministic Terraform source export ZIPs.
+- GitHub App-backed source branch and PR creation in the organization's selected repository.
+- PR-only customer GitHub Actions plan workflow and manually dispatched exact-saved-plan apply workflow.
+- AWS OIDC role instructions and protected GitHub production Environment gate.
+- Tenant-scoped delivery metadata/history, idempotency, audit events and optional per-delivery authenticated CI callbacks.
+- Additive provisioning migration 0003_customer_delivery.sql.
+
+SUPPORTED SCOPE
+- AWS only.
+- Fixed templates only: private_s3_bucket and private_ecr_repository.
+- Existing BYOC managed execution remains a separate mode.
+- Source export and opening a PR do not mutate customer cloud resources.
+- No arbitrary HCL, Azure/GCP provisioning, updates/destroy, drift remediation, or general app-runtime deployment in this release.
+
+UPGRADE
+- Extract ZIP into the existing Startup.v2/startupV2 repository root.
+- Preserve .env, .venv, node_modules, .git, databases, Terraform state, AWS credentials and customer data.
+- Follow PATCH-INSTRUCTIONS-v0.11.0.md.
+- Apply migration with: make migrate-provisioning-v011
+- Rebuild: github-integration-service, provisioning-service, provisioning-worker, dashboard.
+
+VALIDATION IN PATCH-AUTHORING WORKSPACE
+- Full backend suite: 133 passed.
+- Provisioning service suite: 14 passed.
+- GitHub integration service suite: 23 passed.
+- Python compileall: passed.
+- Docker Compose YAML parse and service-presence assertions: passed.
+- Generated GitHub Actions workflow YAML parsing: passed.
+- Migration shell syntax: passed.
+- Provisioning dashboard TSX transpilation: passed.
+
+NOT RUN / NOT CERTIFIED
+- Docker image build or live Compose deployment (Docker unavailable in patch-authoring runtime).
+- npm install, Next.js lint or full production build.
+- Live GitHub App permission update/reinstall and real branch/PR creation.
+- Live AWS OIDC trust, customer IAM policies and real Terraform plan/apply on GitHub-hosted runners.
+- Production migration/restore, full security review, penetration testing, worker isolation and launch gates.
+
+The passing automated tests are not a production certification. Complete all live integration and security gates in PATCH-INSTRUCTIONS-v0.11.0.md and the provisioning PRODUCTION_READINESS.md before customer production use.

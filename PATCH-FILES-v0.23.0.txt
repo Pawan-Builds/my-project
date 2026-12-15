@@ -1,0 +1,46 @@
+BYOC v0.23.0 — Razorpay + NEFT/RTGS billing
+Base: v0.22.1
+This is an incremental overlay. Merge .env.example; do not overwrite .env.
+
+Root/configuration:
+.env.example
+Makefile
+docker-compose.yml
+CHANGELOG-v0.23.0.md
+PATCH-INSTRUCTIONS-v0.23.0.md
+PRODUCTION_READINESS-v0.23.0.md
+README-v0.23.0.md
+README.md
+
+Current product/billing policy documentation:
+docs/product/trial-and-entitlement-model.md
+docs/product/product-decisions.md
+docs/operations/customer-acceptance-v0.22.1.md
+docs/releases/product-surface-matrix-v0.22.1.md
+
+Operational scripts and tests:
+scripts/customer_acceptance_v0221.py
+scripts/billing_reconcile_v023.py
+scripts/migrate-entitlements-v023.sh
+scripts/migrate-organizations-v023.sh
+scripts/tests/test_billing_reconcile_v023.py
+scripts/tests/test_customer_acceptance_v0221.py
+
+Entitlements/payment implementation:
+services/entitlements-service/app/billing.py
+services/entitlements-service/app/db.py
+services/entitlements-service/app/main.py
+services/entitlements-service/app/metering.py
+services/entitlements-service/migrations/0003_razorpay_bank_billing.sql
+services/entitlements-service/tests/test_billing_v023.py
+services/entitlements-service/tests/test_usage_metering.py
+
+Organization migration:
+services/organization-service/migrations/0002_four_plan_names_v023.sql
+
+Dashboard and pricing:
+web/dashboard/app/capabilities/page.tsx
+web/dashboard/app/console/billing/page.tsx
+web/dashboard/app/pricing/page.tsx
+web/dashboard/app/styles.css
+web/dashboard/scripts/check-product-surface.mjs

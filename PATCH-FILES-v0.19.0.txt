@@ -1,0 +1,28 @@
+BYOC v0.19.0 — Audit integrity and evidence export
+Incremental overlay for the existing, tested v0.18.0 repository.
+
+Makefile
+BUILD_STATUS-v0.19.0.md
+CHANGELOG-v0.19.0.md
+PATCH-INSTRUCTIONS-v0.19.0.md
+PRODUCTION_READINESS-v0.19.0.md
+PROJECT-READINESS-AND-LAUNCH-ROADMAP.md
+PATCH-FILES-v0.19.0.txt
+docs/provisioning/audit-integrity-v0.19.md
+scripts/migrate-provisioning-v019.sh
+services/provisioning-service/app/audit_integrity.py
+services/provisioning-service/app/db.py
+services/provisioning-service/app/main.py
+services/provisioning-service/app/worker.py
+services/provisioning-service/migrations/0008_audit_integrity.sql
+services/provisioning-service/tests/test_audit_integrity.py
+services/provisioning-service/tests/test_audit_evidence_api.py
+services/provisioning-service/tests/test_provisioning_service.py
+web/dashboard/app/console/audit-logs/page.tsx
+web/dashboard/app/console/compliance/page.tsx
+web/dashboard/app/console/deployments/page.tsx
+web/dashboard/app/console/governance/page.tsx
+web/dashboard/app/console/pipelines/page.tsx
+web/dashboard/app/console/provisioning/page.tsx
+
+No credentials, .env files, databases, Terraform state, cloud resources, or Docker volumes are included.

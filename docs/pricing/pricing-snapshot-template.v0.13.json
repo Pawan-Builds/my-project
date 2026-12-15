@@ -1,0 +1,9 @@
+{
+  "provider": "aws",
+  "region": "ap-south-1",
+  "currency": "USD",
+  "source_name": "REPLACE_WITH_OFFICIAL_PROVIDER_PRICE_SOURCE",
+  "source_url": "https://REPLACE_WITH_OFFICIAL_PROVIDER_PRICE_SOURCE",
+  "effective_at": "2026-12-01T00:00:00Z",
+  "rates": []
+}

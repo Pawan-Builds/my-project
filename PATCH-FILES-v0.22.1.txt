@@ -1,0 +1,17 @@
+Makefile
+README.md
+CHANGELOG-v0.22.1.md
+BUILD_STATUS-v0.22.1.md
+PRODUCTION_READINESS-v0.22.1.md
+PATCH-INSTRUCTIONS-v0.22.1.md
+services/catalog-service/app/catalog.py
+services/catalog-service/tests/test_catalog.py
+scripts/customer_acceptance_v0221.py
+scripts/tests/test_customer_acceptance_v0221.py
+docs/operations/customer-acceptance-v0.22.1.md
+docs/operations/customer-acceptance-evidence-template.csv
+docs/releases/product-surface-matrix-v0.22.1.md
+web/dashboard/app/console/agents/page.tsx
+web/dashboard/app/console/clusters/page.tsx
+web/dashboard/lib/console-navigation.ts
+web/dashboard/scripts/check-product-surface.mjs

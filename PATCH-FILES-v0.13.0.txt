@@ -1,0 +1,37 @@
+BYOC Platform v0.13.0 — incremental overlay manifest
+Base: existing Startup.v2/startupV2 after v0.12.0
+
+Modified existing files:
+README.md
+CHANGELOG.md
+BUILD_STATUS.md
+Makefile
+.env.example
+docker-compose.yml
+web/dashboard/app/page.tsx
+web/dashboard/components/console-shell.tsx
+web/dashboard/app/console/console.css
+web/dashboard/app/console/overview/page.tsx
+services/architecture-advisor-service/requirements-dev.txt
+services/architecture-advisor-service/Dockerfile
+services/architecture-advisor-service/requirements.txt
+services/entitlements-service/app/db.py
+services/architecture-advisor-service/app/recommender.py
+services/architecture-advisor-service/app/main.py
+services/architecture-advisor-service/app/schemas.py
+services/architecture-advisor-service/tests/test_advisor.py
+infra/local/postgres-init/01-create-databases.sql
+
+New files:
+PATCH-INSTRUCTIONS-v0.13.0.md
+PATCH-FILES-v0.13.0.txt
+scripts/create-architecture-db.sh
+scripts/migrate-architecture-v013.sh
+docs/pricing/architecture-studio-v0.13.md
+docs/pricing/pricing-snapshot-template.v0.13.json
+web/dashboard/app/console/architectures/page.tsx
+services/architecture-advisor-service/app/db.py
+services/architecture-advisor-service/migrations/0001_architecture_studio.sql
+services/architecture-advisor-service/tests/test_architecture_studio.py
+
+No files are deleted. The patch does not contain .env, database files, cloud credentials, Docker volumes, node_modules, or Python bytecode/cache directories.

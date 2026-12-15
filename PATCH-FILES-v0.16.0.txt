@@ -1,0 +1,35 @@
+BYOC Platform v0.16.0 — GCP Provisioning Foundation
+Incremental overlay target: tested v0.15.0
+
+Modified:
+.env.example
+Makefile
+docker-compose.yml
+README.md
+services/provisioning-service/README.md
+services/provisioning-service/PRODUCTION_READINESS.md
+services/provisioning-service/requirements.txt
+services/provisioning-service/app/config.py
+services/provisioning-service/app/db.py
+services/provisioning-service/app/executor.py
+services/provisioning-service/app/main.py
+services/provisioning-service/app/schemas.py
+services/provisioning-service/app/worker.py
+web/dashboard/app/console/provisioning/page.tsx
+
+Added:
+.env.v0.16.gcp.example
+PATCH-INSTRUCTIONS-v0.16.0.md
+PRODUCTION_READINESS-v0.16.0.md
+PATCH-FILES-v0.16.0.txt
+docs/provisioning/gcp-target-setup-v0.16.md
+infra/gcp/byoc-provisioner-custom-role.yaml
+infra/gcp/byoc-gcs-state-bucket-role.yaml
+infra/gcp/byoc-gcs-state-project-reader.yaml
+scripts/migrate-provisioning-v016.sh
+scripts/prepare-gcp-adc-local.sh
+scripts/validate-gcp-credentials.py
+services/provisioning-service/migrations/0005_gcp_targets.sql
+services/provisioning-service/app/templates/secure_gcp_storage_bucket.tf
+services/provisioning-service/app/templates/gcp_artifact_registry.tf
+services/provisioning-service/tests/test_gcp_provisioning.py

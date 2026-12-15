@@ -1,0 +1,61 @@
+# BYOC v0.21.0 patch file manifest
+
+Base: v0.20.1 (v0.20.0 + v0.20.1 dashboard navigation hotfix)
+Patch type: incremental overlay; preserve existing files not listed here.
+
+Changed/new application files: 48
+
+- .env.example
+- Makefile
+- README.md
+- docker-compose.yml
+- docs/product/competitive-positioning.md
+- docs/product/product-decisions.md
+- docs/product/trial-and-entitlement-model.md
+- scripts/diagnose-workspace-persistence.sh
+- scripts/ensure-local-volumes.sh
+- scripts/migrate-entitlements-v021.sh
+- scripts/migrate-organizations-v021.sh
+- scripts/tests/test_ensure_local_volumes.py
+- services/architecture-advisor-service/app/finops.py
+- services/architecture-advisor-service/app/main.py
+- services/deployment-service/app/db.py
+- services/deployment-service/app/main.py
+- services/deployment-service/app/security.py
+- services/deployment-service/tests/test_deployment_service.py
+- services/entitlements-service/app/db.py
+- services/entitlements-service/app/main.py
+- services/entitlements-service/app/metering.py
+- services/entitlements-service/migrations/0002_verified_billing.sql
+- services/entitlements-service/tests/test_entitlements.py
+- services/entitlements-service/tests/test_usage_metering.py
+- services/github-integration-service/app/main.py
+- services/github-integration-service/tests/test_github_integration.py
+- services/infrastructure-service/app/main.py
+- services/infrastructure-service/app/security.py
+- services/infrastructure-service/tests/test_infrastructure_service.py
+- services/organization-service/app/db.py
+- services/organization-service/app/main.py
+- services/organization-service/migrations/0001_workspace_preferences.sql
+- services/organization-service/tests/test_organizations.py
+- services/pipeline-service/app/main.py
+- services/pipeline-service/app/security.py
+- services/pipeline-service/tests/test_pipeline.py
+- services/provisioning-service/app/main.py
+- services/provisioning-service/app/security.py
+- services/provisioning-service/tests/test_governance.py
+- services/provisioning-service/tests/test_provisioning_service.py
+- web/dashboard/app/console/billing/page.tsx
+- web/dashboard/app/console/console.css
+- web/dashboard/app/console/overview/page.tsx
+- web/dashboard/app/page.tsx
+- web/dashboard/app/pricing/page.tsx
+- web/dashboard/app/styles.css
+- web/dashboard/components/auth-provider.tsx
+- web/dashboard/components/console-shell.tsx
+
+Release documentation:
+- PATCH-INSTRUCTIONS-v0.21.0.md
+- PRODUCTION_READINESS-v0.21.0.md
+- BUILD_STATUS-v0.21.0.md
+- CHANGELOG-v0.21.0.md

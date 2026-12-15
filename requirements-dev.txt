@@ -1,0 +1,19 @@
+-r services/catalog-service/requirements.txt
+-r services/catalog-service/requirements-dev.txt
+-r services/entitlements-service/requirements.txt
+-r services/entitlements-service/requirements-dev.txt
+-r services/architecture-advisor-service/requirements.txt
+-r services/architecture-advisor-service/requirements-dev.txt
+
+-r services/organization-service/requirements-dev.txt
+-e packages/platform-common
+
+-r services/github-integration-service/requirements-dev.txt
+
+-r services/pipeline-service/requirements-dev.txt
+
+-r services/deployment-service/requirements-dev.txt
+
+-r services/infrastructure-service/requirements-dev.txt
+
+-r services/provisioning-service/requirements-dev.txt

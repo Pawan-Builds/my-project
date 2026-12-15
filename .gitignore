@@ -1,0 +1,22 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+node_modules/
+.next/
+dist/
+build/
+coverage.xml
+htmlcov/
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# Local BuildKit mTLS material; never commit private keys or certificates.
+/secrets/

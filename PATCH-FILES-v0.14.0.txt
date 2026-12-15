@@ -1,0 +1,37 @@
+BYOC Platform v0.14.0 — exact incremental overlay file list
+
+Modified:
+.env.example
+BUILD_STATUS.md
+CHANGELOG.md
+Makefile
+PATCH-INSTRUCTIONS.md
+PRODUCTION_READINESS.md
+README.md
+docker-compose.yml
+services/architecture-advisor-service/app/db.py
+services/architecture-advisor-service/app/main.py
+services/architecture-advisor-service/app/schemas.py
+services/entitlements-service/app/db.py
+services/entitlements-service/tests/test_entitlements.py
+web/dashboard/app/console/console.css
+web/dashboard/app/console/overview/page.tsx
+web/dashboard/components/console-shell.tsx
+
+Added:
+PATCH-FILES-v0.14.0.txt
+PATCH-INSTRUCTIONS-v0.14.0.md
+docs/pricing/finops-v0.14.md
+infra/aws/finops-cost-explorer-readonly-policy.json
+scripts/export-aws-cost-explorer.py
+scripts/migrate-finops-v014.sh
+services/architecture-advisor-service/app/finops.py
+services/architecture-advisor-service/migrations/0002_finops.sql
+services/architecture-advisor-service/tests/test_aws_cost_export.py
+services/architecture-advisor-service/tests/test_finops.py
+web/dashboard/app/console/finops/page.tsx
+
+Total: 27 files (16 modified, 11 added).
+
+No .env, credentials, AWS SSO cache, Terraform state, database file, Docker volume,
+node_modules, .venv, or customer spend report is included.
