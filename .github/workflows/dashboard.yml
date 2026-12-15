@@ -16,6 +16,19 @@ jobs:
         working-directory: web/dashboard
     steps:
       - uses: actions/checkout@v4
+      - name: Normalize GHCR image namespace
+        id: image_namespace
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          image_repository="$(printf '%s' "$SOURCE_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          if [[ "$image_repository" != */* || "$image_repository" == /* || "$image_repository" == */ ]]; then
+            echo "::error::Invalid GitHub repository path for GHCR: $image_repository"
+            exit 1
+          fi
+          echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -35,5 +48,5 @@ jobs:
           context: ./web/dashboard
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}/dashboard:latest
-            ghcr.io/${{ github.repository }}/dashboard:${{ github.sha }}
+            ghcr.io/${{ steps.image_namespace.outputs.repository }}/dashboard:latest
+            ghcr.io/${{ steps.image_namespace.outputs.repository }}/dashboard:${{ github.sha }}
