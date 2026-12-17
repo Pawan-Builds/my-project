@@ -1,10 +1,10 @@
 name: architecture-advisor-service
 on:
   pull_request:
-    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", ".github/workflows/architecture-advisor-service.yml"]
+    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", "scripts/export-aws-cost-explorer.py", ".github/workflows/architecture-advisor-service.yml"]
   push:
     branches: [main]
-    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", ".github/workflows/architecture-advisor-service.yml"]
+    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", "scripts/export-aws-cost-explorer.py", ".github/workflows/architecture-advisor-service.yml"]
 permissions:
   contents: read
   packages: write

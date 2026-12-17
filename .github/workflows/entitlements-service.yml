@@ -55,7 +55,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
-          context: ./services/entitlements-service
+          context: .
+          file: services/entitlements-service/Dockerfile
           push: true
           tags: |
             ghcr.io/${{ steps.image_namespace.outputs.repository }}/entitlements-service:latest
