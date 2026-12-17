@@ -40,7 +40,10 @@ jobs:
           cache-dependency-path: services/github-integration-service/requirements*.txt
       - run: pip install -r services/github-integration-service/requirements-dev.txt packages/platform-common
       - run: ruff check services/github-integration-service
-      - run: pytest -q services/github-integration-service/tests
+      - name: Test GitHub integration service
+        env:
+          PYTHONPATH: services/github-integration-service:packages/platform-common
+        run: pytest -q services/github-integration-service/tests
   container:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

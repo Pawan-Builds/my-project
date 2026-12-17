@@ -23,7 +23,10 @@ jobs:
           cache-dependency-path: services/architecture-advisor-service/requirements*.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt ../../packages/platform-common
       - run: ruff check app tests ../../packages/platform-common
-      - run: pytest -q ../../packages/platform-common/tests tests
+      - name: Test architecture advisor and shared platform package
+        env:
+          PYTHONPATH: .:../../packages/platform-common
+        run: pytest -q ../../packages/platform-common/tests tests
 
   container:
     needs: test

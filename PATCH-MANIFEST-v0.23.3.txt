@@ -1,0 +1,7 @@
+version=v0.23.3
+base=v0.23.2
+patch_type=incremental-overlay
+migration=none
+secrets=none
+customer_data=none
+terraform_state=none

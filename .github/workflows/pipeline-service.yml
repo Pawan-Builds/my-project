@@ -56,11 +56,11 @@ jobs:
         run: ruff check services/pipeline-service
       - name: Test pipeline service
         env:
-          PYTHONPATH: packages/platform-common
+          PYTHONPATH: services/pipeline-service:packages/platform-common
         run: pytest -q services/pipeline-service/tests
       - name: Test GitHub integration contract
         env:
-          PYTHONPATH: packages/platform-common
+          PYTHONPATH: services/github-integration-service:packages/platform-common
         run: pytest -q services/github-integration-service/tests
       - name: Validate Python syntax
         run: python -m compileall -q services/pipeline-service/app services/github-integration-service/app

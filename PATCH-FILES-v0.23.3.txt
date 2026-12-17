@@ -1,0 +1,21 @@
+BYOC v0.23.3 patch files
+
+.github/workflows/architecture-advisor-service.yml
+.github/workflows/catalog-service.yml
+.github/workflows/entitlements-service.yml
+.github/workflows/github-integration-service.yml
+.github/workflows/pipeline-service.yml
+.gitignore
+services/entitlements-service/app/db.py
+services/provisioning-service/app/templates/azure_container_registry.tf
+services/provisioning-service/app/templates/secure_azure_storage_account.tf
+services/provisioning-service/tests/test_azure_provisioning.py
+web/dashboard/app/console/build/page.tsx
+CHANGELOG.md
+CHANGELOG-v0.23.3.md
+BUILD_STATUS.md
+BUILD_STATUS-v0.23.3.md
+PATCH-INSTRUCTIONS.md
+PATCH-INSTRUCTIONS-v0.23.3.md
+PATCH-FILES-v0.23.3.txt
+PATCH-MANIFEST-v0.23.3.txt

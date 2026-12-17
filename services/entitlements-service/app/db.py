@@ -68,7 +68,6 @@ def entitlement_payload(row: OrganizationEntitlement) -> dict:
         # Premium features unlock only after a verified paid subscription.
         active = False
 
-    plan = row.plan_name.lower()
     return {
         "org_id": row.org_id,
         "plan": row.plan_name,

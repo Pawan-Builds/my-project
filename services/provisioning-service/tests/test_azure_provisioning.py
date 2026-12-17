@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+import re
 import uuid
 
 import pytest
@@ -123,11 +124,12 @@ def test_azure_templates_are_version_pinned_and_have_secure_network_defaults():
     assert TEMPLATES["secure_azure_storage_account"]["version"] == "0.15.0"
     assert TEMPLATES["azure_container_registry"]["version"] == "0.15.0"
     assert 'version = "= 5.16.0"' in storage
-    assert "shared_access_key_enabled       = false" in storage
-    assert "public_network_access_enabled   = false" in storage
-    assert 'sku                           = "Premium"' in acr
-    assert "admin_enabled                 = false" in acr
-    assert "public_network_access_enabled = false" in acr
+    # Assert the security settings independent of Terraform's canonical spacing.
+    assert re.search(r"^\s*shared_access_key_enabled\s*=\s*false\s*$", storage, re.MULTILINE)
+    assert re.search(r"^\s*public_network_access_enabled\s*=\s*false\s*$", storage, re.MULTILINE)
+    assert re.search(r'^\s*sku\s*=\s*"Premium"\s*$', acr, re.MULTILINE)
+    assert re.search(r"^\s*admin_enabled\s*=\s*false\s*$", acr, re.MULTILINE)
+    assert re.search(r"^\s*public_network_access_enabled\s*=\s*false\s*$", acr, re.MULTILINE)
 
 
 def test_azure_target_registration_is_tenant_scoped_and_never_returns_external_id(tmp_path):

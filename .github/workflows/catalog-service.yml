@@ -23,7 +23,10 @@ jobs:
           cache-dependency-path: services/catalog-service/requirements*.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: ruff check app tests
-      - run: pytest -q
+      - name: Test catalog service
+        env:
+          PYTHONPATH: .
+        run: pytest -q
 
   container:
     needs: test

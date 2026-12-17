@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.23.3 — Consolidated CI/CD reliability hotfix
+
+- Corrected Python import paths for architecture-advisor, catalog, entitlements, GitHub integration and pipeline CI tests.
+- Added the shared platform package to entitlements CI dependencies and workflow path filters; removed the reported unused local.
+- Formatted the two Azure Terraform templates reported by `terraform fmt -check` and made the security-default test whitespace-independent.
+- Added `/console/build` and fixed `.gitignore` so Git tracks the route page instead of silently excluding it.
+- Preserved lint, Terraform, dashboard and container/publish gates. See `BUILD_STATUS-v0.23.3.md` for the validation boundary.
+
 ## v0.15.0 — Azure Provisioning & Deployment
 
 - Added Azure as a managed provisioning target while preserving AWS behavior.

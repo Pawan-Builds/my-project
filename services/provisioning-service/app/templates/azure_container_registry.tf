@@ -11,9 +11,9 @@ terraform {
 
 provider "azurerm" {
   features {}
-  subscription_id = var.subscription_id
-  tenant_id       = var.managing_tenant_id
-  use_oidc         = true
+  subscription_id                 = var.subscription_id
+  tenant_id                       = var.managing_tenant_id
+  use_oidc                        = true
   resource_provider_registrations = "none"
 }
 

@@ -11,6 +11,8 @@ node_modules/
 .next/
 dist/
 build/
+!/web/dashboard/app/console/build/
+!/web/dashboard/app/console/build/page.tsx
 coverage.xml
 htmlcov/
 *.log

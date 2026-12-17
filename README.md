@@ -76,3 +76,7 @@ Razorpay orders are created server-side in paise; checkout callback verification
 ## v0.23.1 — CI/CD reliability hotfix
 
 v0.23.1 fixes the source issues reported by the v0.23.0 GitHub Actions run: 80 Ruff findings across eight services, the organization-service test import path, and the missing `/console/build` landing page. It does not alter billing, payment behavior, migrations or cloud provisioning. Apply `PATCH-INSTRUCTIONS-v0.23.1.md` and verify the complete GitHub Actions run before release promotion. See `BUILD_STATUS-v0.23.1.md` for the exact local test evidence and outstanding checks.
+
+## v0.23.3 — Consolidated CI/CD reliability hotfix
+
+The v0.23.3 patch corrects service test import paths, the entitlements CI shared-package dependency, the reported Ruff finding, Azure Terraform formatting checks, and the `/console/build` route tracking issue. Apply `PATCH-INSTRUCTIONS-v0.23.3.md` on top of v0.23.2 and review `BUILD_STATUS-v0.23.3.md` before treating the release as complete. The hosted Ruff, Terraform, dashboard build and image-publishing gates must still pass.

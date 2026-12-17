@@ -114,3 +114,11 @@ Additional checks:
 - GitHub Actions has not yet been rerun on the resulting patch. The nine downstream container/publish jobs will only run if their prerequisite jobs pass and the workflow event/conditions permit them.
 
 These are source-level corrections with passing targeted Python and route checks, not a claim that the GitHub Actions run is green or that the release is production-certified.
+
+# BYOC v0.23.3 build status
+
+The v0.23.3 CI reliability patch is based on v0.23.2. It corrects the affected service test import paths, installs the entitlements service's shared platform dependency, removes the reported F841 variable, formats the two Azure Terraform templates, updates whitespace-sensitive security assertions, and ensures the `/console/build` page is not excluded by `.gitignore`.
+
+Affected Python suites run individually: architecture advisor/platform-common 38 passed; catalog 7; entitlements 44; GitHub integration 20; pipeline 24; provisioning 80 (213 passed total). Dashboard route validation checked 22 internal destinations across 42 source files, and product-surface validation passed.
+
+Ruff, Terraform 1.10.5 formatting, full dashboard TypeScript/Next.js build and hosted container publishing still require confirmation in the network-enabled GitHub Actions environment. This is not production certification. See `BUILD_STATUS-v0.23.3.md`.
