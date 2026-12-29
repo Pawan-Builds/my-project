@@ -69,7 +69,9 @@ def main() -> int:
         key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as handle:
-            handle.write(new_key + b"\n"); handle.flush(); os.fsync(handle.fileno())
+            handle.write(new_key + b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
         if input("Type ROTATE to commit: ").strip() != "ROTATE":
             key_path.unlink(missing_ok=True)
             print("Cancelled; no database values changed.")
