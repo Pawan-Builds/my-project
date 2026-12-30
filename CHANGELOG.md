@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.24.0 — Full-platform CI and release validation
+
+- Added a full-platform workflow for every push to `main`, every PR targeting `main`, and manual dispatch, independent of per-service path filters.
+- Added release targets covering all backend services, shared package, script tests, Ruff, Python compilation, dashboard lint/build, Terraform templates, Compose validation, and all application image builds.
+- Added Compose stack startup and read-only readiness probes for all nine APIs, Keycloak and the dashboard. Added a final aggregate release gate; the workflow builds images but does not publish them. Existing focused service workflows retain their publishing behavior.
+- No application runtime behavior, database schema, payment behavior, or customer infrastructure behavior is changed.
+
 ## v0.23.3 — Consolidated CI/CD reliability hotfix
 
 - Corrected Python import paths for architecture-advisor, catalog, entitlements, GitHub integration and pipeline CI tests.
@@ -64,3 +71,22 @@ See the previous release notes and per-version installation instructions in the 
 - Preserved downstream container/publish job dependencies; skipped jobs are expected to run only after their test jobs pass.
 - No database migration, billing behavior change, customer-data change or cloud-resource mutation is introduced.
 - Validation evidence and remaining CI gates are recorded in `BUILD_STATUS-v0.23.1.md`. Ruff itself and full dashboard lint/build still require a network-enabled CI/WSL rerun.
+
+## v0.25.0 — Customer acceptance and runtime integration gate
+
+- Extended the existing read-only customer acceptance runner with exact-origin CORS preflight checks for all nine browser-facing APIs.
+- Added validation of allowed GET methods and Authorization headers used by authenticated dashboard requests.
+- Changed local acceptance defaults to the canonical `http://localhost:3000` origin, matching `.env.example` and the local OIDC/browser configuration.
+- Added an authenticated workspace restoration contract: OIDC subject, organization membership, preferred workspace, membership subject/role and project response must agree.
+- Extended the Compose runtime smoke script so a healthy HTTP server is not enough: CORS, route contracts, catalogue maturity, four-plan pricing and public dashboard checks must also pass.
+- Added regressions for origin mismatch, preflight failures, workspace preference/membership mismatch, token redaction and functional smoke-gate failure propagation.
+- No database migration, customer data mutation, cloud provisioning or payment behavior change.
+
+## v0.26.0 — Background worker sandbox hardening
+
+- Hardened the infrastructure, pipeline, provisioning and preview-sweeper workers with an explicit non-root identity, read-only root filesystem, dropped Linux capabilities and `no-new-privileges`.
+- Added finite PID, memory and CPU limits plus bounded ephemeral `/tmp` tmpfs scratch space.
+- Kept provider identity, customer credential and BuildKit certificate mounts read-only; added a validator that rejects Docker socket and host-network access.
+- Added Compose configuration and live Docker-inspect checks to the full-stack smoke, with regression tests and local tuning variables.
+- No database migration, customer-data change, payment change, cloud IAM change or customer-resource mutation.
+- This is defense-in-depth; per-job VM/microVM or equivalent isolation and production egress controls remain required.

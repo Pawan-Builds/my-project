@@ -1,13 +1,3 @@
-# BYOC production readiness
-
-## v0.23.1 CI hotfix status
-
-This patch is not a production certification. It addresses the supplied CI failure set and passed 291 targeted Python tests plus dashboard route validation. A fresh Ruff run, dashboard lint/production build, Docker/Compose validation, Terraform validation, and a complete GitHub Actions rerun remain required before merge/release promotion. Confirm that downstream images are actually built and published.
-
-See `BUILD_STATUS-v0.23.1.md` and `PATCH-INSTRUCTIONS-v0.23.1.md`.
-
----
-
 # Production readiness — BYOC Platform v0.14.0
 
 v0.14.0 adds FinOps visibility and budgets. Passing the local automated suite is necessary but is not a production certification.
@@ -81,3 +71,13 @@ The v0.11.0 incremental delivery-mode implementation is **not production-certifi
 - Source export and creating a GitHub PR do not create resources; apply is a separate customer-approved workflow.
 
 See `PATCH-INSTRUCTIONS-v0.11.0.md` and `services/provisioning-service/PRODUCTION_READINESS.md` for deployment-specific runbooks.
+
+---
+
+# Current production-readiness assessment
+
+Use `PRODUCTION_READINESS-v0.25.0.md` and `docs/releases/product-capability-matrix-v0.25.0.md` as the current assessment. Earlier version sections below are historical and do not supersede the v0.25.0 capability boundaries and required staging/customer acceptance gates.
+
+## v0.26.0 worker hardening status
+
+The four Compose background workers have a defense-in-depth baseline: non-root identity, read-only root filesystem, no Linux capabilities, no-new-privileges, PID/CPU/memory limits, ephemeral secure tmpfs and read-only runtime secret/certificate mounts. The Compose smoke checks the actual running container settings. This does not constitute hostile-code isolation or a production certification. Per-job VM/microVM or reviewed equivalent isolation, network egress controls, workload identity, restore testing and independent security review remain launch gates. See `PRODUCTION_READINESS-v0.26.0.md`.

@@ -122,3 +122,22 @@ The v0.23.3 CI reliability patch is based on v0.23.2. It corrects the affected s
 Affected Python suites run individually: architecture advisor/platform-common 38 passed; catalog 7; entitlements 44; GitHub integration 20; pipeline 24; provisioning 80 (213 passed total). Dashboard route validation checked 22 internal destinations across 42 source files, and product-surface validation passed.
 
 Ruff, Terraform 1.10.5 formatting, full dashboard TypeScript/Next.js build and hosted container publishing still require confirmation in the network-enabled GitHub Actions environment. This is not production certification. See `BUILD_STATUS-v0.23.3.md`.
+
+
+# BYOC v0.24.0 build status
+
+The v0.24.0 patch adds an unfiltered full-platform CI workflow and reusable Make targets for the complete backend/shared/scripts test suite, dashboard lint/build, Terraform validation, Compose validation and all Compose application image builds. The Compose job also starts the isolated stack and probes all nine APIs, Keycloak realm discovery and the dashboard. The aggregate release-gate job fails unless every validation job succeeds. Existing focused service workflows and publishing behavior are retained.
+
+The workflow and Makefile changes were statically checked in the patch-authoring environment. Full pytest/Ruff execution, npm production build, Terraform validation and Docker Compose builds remain to be executed by local validation and the newly added hosted workflow. This is a CI coverage milestone, not production certification.
+
+
+# BYOC v0.25.0 build status
+
+v0.25.0 extends the existing read-only acceptance runner and the full Compose runtime smoke. It checks exact-origin CORS preflight for all nine browser-facing APIs, expected GET/Authorization allowance, existing route/catalogue/pricing contracts, and authenticated workspace restoration consistency (OIDC subject ↔ membership ↔ preferred workspace ↔ projects). The Compose smoke job now fails when the functional acceptance preflight fails, even if all containers are healthy.
+
+Local patch-authoring validation: all `scripts/tests` passed (38/38); Python compilation and `bash -n scripts/ci/smoke-compose-stack.sh` passed. Ruff was not installed in this patch-authoring environment, so run the repository's normal `ruff check services packages scripts` and `make test-release-v024` after applying. The live browser/API preflight and authenticated customer checks must be run against the user's local/staging stack; they were not executed in this patch-authoring environment. This patch does not certify external cloud provisioning, real BuildKit execution, payment collection, security review or recovery.
+
+
+# BYOC v0.26.0 build status
+
+v0.26.0 hardens the four background workers and adds both resolved-Compose and live Docker-inspect policy validators. The runtime smoke now fails if a running worker is root, has a writable root filesystem, retains capabilities, lacks no-new-privileges or resource limits, exposes writable `/run` credential mounts, uses host networking or mounts the Docker socket. Full runtime Docker validation must be rerun on the release host and in hosted CI; the patch authoring environment does not provide a Docker daemon or Ruff installation.

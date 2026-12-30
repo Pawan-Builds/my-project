@@ -99,6 +99,19 @@ services:
     restart: unless-stopped
 
   infrastructure-worker:
+    user: "65532:65532"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 128
+    mem_limit: ${INFRA_WORKER_MEMORY_LIMIT:-1g}
+    cpus: ${INFRA_WORKER_CPU_LIMIT:-1.0}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m,mode=1777
+    stop_grace_period: 30s
     build:
       context: .
       dockerfile: services/infrastructure-service/Dockerfile
@@ -348,6 +361,19 @@ services:
       retries: 10
 
   pipeline-worker:
+    user: "65532:65532"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 256
+    mem_limit: ${PIPELINE_WORKER_MEMORY_LIMIT:-4g}
+    cpus: ${PIPELINE_WORKER_CPU_LIMIT:-2.0}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=2g,mode=1777
+    stop_grace_period: 30s
     build:
       context: .
       dockerfile: services/pipeline-service/Dockerfile
@@ -433,6 +459,19 @@ services:
       retries: 10
 
   deployment-preview-sweeper:
+    user: "65532:65532"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 64
+    mem_limit: ${PREVIEW_SWEEPER_MEMORY_LIMIT:-512m}
+    cpus: ${PREVIEW_SWEEPER_CPU_LIMIT:-0.5}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+    stop_grace_period: 30s
     build:
       context: .
       dockerfile: services/deployment-service/Dockerfile
@@ -512,6 +551,19 @@ services:
     restart: unless-stopped
 
   provisioning-worker:
+    user: "65532:65532"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 128
+    mem_limit: ${PROVISIONING_WORKER_MEMORY_LIMIT:-2g}
+    cpus: ${PROVISIONING_WORKER_CPU_LIMIT:-2.0}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+    stop_grace_period: 30s
     networks:
       default: {}
       provisioning_runtime:

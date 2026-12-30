@@ -244,3 +244,52 @@ test-billing-cli-v023:
 
 test-release-v023: test test-volume-persistence test-customer-acceptance-unit test-billing-cli-v023 test-billing-v023 test-product-surface
 	cd web/dashboard && npm run lint && npm run build
+
+
+# v0.24 full-platform release validation. These targets intentionally run the
+# complete supported test surface instead of relying on per-service path filters.
+.PHONY: lint-release-v024 compile-release-v024 test-scripts-v024 test-backend-v024 validate-terraform-v024 validate-compose-v024 build-containers-v024 test-release-v024
+
+lint-release-v024:
+	ruff check services packages scripts
+
+compile-release-v024:
+	python -m compileall -q services packages scripts
+
+test-scripts-v024:
+	python -m pytest -q scripts/tests
+
+test-backend-v024: lint-release-v024 compile-release-v024 test test-scripts-v024
+
+validate-terraform-v024:
+	terraform fmt -check -recursive services/provisioning-service/app/templates
+	@set -eu; \
+	for template in services/provisioning-service/app/templates/*.tf; do \
+	  validation_dir="$$(mktemp -d)"; \
+	  trap 'rm -rf "$$validation_dir"' EXIT; \
+	  cp "$$template" "$$validation_dir/main.tf"; \
+	  terraform -chdir="$$validation_dir" init -backend=false -input=false -no-color; \
+	  terraform -chdir="$$validation_dir" validate -no-color; \
+	  rm -rf "$$validation_dir"; \
+	  trap - EXIT; \
+	done
+
+validate-compose-v024:
+	docker compose config --quiet
+
+build-containers-v024: validate-compose-v024
+	docker compose build --parallel
+
+# Full local gate. In CI these checks run as separate parallel jobs and are
+# combined by full-platform-release-validation.yml.
+test-release-v024: test-backend-v024 dashboard-check validate-terraform-v024 build-containers-v024
+
+
+# v0.26.0: assert that all background worker containers have the required
+# non-root, read-only, capability, tmpfs and kernel resource controls.
+.PHONY: validate-worker-sandbox-v026 test-release-v026
+
+validate-worker-sandbox-v026:
+	python scripts/provisioning_worker_sandbox_check.py
+
+test-release-v026: test-release-v024 validate-worker-sandbox-v026

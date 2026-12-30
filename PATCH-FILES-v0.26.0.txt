@@ -1,0 +1,20 @@
+BYOC v0.26.0 incremental patch files
+
+docker-compose.yml
+.env.example
+Makefile
+scripts/provisioning_worker_sandbox_check.py
+scripts/ci/smoke-compose-stack.sh
+scripts/tests/test_provisioning_worker_sandbox.py
+scripts/tests/test_compose_stack_smoke.py
+CHANGELOG.md
+CHANGELOG-v0.26.0.md
+BUILD_STATUS.md
+BUILD_STATUS-v0.26.0.md
+PRODUCTION_READINESS.md
+PRODUCTION_READINESS-v0.26.0.md
+PATCH-INSTRUCTIONS.md
+PATCH-INSTRUCTIONS-v0.26.0.md
+PATCH-MANIFEST-v0.26.0.txt
+PATCH-FILES-v0.26.0.txt
+docs/provisioning/worker-sandbox-hardening-v0.26.0.md

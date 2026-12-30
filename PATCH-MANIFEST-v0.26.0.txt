@@ -1,0 +1,12 @@
+version=v0.26.0
+base=v0.25.0
+patch_type=incremental-overlay
+migration=none
+secrets=none
+customer_data=none
+terraform_state=none
+cloud_mutations=none
+purpose=background-worker-sandbox-hardening
+workers=infrastructure-worker,pipeline-worker,provisioning-worker,deployment-preview-sweeper
+security_controls=nonroot,read-only-rootfs,cap-drop-all,no-new-privileges,pids-cpu-memory-limits,ephemeral-tmpfs,readonly-credential-mounts,no-docker-socket
+production_claim=not-certified
