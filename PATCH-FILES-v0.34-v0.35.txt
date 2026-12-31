@@ -1,0 +1,38 @@
+BYOC v0.34.0 + v0.35.0 incremental implementation file inventory
+Baseline: BYOC v0.33.0 (includes the tested v0.32/v0.33 implementation)
+
+Application and release orchestration:
+- Makefile
+- .github/workflows/full-platform-release-validation.yml
+- services/provisioning-service/app/templates/secure_azure_storage_account.tf
+
+v0.34 live acceptance implementation:
+- scripts/verify_release_databases_v034.py
+- scripts/verify_kubernetes_execution_v034.py
+- scripts/run_cloud_acceptance_v034.py
+- scripts/verify_deployment_runtime_v034.py
+- scripts/run_postgres_release_migrations_v034.py
+- scripts/tests/test_production_acceptance_v034.py
+- scripts/tests/test_release_database_gate_v034.py
+- infra/acceptance/aws/main.tf
+- infra/acceptance/azure/main.tf
+- infra/acceptance/gcp/main.tf
+
+v0.35 offsite backup and restore implementation:
+- scripts/offsite_backup_v035.py
+- scripts/restore_offsite_backup_v035.py
+- scripts/tests/test_offsite_backup_v035.py
+- infra/aws/production-backup-bucket-v035/main.tf
+
+Operational and release documentation:
+- APPLY-FIRST.md
+- PATCH-INSTRUCTIONS-v0.34-v0.35.md
+- BUILD_STATUS-v0.34.0.md
+- BUILD_STATUS-v0.35.0.md
+- CHANGELOG-v0.34.0.md
+- CHANGELOG-v0.35.0.md
+- docs/operations/v0.34-v0.35-critical-readiness.md
+- PATCH-FILES-v0.34-v0.35.txt
+
+The ZIP includes all files at these exact repository-relative paths and the standalone
+unified patch under PATCHES/byoc-v0.34-v0.35-implementation.patch.

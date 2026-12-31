@@ -1,0 +1,36 @@
+BYOC incremental implementation package
+Releases: v0.34.0 + v0.35.0
+Baseline: tested BYOC v0.33.0
+Changed repository files: 27
+Incremental implementation patch, not a complete source export.
+Contains actual service acceptance scripts, backup/restore code, tests, Terraform modules, Makefile and CI workflow.
+
+.github/workflows/full-platform-release-validation.yml
+APPLY-FIRST.md
+BUILD_STATUS-v0.34.0.md
+BUILD_STATUS-v0.35.0.md
+BUILD_STATUS.md
+CHANGELOG-v0.34.0.md
+CHANGELOG-v0.35.0.md
+CHANGELOG.md
+Makefile
+PATCH-FILES-v0.34-v0.35.txt
+PATCH-INSTRUCTIONS-v0.34-v0.35.md
+docs/operations/v0.34-v0.35-critical-readiness.md
+infra/acceptance/aws/main.tf
+infra/acceptance/azure/main.tf
+infra/acceptance/gcp/main.tf
+infra/aws/production-backup-bucket-v035/main.tf
+scripts/offsite_backup_v035.py
+scripts/restore_offsite_backup_v035.py
+scripts/run_cloud_acceptance_v034.py
+scripts/run_postgres_release_migrations_v034.py
+scripts/tests/test_offsite_backup_v035.py
+scripts/tests/test_production_acceptance_v034.py
+scripts/tests/test_release_database_gate_v034.py
+scripts/verify_deployment_runtime_v034.py
+scripts/verify_kubernetes_execution_v034.py
+scripts/verify_release_databases_v034.py
+services/provisioning-service/app/templates/secure_azure_storage_account.tf
+
+Standalone unified patch: PATCHES/byoc-v0.34-v0.35-implementation.patch

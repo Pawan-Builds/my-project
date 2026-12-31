@@ -1,0 +1,3366 @@
+diff --git a/.github/workflows/full-platform-release-validation.yml b/.github/workflows/full-platform-release-validation.yml
+index ce9feb0..0c8fc4e 100755
+--- a/.github/workflows/full-platform-release-validation.yml
++++ b/.github/workflows/full-platform-release-validation.yml
+@@ -155,8 +155,8 @@ jobs:
+           terraform_version: "1.10.5"
+           terraform_wrapper: false
+ 
+-      - name: Format and validate all provisioning templates
+-        run: make validate-terraform-v024
++      - name: Format and validate all provisioning templates and release acceptance modules
++        run: make validate-terraform-v024 validate-production-terraform-v035
+ 
+   container-builds:
+     name: Compose images and functional runtime acceptance
+@@ -253,6 +253,51 @@ jobs:
+           PYTHONPATH: services/provisioning-service:packages/platform-common
+         run: python -m pytest -q services/provisioning-service/tests/test_postgres_execution_safety_v028.py
+ 
++  all-service-postgres-migrations:
++    name: PostgreSQL migration and schema integration (all services)
++    runs-on: ubuntu-latest
++    timeout-minutes: 25
++    services:
++      postgres:
++        image: postgres:16
++        env:
++          POSTGRES_DB: byoc_test
++          POSTGRES_USER: byoc_test
++          POSTGRES_PASSWORD: byoc-test-only-password
++        ports:
++          - 5432:5432
++        options: >-
++          --health-cmd "pg_isready -U byoc_test -d byoc_test"
++          --health-interval 5s
++          --health-timeout 5s
++          --health-retries 10
++    steps:
++      - name: Check out source
++        uses: actions/checkout@v4
++
++      - name: Set up Python
++        uses: actions/setup-python@v5
++        with:
++          python-version: "3.13"
++          cache: pip
++          cache-dependency-path: requirements-dev.txt
++
++      - name: Install PostgreSQL client
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y postgresql-client
++
++      - name: Install repository Python dependencies
++        run: python -m pip install -r requirements-dev.txt
++
++      - name: Create isolated temporary DBs, apply service migrations and verify schema
++        env:
++          BYOC_RELEASE_TEST_ADMIN_DATABASE_URL: postgresql+psycopg://byoc_test:byoc-test-only-password@127.0.0.1:5432/byoc_test
++          BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM: 127.0.0.1
++          BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM: byoc_test
++          BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE: "true"
++        run: python scripts/run_postgres_release_migrations_v034.py --json-report artifacts/acceptance/postgres-migrations.json
++
+   isolated-execution-security:
+     name: Isolated Terraform execution and cloud credential security
+     runs-on: ubuntu-latest
+@@ -294,6 +339,7 @@ jobs:
+       - container-builds
+       - provisioning-postgres-migration
+       - isolated-execution-security
++      - all-service-postgres-migrations
+     runs-on: ubuntu-latest
+     steps:
+       - name: Require every validation job to succeed
+@@ -305,6 +351,7 @@ jobs:
+           CONTAINERS_RESULT: ${{ needs.container-builds.result }}
+           PROVISIONING_POSTGRES_RESULT: ${{ needs.provisioning-postgres-migration.result }}
+           ISOLATED_EXECUTION_RESULT: ${{ needs.isolated-execution-security.result }}
++          ALL_SERVICE_POSTGRES_RESULT: ${{ needs.all-service-postgres-migrations.result }}
+         run: |
+           set -euo pipefail
+           printf 'Backend test matrix: %s\n' "$BACKEND_TESTS_RESULT"
+@@ -314,6 +361,7 @@ jobs:
+           printf 'Container build and startup smoke: %s\n' "$CONTAINERS_RESULT"
+           printf 'Provisioning PostgreSQL migration: %s\n' "$PROVISIONING_POSTGRES_RESULT"
+           printf 'Isolated execution security: %s\n' "$ISOLATED_EXECUTION_RESULT"
++          printf 'All-service PostgreSQL migrations: %s\n' "$ALL_SERVICE_POSTGRES_RESULT"
+ 
+           for result in \
+             "$BACKEND_TESTS_RESULT" \
+@@ -322,7 +370,8 @@ jobs:
+             "$TERRAFORM_RESULT" \
+             "$CONTAINERS_RESULT" \
+             "$PROVISIONING_POSTGRES_RESULT" \
+-            "$ISOLATED_EXECUTION_RESULT"; do
++            "$ISOLATED_EXECUTION_RESULT" \
++            "$ALL_SERVICE_POSTGRES_RESULT"; do
+             if [[ "$result" != "success" ]]; then
+               echo "Full-platform release validation is blocked."
+               exit 1
+diff --git a/APPLY-FIRST.md b/APPLY-FIRST.md
+new file mode 100644
+index 0000000..429a2e2
+--- /dev/null
++++ b/APPLY-FIRST.md
+@@ -0,0 +1,9 @@
++# BYOC v0.34.0 + v0.35.0 implementation package
++
++**Base:** v0.33.0 tested source.
++
++**Package layout:** source files are stored at real project-relative paths in this ZIP. Copy/extract the ZIP into your repo root. The complete unified patch is also at `PATCHES/byoc-v0.34-v0.35-implementation.patch`.
++
++**First:** read `PATCH-INSTRUCTIONS-v0.34-v0.35.md`; then run `make test-release-v034`, `make test-offsite-backup-v035` and `make validate-production-terraform-v035`.
++
++**Safety:** do not run cloud, cluster, backup or restore acceptance on production without reviewing the target and runbook. Live mutation commands require exact target confirmation; restore commands are restricted to empty test databases.
+diff --git a/BUILD_STATUS-v0.34.0.md b/BUILD_STATUS-v0.34.0.md
+new file mode 100644
+index 0000000..e0e8866
+--- /dev/null
++++ b/BUILD_STATUS-v0.34.0.md
+@@ -0,0 +1,5 @@
++# BYOC v0.34.0 build status
++
++Implemented live acceptance code for eight PostgreSQL schemas/TLS, Kubernetes/Cilium execution isolation, provider identity/basic CRUD canaries, Docker Compose/Kubernetes/Helm partial-failure recovery, and a disposable all-service PostgreSQL migration integration gate.
++
++The full-platform CI workflow now applies every service migration against isolated disposable PostgreSQL databases and verifies the resulting SQLAlchemy schema contracts. The local scripts test suite passed **115 tests**; Python compilation, shell syntax, Makefile parsing, workflow YAML validation and `git diff --check` passed. The user-provided v0.33 release gate passed. No live cloud account, cluster or eight-database production connection was available here; these acceptance checks must still be run in staging.
+diff --git a/BUILD_STATUS-v0.35.0.md b/BUILD_STATUS-v0.35.0.md
+new file mode 100644
+index 0000000..714c39e
+--- /dev/null
++++ b/BUILD_STATUS-v0.35.0.md
+@@ -0,0 +1,5 @@
++# BYOC v0.35.0 build status
++
++Implemented an all-eight-PostgreSQL-database age-encrypted offsite backup set, S3 SSE-KMS/versioning/Object Lock COMPLIANCE verification, KMS rotation enforcement, exact-version aggregate index and isolated restore drill. Added the dedicated AWS bucket/KMS Terraform module.
++
++The complete local `scripts/tests` suite passed **115 tests**, including the v0.35 backup/restore and v0.34 acceptance checks. A live backup/restore drill, Terraform CLI validation and provider-account checks were not run here. Restore checks include archive hashes, transactional `pg_restore`, `SELECT 1` and table-count equality; application-level/row-level semantic comparisons are still an additional recovery exercise.
+diff --git a/BUILD_STATUS.md b/BUILD_STATUS.md
+index f4a8523..3a32a8a 100755
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -176,3 +176,44 @@ The implementation adds read-only Docker Compose/Kubernetes/Helm reconciliation,
+ Validation confirmed in this authoring environment: 8 runtime-adapter tests, 3 recovery-sweeper tests and 7 backup/restore tests passed in isolated runs; two deployment API recovery cases also returned 2 passed, but that pytest process did not terminate cleanly. Python compileall, shell syntax validation and the static v0.31 Kubernetes manifest validator passed. Ruff is unavailable here; the full deployment-service test suite, full scripts suite and aggregate release target are not claimed as passed.
+ 
+ Not run: live PostgreSQL backup/restore, Docker/Compose validation or image build, Terraform validation, dashboard build, live Kubernetes/Cilium apply or FQDN allow/deny acceptance, offsite backup replication, and the PostgreSQL-backed provisioning integration test. Configure a disposable database and require `make test-release-v033` in the release environment before promotion. This patch is not production certification.
++
++
++# BYOC v0.34.0 + v0.35.0 build status
++
++## Source baseline
++
++- Based on the v0.33.0 source baseline. The user supplied a v0.33 `make test-release-v033` log with all listed suites complete and passing.
++- The implementation ZIP contains changed/new project files at their repository-relative paths, plus the corresponding unified patch and runbook.
++- No production credentials, `.env`, Terraform state, cloud resource IDs from live accounts, database dumps or private age identities are included.
++
++## Implemented in code
++
++- Eight-database PostgreSQL schema/TLS readiness gate using the real service SQLAlchemy models.
++- Live Kubernetes execution-isolation and Cilium FQDN allow/deny acceptance script.
++- Exact identity and opt-in create/destroy provider canaries for AWS, Azure and GCP.
++- Opt-in Docker Compose/Kubernetes partial-failure recovery/rollback canaries with digest-pinned images.
++- Eight-database age-encrypted offsite backup set, S3 SSE-KMS, key-rotation check, S3 versioning, Object Lock COMPLIANCE retention, pinned index and eight-database restore drill.
++- Dedicated AWS backup bucket/KMS Terraform module; new Make targets; full-platform CI Terraform validation for the added Terraform modules.
++
++## Validation performed in this authoring environment
++
++- `python -m pytest -q scripts/tests`: **107 passed**.
++- Focused v0.34/v0.35 and existing backup test group: **31 passed**.
++- Python compilation for all new/changed acceptance and backup scripts: passed.
++- `bash -n scripts/apply_execution_egress_v033.sh`: passed.
++- `make -n test-release-v035`: Makefile parsed and expanded successfully.
++- User-supplied `make test-release-v033` log: all backend suites, 83 script tests, dashboard lint/build, Terraform formatting/configuration, 14 Docker image builds, and v0.31-v0.33 focused checks passed.
++
++## Not validated here — must pass before production promotion
++
++- Ruff was not installed in this authoring container for the new files.
++- Terraform CLI was not installed here, so `terraform fmt/init/validate` for new modules must run in CI or the user's environment.
++- No live production PostgreSQL connections were supplied; run `make test-release-databases-v034` with all eight service database URLs.
++- No Kubernetes context/Cilium installation was available; run static and allow/deny cluster probes on the actual staging cluster.
++- No AWS/Azure/GCP account credentials were supplied; run provider canaries against approved disposable targets.
++- No Docker target was supplied; run runtime partial-failure canaries on approved staging Docker/Kubernetes targets.
++- No production DBs, S3 backup bucket, KMS key, age recipient/identity or isolated restore-test DBs were supplied; no real backup or restore drill was performed.
++- Cloud storage canaries verify provider identity and basic resource CRUD. They do not replace end-to-end tests of every BYOC provisioning template through the provisioning service.
++- Restore evidence verifies archive integrity, successful transactional restore, `SELECT 1` and user-table count. It does not yet compare every application's row-level/business invariants.
++
++**Release status: implementation and local unit validation complete; production acceptance remains gated on the live checks above.** Do not describe the platform as production-certified until those records have been collected.
+diff --git a/CHANGELOG-v0.34.0.md b/CHANGELOG-v0.34.0.md
+new file mode 100644
+index 0000000..8125e6b
+--- /dev/null
++++ b/CHANGELOG-v0.34.0.md
+@@ -0,0 +1,9 @@
++# BYOC v0.34.0 — Critical live acceptance gates
++
++- PostgreSQL schema and TLS gate for all eight services.
++- Cilium/Kubernetes execution isolation and opt-in allow/deny egress probe.
++- AWS/Azure/GCP identity and basic create/destroy canaries.
++- Docker Compose, Kubernetes and Helm partial-failure/recovery acceptance.
++- Make targets and CI Terraform validation.
++
++Live environments are not simulated by the tests. See `docs/operations/v0.34-v0.35-critical-readiness.md`.
+diff --git a/CHANGELOG-v0.35.0.md b/CHANGELOG-v0.35.0.md
+new file mode 100644
+index 0000000..ffbc344
+--- /dev/null
++++ b/CHANGELOG-v0.35.0.md
+@@ -0,0 +1,9 @@
++# BYOC v0.35.0 — Offsite database backup and restore assurance
++
++- Eight PostgreSQL DB backups encrypted with age and S3 SSE-KMS.
++- S3 versioning, Object Lock COMPLIANCE retention, KMS key rotation and immutable version-pinned index.
++- Eight-database restore drill to unique empty PostgreSQL targets.
++- AWS backup bucket/KMS Terraform module with scoped IAM, TLS enforcement and retention.
++- Backup requires operator attestation of maintenance mode and drained writers.
++
++See `docs/operations/v0.34-v0.35-critical-readiness.md` for setup and live run steps.
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index a930299..5eedfe1 100755
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,26 @@
+ # Changelog
+ 
++## v0.35.0 — Offsite database backup and restore assurance
++
++- Added encrypted, versioned backup sets for all eight platform PostgreSQL databases.
++- Added age payload encryption, customer-managed KMS verification/rotation checks, S3 versioning, public-access blocking, SSE-KMS and Object Lock COMPLIANCE retention.
++- Added a pinned aggregate backup index published last, with exact S3 version IDs, sizes and SHA-256 checksums.
++- Added a restore drill for all eight databases into distinct empty restore-test databases, with one-transaction `pg_restore`, table-count checks and evidence.
++- Added a dedicated AWS backup-bucket Terraform module with KMS rotation, retention, TLS/KMS bucket policy and scoped backup-role permissions.
++- Backup publication now requires operator attestation that writes are quiesced. The code does not toggle maintenance mode or drain workers automatically.
++- Live backup/restore drills and Terraform CLI validation are operator acceptance steps, not results inferred from unit tests.
++
++## v0.34.0 — Critical live acceptance gates
++
++- Added read-only production PostgreSQL schema/TLS checks for the eight persistent services using each service's actual SQLAlchemy metadata.
++- Added a disposable PostgreSQL 14+ integration gate that creates eight temporary databases, applies every ordered service SQL migration, checks the final model contract and drops only the databases created by the gate; added it to full-platform CI.
++- Added cluster-specific Kubernetes execution checks for Cilium CRD/API, Cilium L7 readiness, policy overlap, RuntimeClass, Pod Security, PVC and tokenless service account.
++- Added an opt-in Cilium allow/deny FQDN probe using an immutable digest-pinned image.
++- Added exact-account identity checks and explicit create/destroy canaries for AWS, Azure and GCP Terraform providers.
++- Added digest-pinned Docker Compose and Kubernetes partial-failure/recovery canaries with exact target confirmation and cleanup.
++- Added Make targets and CI Terraform validation for all new acceptance modules.
++- Live cluster, provider and production database checks require operator credentials and were not run in the authoring environment.
++
+ ## v0.24.0 — Full-platform CI and release validation
+ 
+ - Added a full-platform workflow for every push to `main`, every PR targeting `main`, and manual dispatch, independent of per-service path filters.
+@@ -148,3 +169,10 @@ See the previous release notes and per-version installation instructions in the
+ - Added an internal-key-protected Prometheus metrics endpoint without tenant/user labels.
+ - Added a cluster-context-bound Cilium policy preflight/apply helper. It fails closed when the Cilium CRD/API, ready Cilium DaemonSet or L7 proxy is not confirmed; it never installs Cilium into an arbitrary existing cluster.
+ - Added release and rollout documentation. Offsite replication, retention/object lock, secret-managed age identities and provider network allow/deny acceptance remain operator requirements.
++
++## v0.34.0 + v0.35.0
++
++- Added fail-closed production acceptance gates for live service databases, Kubernetes/Cilium execution isolation, provider identity/resource CRUD, and runtime failure/recovery.
++- Added disposable PostgreSQL migration integration to release CI.
++- Added encrypted/versioned/offsite PostgreSQL backup sets with KMS, Object Lock COMPLIANCE, exact-version index and restore drills.
++- Added AWS backup bucket/KMS Terraform module; updated deprecated AzureRM storage setting.
+diff --git a/Makefile b/Makefile
+index 0273c13..6624164 100755
+--- a/Makefile
++++ b/Makefile
+@@ -373,3 +373,110 @@ validate-cilium-egress-v033:
+ 
+ test-release-v033: test-release-v031 test-deployment-recovery-v032 test-backup-restore-v033 validate-cilium-egress-v033
+ 	python -m py_compile services/deployment-service/app/main.py services/deployment-service/app/db.py services/deployment-service/app/schemas.py services/deployment-service/app/agent.py services/deployment-service/app/adapters.py services/deployment-service/app/preview_sweeper.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py
++
++# v0.34.0: live acceptance gates for PostgreSQL schema contracts, Kubernetes
++# execution isolation/Cilium FQDN egress, provider identity/CRUD canaries, and
++# deployment recovery on disposable Docker/Kubernetes targets.
++.PHONY: test-production-acceptance-v034 test-release-databases-v034 \
++	acceptance-kubernetes-static-v034 acceptance-kubernetes-egress-v034 \
++	acceptance-cloud-v034 acceptance-runtime-compose-v034 acceptance-runtime-kubernetes-v034 acceptance-runtime-helm-v034 \
++	test-release-v034 test-postgres-migrations-v034
++
++BYOC_ACCEPTANCE_REPORT_DIR ?= artifacts/acceptance
++BYOC_CLOUD_PROVIDER ?=
++BYOC_CLOUD_TARGET_ID ?=
++BYOC_CLOUD_REGION ?=
++BYOC_CLOUD_PROFILE ?=
++BYOC_DOCKER_CONTEXT ?=
++BYOC_DOCKER_PROBE_IMAGE ?=
++BYOC_KUBERNETES_CONTEXT ?=
++BYOC_KUBERNETES_PROBE_IMAGE ?=
++BYOC_HELM_PROBE_IMAGE ?=
++BYOC_EGRESS_PROBE_IMAGE ?=
++
++# Tests are local/non-mutating; they do not create cloud resources or cluster pods.
++test-production-acceptance-v034:
++	python -m pytest -q scripts/tests/test_production_acceptance_v034.py scripts/tests/test_release_database_gate_v034.py
++
++# Checks eight live PostgreSQL service DBs against the actual SQLAlchemy models.
++# Connection strings must be supplied by your secret manager in BYOC_PROD_DB_URL_*.
++test-release-databases-v034:
++	python scripts/verify_release_databases_v034.py --environment production --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/database-schema-gate.json
++
++acceptance-kubernetes-static-v034:
++	@test -n "$(BYOC_KUBERNETES_CONTEXT)" || (echo "Set BYOC_KUBERNETES_CONTEXT to the exact cluster context" >&2; exit 2)
++	python scripts/verify_kubernetes_execution_v034.py --context "$(BYOC_KUBERNETES_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/kubernetes-static.json
++
++# This creates one temporary pod; run only on an approved staging/acceptance cluster.
++acceptance-kubernetes-egress-v034:
++	@test -n "$(BYOC_KUBERNETES_CONTEXT)" || (echo "Set BYOC_KUBERNETES_CONTEXT" >&2; exit 2)
++	@test -n "$(BYOC_EGRESS_PROBE_IMAGE)" || (echo "Set BYOC_EGRESS_PROBE_IMAGE to a reviewed sh+curl image pinned by sha256 digest" >&2; exit 2)
++	python scripts/verify_kubernetes_execution_v034.py --context "$(BYOC_KUBERNETES_CONTEXT)" --execute-probe --confirm-context "$(BYOC_KUBERNETES_CONTEXT)" --probe-image "$(BYOC_EGRESS_PROBE_IMAGE)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/kubernetes-egress.json
++
++# Creates and destroys a provider-native canary. The exact cloud target is repeated
++# as an explicit confirmation string; provider identity is verified before Terraform.
++acceptance-cloud-v034:
++	@test -n "$(BYOC_CLOUD_PROVIDER)" -a -n "$(BYOC_CLOUD_TARGET_ID)" -a -n "$(BYOC_CLOUD_REGION)" || (echo "Set BYOC_CLOUD_PROVIDER, BYOC_CLOUD_TARGET_ID and BYOC_CLOUD_REGION" >&2; exit 2)
++	python scripts/run_cloud_acceptance_v034.py --provider "$(BYOC_CLOUD_PROVIDER)" --target-id "$(BYOC_CLOUD_TARGET_ID)" --region "$(BYOC_CLOUD_REGION)" $(if $(BYOC_CLOUD_PROFILE),--profile "$(BYOC_CLOUD_PROFILE)",) --execute --confirm-target "$(BYOC_CLOUD_TARGET_ID)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/cloud-$(BYOC_CLOUD_PROVIDER).json
++
++# Creates and removes temporary runtime workloads. Use an isolated staging context.
++acceptance-runtime-compose-v034:
++	@test -n "$(BYOC_DOCKER_CONTEXT)" -a -n "$(BYOC_DOCKER_PROBE_IMAGE)" || (echo "Set BYOC_DOCKER_CONTEXT and BYOC_DOCKER_PROBE_IMAGE (digest-pinned BusyBox with sh/httpd/wget)" >&2; exit 2)
++	python scripts/verify_deployment_runtime_v034.py --runtime compose --target "$(BYOC_DOCKER_CONTEXT)" --probe-image "$(BYOC_DOCKER_PROBE_IMAGE)" --execute --confirm-target "$(BYOC_DOCKER_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/runtime-compose.json
++
++acceptance-runtime-kubernetes-v034:
++	@test -n "$(BYOC_KUBERNETES_CONTEXT)" -a -n "$(BYOC_KUBERNETES_PROBE_IMAGE)" || (echo "Set BYOC_KUBERNETES_CONTEXT and BYOC_KUBERNETES_PROBE_IMAGE (digest-pinned unprivileged nginx image)" >&2; exit 2)
++	python scripts/verify_deployment_runtime_v034.py --runtime kubernetes --target "$(BYOC_KUBERNETES_CONTEXT)" --probe-image "$(BYOC_KUBERNETES_PROBE_IMAGE)" --execute --confirm-target "$(BYOC_KUBERNETES_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/runtime-kubernetes.json
++
++acceptance-runtime-helm-v034:
++	@test -n "$(BYOC_KUBERNETES_CONTEXT)" -a -n "$(BYOC_HELM_PROBE_IMAGE)" || (echo "Set BYOC_KUBERNETES_CONTEXT and BYOC_HELM_PROBE_IMAGE (digest-pinned unprivileged nginx image listening on port 8080)" >&2; exit 2)
++	python scripts/verify_deployment_runtime_v034.py --runtime helm --target "$(BYOC_KUBERNETES_CONTEXT)" --probe-image "$(BYOC_HELM_PROBE_IMAGE)" --execute --confirm-target "$(BYOC_KUBERNETES_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/runtime-helm.json
++
++test-postgres-migrations-v034:
++	@test -n "$$BYOC_RELEASE_TEST_ADMIN_DATABASE_URL" || (echo "Set BYOC_RELEASE_TEST_ADMIN_DATABASE_URL to a disposable PostgreSQL admin URL with CREATEDB permission" >&2; exit 2)
++	@test -n "$$BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM" || (echo "Set BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM to the exact disposable database host" >&2; exit 2)
++	@test -n "$$BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM" || (echo "Set BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM to the exact disposable admin database name" >&2; exit 2)
++	@test "$$BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE" = "true" || (echo "Set BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE=true only for a disposable PostgreSQL instance" >&2; exit 2)
++	python scripts/run_postgres_release_migrations_v034.py --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/postgres-migrations.json
++
++test-release-v034: test-release-v033 test-production-acceptance-v034 test-postgres-migrations-v034
++	python -m py_compile scripts/verify_release_databases_v034.py scripts/run_postgres_release_migrations_v034.py scripts/verify_kubernetes_execution_v034.py scripts/run_cloud_acceptance_v034.py scripts/verify_deployment_runtime_v034.py
++	bash -n scripts/apply_execution_egress_v033.sh
++
++# v0.35.0: immutable offsite PostgreSQL backup set, KMS + age encryption,
++# S3 Object Lock COMPLIANCE retention and a full eight-database restore drill.
++.PHONY: test-offsite-backup-v035 validate-production-terraform-v035 \
++	offsite-backup-v035 offsite-restore-drill-v035 test-release-v035
++
++BYOC_BACKUP_BUCKET ?=
++BYOC_BACKUP_KMS_KEY_ID ?=
++BYOC_BACKUP_REGION ?=
++BYOC_AGE_RECIPIENT ?=
++BYOC_BACKUP_PROFILE ?=
++BYOC_BACKUP_INDEX_KEY ?=
++BYOC_BACKUP_INDEX_VERSION_ID ?=
++
++# Uses in-memory fakes only. No AWS or database credentials are required.
++test-offsite-backup-v035:
++	python -m pytest -q scripts/tests/test_offsite_backup_v035.py
++
++# Formatting and provider-schema validation; Terraform init runs with no backend.
++validate-production-terraform-v035:
++	terraform fmt -check -recursive infra/acceptance infra/aws/production-backup-bucket-v035 services/provisioning-service/app/templates
++	@set -e; for module in infra/acceptance/aws infra/acceptance/azure infra/acceptance/gcp infra/aws/production-backup-bucket-v035; do \
++		echo "Validating $$module"; \
++		terraform -chdir=$$module init -backend=false -input=false; \
++		terraform -chdir=$$module validate; \
++	done
++
++offsite-backup-v035:
++	@test -n "$(BYOC_BACKUP_BUCKET)" -a -n "$(BYOC_BACKUP_KMS_KEY_ID)" -a -n "$(BYOC_BACKUP_REGION)" -a -n "$(BYOC_AGE_RECIPIENT)" || (echo "Set BYOC_BACKUP_BUCKET, BYOC_BACKUP_KMS_KEY_ID, BYOC_BACKUP_REGION and BYOC_AGE_RECIPIENT" >&2; exit 2)
++	@test "$(BYOC_PLATFORM_BACKUP_QUIESCED)" = "true" || (echo "Set BYOC_PLATFORM_BACKUP_QUIESCED=true only after maintenance mode and worker drain" >&2; exit 2)
++	BYOC_PLATFORM_BACKUP_QUIESCED=true python scripts/offsite_backup_v035.py --bucket "$(BYOC_BACKUP_BUCKET)" --kms-key-id "$(BYOC_BACKUP_KMS_KEY_ID)" --region "$(BYOC_BACKUP_REGION)" --age-recipient "$(BYOC_AGE_RECIPIENT)" $(if $(BYOC_BACKUP_PROFILE),--profile "$(BYOC_BACKUP_PROFILE)",) --execute --confirm-bucket "$(BYOC_BACKUP_BUCKET)"
++
++offsite-restore-drill-v035:
++	@test -n "$(BYOC_BACKUP_BUCKET)" -a -n "$(BYOC_BACKUP_KMS_KEY_ID)" -a -n "$(BYOC_BACKUP_REGION)" -a -n "$(BYOC_BACKUP_INDEX_KEY)" -a -n "$(BYOC_BACKUP_INDEX_VERSION_ID)" || (echo "Set backup bucket/key/region and the exact index key/version ID from a successful backup" >&2; exit 2)
++	python scripts/restore_offsite_backup_v035.py --bucket "$(BYOC_BACKUP_BUCKET)" --kms-key-id "$(BYOC_BACKUP_KMS_KEY_ID)" --region "$(BYOC_BACKUP_REGION)" --index-key "$(BYOC_BACKUP_INDEX_KEY)" --index-version-id "$(BYOC_BACKUP_INDEX_VERSION_ID)" $(if $(BYOC_BACKUP_PROFILE),--profile "$(BYOC_BACKUP_PROFILE)",) --execute --confirm-index-key "$(BYOC_BACKUP_INDEX_KEY)"
++
++test-release-v035: test-release-v034 test-offsite-backup-v035 validate-production-terraform-v035
++	python -m py_compile scripts/offsite_backup_v035.py scripts/restore_offsite_backup_v035.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py
+diff --git a/PATCH-FILES-v0.34-v0.35.txt b/PATCH-FILES-v0.34-v0.35.txt
+new file mode 100644
+index 0000000..2b0b8a1
+--- /dev/null
++++ b/PATCH-FILES-v0.34-v0.35.txt
+@@ -0,0 +1,38 @@
++BYOC v0.34.0 + v0.35.0 incremental implementation file inventory
++Baseline: BYOC v0.33.0 (includes the tested v0.32/v0.33 implementation)
++
++Application and release orchestration:
++- Makefile
++- .github/workflows/full-platform-release-validation.yml
++- services/provisioning-service/app/templates/secure_azure_storage_account.tf
++
++v0.34 live acceptance implementation:
++- scripts/verify_release_databases_v034.py
++- scripts/verify_kubernetes_execution_v034.py
++- scripts/run_cloud_acceptance_v034.py
++- scripts/verify_deployment_runtime_v034.py
++- scripts/run_postgres_release_migrations_v034.py
++- scripts/tests/test_production_acceptance_v034.py
++- scripts/tests/test_release_database_gate_v034.py
++- infra/acceptance/aws/main.tf
++- infra/acceptance/azure/main.tf
++- infra/acceptance/gcp/main.tf
++
++v0.35 offsite backup and restore implementation:
++- scripts/offsite_backup_v035.py
++- scripts/restore_offsite_backup_v035.py
++- scripts/tests/test_offsite_backup_v035.py
++- infra/aws/production-backup-bucket-v035/main.tf
++
++Operational and release documentation:
++- APPLY-FIRST.md
++- PATCH-INSTRUCTIONS-v0.34-v0.35.md
++- BUILD_STATUS-v0.34.0.md
++- BUILD_STATUS-v0.35.0.md
++- CHANGELOG-v0.34.0.md
++- CHANGELOG-v0.35.0.md
++- docs/operations/v0.34-v0.35-critical-readiness.md
++- PATCH-FILES-v0.34-v0.35.txt
++
++The ZIP includes all files at these exact repository-relative paths and the standalone
++unified patch under PATCHES/byoc-v0.34-v0.35-implementation.patch.
+diff --git a/PATCH-INSTRUCTIONS-v0.34-v0.35.md b/PATCH-INSTRUCTIONS-v0.34-v0.35.md
+new file mode 100644
+index 0000000..239bb2c
+--- /dev/null
++++ b/PATCH-INSTRUCTIONS-v0.34-v0.35.md
+@@ -0,0 +1,23 @@
++# Apply BYOC v0.34 + v0.35
++
++This is an incremental implementation patch against the v0.33 source baseline. It contains project files in their repository-relative locations; it is not a full project export.
++
++1. From the project root, back up the repository and database, confirm `git status --short`, and create a commit or branch.
++2. Extract `byoc-v0.34-v0.35-implementation.zip` into the repository root, or apply the included `PATCHES/byoc-v0.34-v0.35-implementation.patch` with `git apply --check` followed by `git apply`.
++3. Activate `.venv`; configure a dedicated disposable PostgreSQL 14+ test instance with `CREATEDB` permission. Set the URL and all three safety confirmations before running the integrated release gate:
++
++   ```bash
++   source .venv/bin/activate
++   export BYOC_RELEASE_TEST_ADMIN_DATABASE_URL='postgresql+psycopg://<test-user>:<password>@<test-host>:5432/<test-admin-db>'
++   export BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM='<exact-test-host-from-the-URL>'
++   export BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM='<exact-test-admin-db-from-the-URL>'
++   export BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE=true
++   make test-release-v035
++   ```
++
++   The migration gate creates and drops eight unique temporary databases; it must not point at production. `test-release-v035` includes the v0.33 regression gate, v0.34 acceptance and PostgreSQL migration tests, the v0.35 backup/restore unit tests and Terraform module validation.
++4. Follow `docs/operations/v0.34-v0.35-critical-readiness.md` for database, cluster, provider, runtime, bucket, backup and restore acceptance.
++
++No cloud resources or live customer databases are modified by unit tests. Targets that create resources require explicit exact-target confirmation. Backup and restore require explicit execution confirmation, KMS/age setup, quiescence and isolated restore databases.
++
++Production promotion is blocked until all live acceptance evidence is collected. The AWS/Azure/GCP canaries verify identity and basic storage-resource create/destroy only; they do not replace end-to-end tests of every customer provisioning template through the provisioning service.
+diff --git a/docs/operations/v0.34-v0.35-critical-readiness.md b/docs/operations/v0.34-v0.35-critical-readiness.md
+new file mode 100644
+index 0000000..5b64910
+--- /dev/null
++++ b/docs/operations/v0.34-v0.35-critical-readiness.md
+@@ -0,0 +1,224 @@
++# BYOC v0.34.0 + v0.35.0 — critical production acceptance and backup
++
++This release adds executable acceptance gates. It does **not** claim that live
++cloud accounts or the customer's Kubernetes cluster have already passed. All
++mutating checks are explicit opt-in and require an exact target confirmation.
++The default Python tests use local fakes and do not create provider resources.
++
++## Scope
++
++### v0.34 — live acceptance
++
++- `verify_release_databases_v034.py` checks all eight configured PostgreSQL
++  service databases against the actual SQLAlchemy table/column metadata, requires
++  PostgreSQL 14+, checks connection TLS, and writes redacted evidence.
++- `verify_kubernetes_execution_v034.py` reads the target cluster and checks
++  Pod Security `restricted`, execution PVC RWX binding, tokenless service account,
++  approved gVisor/Kata RuntimeClass, NetworkPolicy/Cilium policy, cluster-wide
++  selector overlap, Cilium CRD/API, Cilium agent readiness and the L7 proxy.
++  `--execute-probe` temporarily creates one execution-labelled pod and verifies
++  one approved FQDN is reachable while a denied FQDN is blocked; it deletes the
++  probe pod before returning.
++- `run_cloud_acceptance_v034.py` confirms the exact AWS account, Azure
++  subscription or GCP project and can optionally create/destroy a uniquely named
++  low-cost provider-native storage canary with Terraform. Terraform uses the
++  same verified cloud identity (including explicit AWS profile) as the identity
++  check. If destroy fails, the private Terraform workspace/state is retained
++  and its path is included in the error.
++- `verify_deployment_runtime_v034.py` exercises partial failure and recovery on
++  a deliberately selected Docker Compose context, Kubernetes context or Helm
++  release. The Helm test installs a digest-pinned unprivileged web image, applies
++  a deliberately invalid image upgrade, verifies the old ready pod is preserved,
++  rolls back to the recorded deployed revision, and removes its temporary
++  namespace. All runtime probes require digest-pinned images and exact target
++  confirmation, and remove temporary resources in a `finally` block.
++
++The cloud canary is a provider identity and basic resource CRUD check. It is not
++an end-to-end execution of every customer Terraform template through the
++provisioning service. Full customer provisioning still requires per-template
++acceptance in each target provider account.
++
++### v0.35 — eight-database offsite backup and restore drill
++
++- All eight PostgreSQL service databases are mandatory. Each dump is verified
++  with `pg_restore --list`, age-encrypted, SHA-256 hashed, uploaded to S3 with
++  SSE-KMS and an explicit Object Lock `COMPLIANCE` retention date. S3 versioning,
++  all four public-access-block settings, bucket default KMS encryption, Object
++  Lock retention and KMS key state/rotation are checked before upload.
++- The aggregate index is uploaded last and includes the exact S3 object version
++  IDs, checksums, sizes and retention metadata. Preserve the index key and
++  version ID outside the source cluster.
++- The restore drill fetches the exact immutable index version and all referenced
++  versions, checks KMS/Object Lock/SHA-256/size, decrypts age archives in a
++  private temporary directory and restores each DB only to a unique empty test
++  DB named `*_restore_test` or `byoc_restore_*`. The restore helper uses one
++  PostgreSQL transaction, no `--clean`, and verifies `SELECT 1` plus the restored
++  user-table count. It does not yet perform a row-by-row or application-level
++  semantic comparison; include service-specific smoke queries in the disaster
++  recovery exercise.
++- `infra/aws/production-backup-bucket-v035` creates a dedicated versioned,
++  Object-Lock-enabled S3 bucket, KMS key with rotation, TLS/KMS bucket policy,
++  retention lifecycle and a scoped policy attached to an existing backup role.
++  Object Lock must be enabled when creating a new bucket; do not apply this
++  module to an existing bucket without reviewing its data and retention policy.
++
++## Apply the implementation patch
++
++1. Create and verify a source backup and database backup using your existing
++   deployment process. Apply the implementation ZIP from the repository root
++   after checking `git status --short`.
++2. Activate the existing project virtual environment and run:
++
++   ```bash
++   source .venv/bin/activate
++   make test-release-v034
++   make test-offsite-backup-v035
++   ```
++
++3. Run the all-service PostgreSQL migration integration gate against a dedicated
++   disposable PostgreSQL 14+ instance. The test creates eight uniquely named
++   temporary databases, creates each actual service model schema, applies every
++   SQL migration in order, validates the final schema, then drops only databases
++   it created. The account needs `CREATEDB` and permission to terminate/drop its
++   own temporary DBs:
++
++   ```bash
++   export BYOC_RELEASE_TEST_ADMIN_DATABASE_URL='postgresql+psycopg://<test-user>:<password>@<test-host>:5432/<test-admin-db>'
++   export BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM='<exact-test-host-from-the-URL>'
++   export BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM='<exact-test-admin-db-from-the-URL>'
++   export BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE=true
++   make test-postgres-migrations-v034
++   ```
++
++   Do not point this variable at production. This is a disposable migration
++   integration gate; the separate live database gate below checks deployed DBs.
++
++4. Validate Terraform modules (requires Terraform >=1.6 and network access to
++   the locked provider versions):
++
++   ```bash
++   make validate-production-terraform-v035
++   ```
++
++5. Run the live PostgreSQL schema gate. Load each URL from your secret manager
++   into `BYOC_PROD_DB_URL_ORGANIZATIONS`, `..._ENTITLEMENTS`,
++   `..._ARCHITECTURE_ADVISOR`, `..._GITHUB_INTEGRATIONS`, `..._INFRASTRUCTURE`,
++   `..._PIPELINES`, `..._DEPLOYMENTS`, and `..._PROVISIONING`. Do not put
++   connection strings on a shell command line or in CI logs:
++
++   ```bash
++   make test-release-databases-v034
++   ```
++
++6. Apply the separate backup bucket module in a dedicated backup AWS account.
++   Establish a backup automation role in that account with a trust policy limited
++   to the production backup workload identity. The role name passed to the module
++   must already exist. Keep the bucket and KMS key in the backup account, not the
++   application account where feasible. Example:
++
++   ```bash
++   cd infra/aws/production-backup-bucket-v035
++   terraform init
++   terraform apply \
++     -var='region=ap-south-1' \
++     -var='bucket_name=<globally-unique-backup-bucket-name>' \
++     -var='backup_role_name=<existing-backup-automation-role>' \
++     -var='retention_days=90'
++   terraform output
++   cd ../../..
++   ```
++
++   Save `bucket_name` and `kms_key_arn`. Review AWS costs for KMS, S3 storage,
++   requests and retention. Object Lock COMPLIANCE is intentionally difficult to
++   reverse; choose the bucket name and retention period carefully.
++
++7. For a consistent multi-database backup, first enable your platform's approved
++   maintenance/read-only mode, reject new mutating requests, drain/stop all
++   write-capable workers and wait until active pipeline, infrastructure,
++   provisioning and deployment operations are complete. This release does not
++   toggle a global maintenance mode automatically. Set
++   `BYOC_PLATFORM_BACKUP_QUIESCED=true` only after the operator has performed
++   those steps. Then supply the eight database URLs, AWS credentials for the
++   backup role, an age **public recipient**, and run:
++
++   ```bash
++   export BYOC_PLATFORM_BACKUP_QUIESCED=true
++   make offsite-backup-v035 \
++     BYOC_BACKUP_BUCKET='<bucket-name>' \
++     BYOC_BACKUP_KMS_KEY_ID='<kms-key-arn>' \
++     BYOC_BACKUP_REGION='ap-south-1' \
++     BYOC_AGE_RECIPIENT='<age1-public-recipient>'
++   ```
++
++   Save the printed S3 index key and VersionId in a separate secure recovery
++   record. Restore application write traffic and workers only after the backup
++   run reports success.
++
++8. Restore drills require eight separate empty PostgreSQL databases. Set
++   `BYOC_RESTORE_TEST_DB_URL_<SERVICE>` for every service, each ending in
++   `_restore_test` or beginning `byoc_restore_`, and set
++   `BYOC_AGE_IDENTITY_FILE` to a secure age identity file. Keep the identity file
++   outside the repository and restrict it to the operator account. Then run:
++
++   ```bash
++   make offsite-restore-drill-v035 \
++     BYOC_BACKUP_BUCKET='<bucket-name>' \
++     BYOC_BACKUP_KMS_KEY_ID='<kms-key-arn>' \
++     BYOC_BACKUP_REGION='ap-south-1' \
++     BYOC_BACKUP_INDEX_KEY='<exact-index-key>' \
++     BYOC_BACKUP_INDEX_VERSION_ID='<exact-index-version-id>'
++   ```
++
++9. Run Kubernetes read-only acceptance first, with the exact context:
++
++   ```bash
++   make acceptance-kubernetes-static-v034 BYOC_KUBERNETES_CONTEXT='<staging-context>'
++   ```
++
++   Only if the cluster uses Cilium, its operators/agents and CRDs are healthy,
++   apply the reviewed Cilium policy using the v0.33 runbook. Do not install
++   Cilium on clusters using another CNI. After review, run the live allow/deny
++   probe with a trusted digest-pinned image containing `/bin/sh` and `curl`:
++
++   ```bash
++   make acceptance-kubernetes-egress-v034 \
++     BYOC_KUBERNETES_CONTEXT='<staging-context>' \
++     BYOC_EGRESS_PROBE_IMAGE='<registry/image@sha256:<64-hex-digest>>'
++   ```
++
++10. Run each cloud canary only against a disposable/approved staging account,
++   subscription or project. The tool creates and destroys one temporary storage
++   resource. Verify that the Terraform workspace is removed on success; if
++   cleanup fails, inspect the reported retained workspace and destroy manually.
++
++   ```bash
++   make acceptance-cloud-v034 BYOC_CLOUD_PROVIDER=aws \
++     BYOC_CLOUD_TARGET_ID='<12-digit-account-id>' BYOC_CLOUD_REGION='ap-south-1'
++   # Repeat with azure + subscription UUID + Azure region, and gcp + project ID + region.
++   ```
++
++11. Test Compose and Kubernetes/Helm partial failure only on approved staging
++    contexts, not customer production. Use a trusted, digest-pinned BusyBox
++    image with `sh`, `httpd` and `wget` for Compose, and an unprivileged
++    nginx image that serves on port 8080 for Kubernetes and Helm:
++
++   ```bash
++   make acceptance-runtime-compose-v034 BYOC_DOCKER_CONTEXT='<staging-docker-context>' \
++     BYOC_DOCKER_PROBE_IMAGE='<busybox@sha256:<digest>>'
++   make acceptance-runtime-kubernetes-v034 BYOC_KUBERNETES_CONTEXT='<staging-context>' \
++     BYOC_KUBERNETES_PROBE_IMAGE='<nginx-unprivileged@sha256:<digest>>'
++   make acceptance-runtime-helm-v034 BYOC_KUBERNETES_CONTEXT='<staging-context>' \
++     BYOC_HELM_PROBE_IMAGE='<nginx-unprivileged@sha256:<digest>>'
++   ```
++
++## Remaining release blockers after the code patch
++
++A release is not certified until the operator attaches successful live evidence
++for all of the following: (1) all eight production DB schema checks; (2) a
++separate-account S3/KMS policy and an eight-database encrypted backup; (3) a
++successful full restore drill into isolated PostgreSQL databases; (4) cluster
++execution isolation and allowed/denied egress on the actual staging CNI; (5) one
++provider canary in each AWS/Azure/GCP account; (6) Compose and Kubernetes
++failure/rollback canaries; and (7) end-to-end provisioning-service tests for
++every advertised template. The test-release command verifies local code and
++provider configuration, not those external live conditions.
+diff --git a/infra/acceptance/aws/main.tf b/infra/acceptance/aws/main.tf
+new file mode 100644
+index 0000000..c1b94d3
+--- /dev/null
++++ b/infra/acceptance/aws/main.tf
+@@ -0,0 +1,38 @@
++terraform {
++  required_version = ">= 1.6.0, < 2.0.0"
++  required_providers {
++    aws = { source = "hashicorp/aws", version = "5.80.0" }
++  }
++}
++
++variable "region" { type = string }
++variable "bucket_name" { type = string }
++variable "tags" { type = map(string) }
++
++provider "aws" {
++  region = var.region
++  default_tags { tags = var.tags }
++}
++
++resource "aws_s3_bucket" "acceptance" {
++  bucket = var.bucket_name
++  force_destroy = true
++}
++resource "aws_s3_bucket_public_access_block" "acceptance" {
++  bucket                  = aws_s3_bucket.acceptance.id
++  block_public_acls       = true
++  block_public_policy     = true
++  ignore_public_acls      = true
++  restrict_public_buckets = true
++}
++resource "aws_s3_bucket_server_side_encryption_configuration" "acceptance" {
++  bucket = aws_s3_bucket.acceptance.id
++  rule {
++    apply_server_side_encryption_by_default { sse_algorithm = "AES256" }
++  }
++}
++resource "aws_s3_bucket_versioning" "acceptance" {
++  bucket = aws_s3_bucket.acceptance.id
++  versioning_configuration { status = "Enabled" }
++}
++output "resource_id" { value = aws_s3_bucket.acceptance.arn }
+diff --git a/infra/acceptance/azure/main.tf b/infra/acceptance/azure/main.tf
+new file mode 100644
+index 0000000..f6b1040
+--- /dev/null
++++ b/infra/acceptance/azure/main.tf
+@@ -0,0 +1,39 @@
++terraform {
++  required_version = ">= 1.6.0, < 2.0.0"
++  required_providers {
++    azurerm = { source = "hashicorp/azurerm", version = "5.16.0" }
++  }
++}
++
++variable "subscription_id" { type = string }
++variable "resource_group_name" { type = string }
++variable "storage_account_name" { type = string }
++variable "location" { type = string }
++variable "tags" { type = map(string) }
++
++provider "azurerm" {
++  subscription_id = var.subscription_id
++  resource_provider_registrations = "none"
++  features {}
++}
++
++resource "azurerm_resource_group" "acceptance" {
++  name     = var.resource_group_name
++  location = var.location
++  tags     = var.tags
++}
++resource "azurerm_storage_account" "acceptance" {
++  name                     = var.storage_account_name
++  resource_group_name      = azurerm_resource_group.acceptance.name
++  location                 = azurerm_resource_group.acceptance.location
++  account_tier             = "Standard"
++  account_replication_type = "LRS"
++  account_kind             = "StorageV2"
++  https_traffic_only_enabled = true
++  min_tls_version          = "TLS1_2"
++  public_network_access    = "Disabled"
++  allow_nested_items_to_be_public = false
++  shared_access_key_enabled = false
++  tags = var.tags
++}
++output "resource_id" { value = azurerm_storage_account.acceptance.id }
+diff --git a/infra/acceptance/gcp/main.tf b/infra/acceptance/gcp/main.tf
+new file mode 100644
+index 0000000..07290a6
+--- /dev/null
++++ b/infra/acceptance/gcp/main.tf
+@@ -0,0 +1,32 @@
++terraform {
++  required_version = ">= 1.6.0, < 2.0.0"
++  required_providers {
++    google = { source = "hashicorp/google", version = "8.12.0" }
++  }
++}
++
++variable "project_id" { type = string }
++variable "region" { type = string }
++variable "bucket_name" { type = string }
++variable "labels" { type = map(string) }
++
++provider "google" {
++  project = var.project_id
++  region  = var.region
++}
++
++resource "google_storage_bucket" "acceptance" {
++  name                        = var.bucket_name
++  project                     = var.project_id
++  location                    = var.region
++  uniform_bucket_level_access = true
++  public_access_prevention    = "enforced"
++  force_destroy               = true
++  labels                      = var.labels
++  versioning { enabled = true }
++  lifecycle_rule {
++    action { type = "Delete" }
++    condition { age = 2 }
++  }
++}
++output "resource_id" { value = google_storage_bucket.acceptance.id }
+diff --git a/infra/aws/production-backup-bucket-v035/main.tf b/infra/aws/production-backup-bucket-v035/main.tf
+new file mode 100644
+index 0000000..0248f20
+--- /dev/null
++++ b/infra/aws/production-backup-bucket-v035/main.tf
+@@ -0,0 +1,196 @@
++terraform {
++  required_version = ">= 1.6.0, < 2.0.0"
++  required_providers {
++    aws = { source = "hashicorp/aws", version = "5.80.0" }
++  }
++}
++
++variable "region" { type = string }
++variable "bucket_name" { type = string }
++variable "backup_role_name" {
++  type = string
++  description = "Existing platform backup automation IAM role name to attach the least-privilege policy to."
++}
++variable "retention_days" {
++  type = number
++  default = 90
++  validation {
++    condition = var.retention_days >= 35 && var.retention_days <= 3650
++    error_message = "Backup retention must be between 35 and 3650 days."
++  }
++}
++variable "tags" {
++  type = map(string)
++  default = { managed_by = "byoc-platform", purpose = "platform-backups" }
++}
++
++provider "aws" {
++  region = var.region
++  default_tags { tags = var.tags }
++}
++
++resource "aws_kms_key" "backups" {
++  description             = "BYOC platform production PostgreSQL backup encryption"
++  enable_key_rotation     = true
++  deletion_window_in_days = 30
++  lifecycle { prevent_destroy = true }
++}
++
++resource "aws_kms_alias" "backups" {
++  name          = "alias/byoc-platform-production-backups"
++  target_key_id = aws_kms_key.backups.key_id
++}
++
++# Object Lock must be enabled at bucket creation. Do not retrofit this module
++# over an existing bucket without first reviewing its data and retention policy.
++resource "aws_s3_bucket" "backups" {
++  bucket              = var.bucket_name
++  object_lock_enabled = true
++  force_destroy       = false
++  lifecycle { prevent_destroy = true }
++}
++
++resource "aws_s3_bucket_versioning" "backups" {
++  bucket = aws_s3_bucket.backups.id
++  versioning_configuration { status = "Enabled" }
++}
++
++resource "aws_s3_bucket_object_lock_configuration" "backups" {
++  bucket = aws_s3_bucket.backups.id
++  rule {
++    default_retention {
++      mode = "COMPLIANCE"
++      days = var.retention_days
++    }
++  }
++  depends_on = [aws_s3_bucket_versioning.backups]
++}
++
++resource "aws_s3_bucket_public_access_block" "backups" {
++  bucket                  = aws_s3_bucket.backups.id
++  block_public_acls       = true
++  block_public_policy     = true
++  ignore_public_acls      = true
++  restrict_public_buckets = true
++}
++
++resource "aws_s3_bucket_server_side_encryption_configuration" "backups" {
++  bucket = aws_s3_bucket.backups.id
++  rule {
++    apply_server_side_encryption_by_default {
++      sse_algorithm     = "aws:kms"
++      kms_master_key_id = aws_kms_key.backups.arn
++    }
++    bucket_key_enabled = true
++  }
++}
++
++resource "aws_s3_bucket_lifecycle_configuration" "backups" {
++  bucket = aws_s3_bucket.backups.id
++  rule {
++    id     = "expire-retained-backup-versions"
++    status = "Enabled"
++    filter { prefix = "byoc-production/" }
++    expiration { days = var.retention_days + 30 }
++    noncurrent_version_expiration { noncurrent_days = var.retention_days + 30 }
++    abort_incomplete_multipart_upload { days_after_initiation = 7 }
++  }
++}
++
++resource "aws_s3_bucket_policy" "backups" {
++  bucket = aws_s3_bucket.backups.id
++  policy = data.aws_iam_policy_document.backups.json
++}
++
++data "aws_iam_policy_document" "backups" {
++  statement {
++    sid    = "DenyInsecureTransport"
++    effect = "Deny"
++    principals {
++      type        = "AWS"
++      identifiers = ["*"]
++    }
++    actions   = ["s3:*"]
++    resources = [aws_s3_bucket.backups.arn, "${aws_s3_bucket.backups.arn}/*"]
++    condition {
++      test     = "Bool"
++      variable = "aws:SecureTransport"
++      values   = ["false"]
++    }
++  }
++  statement {
++    sid    = "DenyNonKmsObjectWrites"
++    effect = "Deny"
++    principals {
++      type        = "AWS"
++      identifiers = ["*"]
++    }
++    actions = ["s3:PutObject"]
++    resources = ["${aws_s3_bucket.backups.arn}/byoc-production/*"]
++    condition {
++      test     = "StringNotEquals"
++      variable = "s3:x-amz-server-side-encryption"
++      values   = ["aws:kms"]
++    }
++  }
++  statement {
++    sid    = "DenyWrongKmsKey"
++    effect = "Deny"
++    principals {
++      type        = "AWS"
++      identifiers = ["*"]
++    }
++    actions   = ["s3:PutObject"]
++    resources = ["${aws_s3_bucket.backups.arn}/byoc-production/*"]
++    condition {
++      test     = "StringNotEquals"
++      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
++      values   = [aws_kms_key.backups.arn]
++    }
++  }
++}
++
++resource "aws_iam_policy" "backup_operator" {
++  name = "byoc-platform-offsite-backup-${substr(sha256(var.bucket_name), 0, 8)}"
++  policy = data.aws_iam_policy_document.backup_operator.json
++}
++
++data "aws_iam_policy_document" "backup_operator" {
++  statement {
++    sid = "ReadBackupBucketControls"
++    actions = [
++      "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketVersioning",
++      "s3:GetEncryptionConfiguration", "s3:GetBucketPublicAccessBlock", "s3:GetBucketObjectLockConfiguration"
++    ]
++    resources = [aws_s3_bucket.backups.arn]
++  }
++  statement {
++    sid = "WriteAndRestoreVersionedBackups"
++    actions = [
++      "s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:PutObjectRetention",
++      "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"
++    ]
++    resources = ["${aws_s3_bucket.backups.arn}/byoc-production/*"]
++  }
++  statement {
++    sid       = "ListBackupMultipartUploads"
++    actions   = ["s3:ListBucketMultipartUploads"]
++    resources = [aws_s3_bucket.backups.arn]
++  }
++  statement {
++    sid = "UseCustomerManagedBackupKey"
++    actions = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey", "kms:GetKeyRotationStatus"]
++    resources = [aws_kms_key.backups.arn]
++  }
++}
++
++resource "aws_iam_role_policy_attachment" "backup_operator" {
++  role       = var.backup_role_name
++  policy_arn = aws_iam_policy.backup_operator.arn
++}
++
++output "bucket_name" { value = aws_s3_bucket.backups.bucket }
++output "bucket_arn" { value = aws_s3_bucket.backups.arn }
++output "object_lock_mode" { value = "COMPLIANCE" }
++output "retention_days" { value = var.retention_days }
++output "kms_key_arn" { value = aws_kms_key.backups.arn }
+diff --git a/scripts/offsite_backup_v035.py b/scripts/offsite_backup_v035.py
+new file mode 100644
+index 0000000..f6c4f8a
+--- /dev/null
++++ b/scripts/offsite_backup_v035.py
+@@ -0,0 +1,251 @@
++#!/usr/bin/env python3
++"""Age-encrypt every BYOC platform PostgreSQL DB and publish to locked S3/KMS.
++
++All eight service databases are required. Uploads are versioned, SSE-KMS encrypted,
++Object-Lock COMPLIANCE retained, and verified with HeadObject. The aggregate index
++is published last, so consumers never treat a partial run as complete.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++import re
++import shutil
++import sys
++import tempfile
++import uuid
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++from typing import Any
++
++try:
++    from .backup_platform_database import BackupError, create_backup
++except ImportError:
++    from backup_platform_database import BackupError, create_backup
++
++DATABASES = (
++    "organizations", "entitlements", "architecture_advisor", "github_integrations",
++    "infrastructure", "pipelines", "deployments", "provisioning",
++)
++MIN_RETENTION_DAYS = 35
++
++
++class OffsiteBackupError(RuntimeError):
++    pass
++
++
++def sha256_file(path: Path) -> str:
++    digest = hashlib.sha256()
++    with path.open("rb") as stream:
++        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
++            digest.update(chunk)
++    return digest.hexdigest()
++
++
++def _key_ids_match(left: str, right: str) -> bool:
++    # S3 bucket policy pins the full key ARN; suffix/alias matching would allow
++    # an operator typo to pass preflight and fail only after writes begin.
++    return bool(left and right and left.strip().lower() == right.strip().lower())
++
++
++def validate_destination(
++    s3: Any, kms: Any, bucket: str, kms_key_id: str, retention_days: int,
++    *, expected_region: str | None = None,
++) -> dict[str, Any]:
++    if retention_days < MIN_RETENTION_DAYS:
++        raise OffsiteBackupError(f"Retention must be at least {MIN_RETENTION_DAYS} days")
++    requested_arn = re.fullmatch(
++        r"arn:(?:aws|aws-us-gov|aws-cn):kms:([a-z0-9-]+):\d{12}:key/[A-Za-z0-9-]{16,128}",
++        kms_key_id.strip(),
++    )
++    if not requested_arn:
++        raise OffsiteBackupError("KMS key must be provided as a full customer-managed key ARN")
++    if expected_region and requested_arn.group(1) != expected_region:
++        raise OffsiteBackupError("Selected KMS key ARN region does not match the backup region")
++    s3.head_bucket(Bucket=bucket)
++    if expected_region:
++        location = s3.get_bucket_location(Bucket=bucket).get("LocationConstraint")
++        actual_region = "us-east-1" if location in (None, "") else ("eu-west-1" if location == "EU" else location)
++        if actual_region != expected_region:
++            raise OffsiteBackupError("S3 bucket region does not match the selected backup region")
++    versioning = s3.get_bucket_versioning(Bucket=bucket)
++    if versioning.get("Status") != "Enabled":
++        raise OffsiteBackupError("S3 bucket versioning must be enabled")
++    pab = s3.get_public_access_block(Bucket=bucket).get("PublicAccessBlockConfiguration", {})
++    required_block = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
++    if not all(pab.get(key) is True for key in required_block):
++        raise OffsiteBackupError("All four S3 Block Public Access settings must be enabled")
++    encryption = s3.get_bucket_encryption(Bucket=bucket).get("ServerSideEncryptionConfiguration", {}).get("Rules", [])
++    kms_rules = [rule.get("ApplyServerSideEncryptionByDefault", {}) for rule in encryption]
++    if not any(rule.get("SSEAlgorithm") == "aws:kms" and _key_ids_match(str(rule.get("KMSMasterKeyID", "")), kms_key_id)
++               for rule in kms_rules):
++        raise OffsiteBackupError("S3 bucket default encryption must use the selected customer-managed KMS key")
++    try:
++        lock = s3.get_object_lock_configuration(Bucket=bucket).get("ObjectLockConfiguration", {})
++    except Exception as exc:
++        raise OffsiteBackupError("S3 Object Lock must be enabled with a default COMPLIANCE retention rule") from exc
++    rule = (lock.get("Rule") or {}).get("DefaultRetention") or {}
++    days = int(rule.get("Days") or (int(rule.get("Years") or 0) * 365))
++    if lock.get("ObjectLockEnabled") != "Enabled" or rule.get("Mode") != "COMPLIANCE" or days < retention_days:
++        raise OffsiteBackupError("S3 Object Lock must enforce COMPLIANCE retention for at least the requested days")
++    key = kms.describe_key(KeyId=kms_key_id).get("KeyMetadata", {})
++    key_arn = str(key.get("Arn", ""))
++    arn_match = re.fullmatch(r"arn:(?:aws|aws-us-gov|aws-cn):kms:([a-z0-9-]+):\d{12}:key/[A-Za-z0-9-]{16,128}", key_arn)
++    if (key.get("KeyState") != "Enabled" or key.get("KeyUsage") != "ENCRYPT_DECRYPT"
++            or not arn_match or not _key_ids_match(key_arn, kms_key_id)):
++        raise OffsiteBackupError("Selected KMS key must be supplied as the exact enabled customer-managed ENCRYPT_DECRYPT key ARN")
++    if expected_region and arn_match.group(1) != expected_region:
++        raise OffsiteBackupError("Selected KMS key ARN region does not match the backup region")
++    try:
++        rotation = kms.get_key_rotation_status(KeyId=kms_key_id).get("KeyRotationEnabled") is True
++    except Exception as exc:
++        raise OffsiteBackupError("Could not verify automatic KMS key rotation") from exc
++    if not rotation:
++        raise OffsiteBackupError("Automatic KMS key rotation must be enabled for offsite backup encryption")
++    return {"bucket_versioning": "Enabled", "public_access_block": "PASS", "default_encryption": "aws:kms",
++            "object_lock": "COMPLIANCE", "retention_days": days,
++            "kms_key_arn": key_arn, "kms_key_rotation": "Enabled"}
++
++
++def _put_verified(s3: Any, *, bucket: str, key: str, file_path: Path, kms_key_id: str,
++                  retain_until: datetime) -> dict[str, Any]:
++    # boto3's managed transfer automatically switches to multipart uploads for
++    # large database dumps while preserving Object Lock and encryption headers.
++    s3.upload_file(
++        str(file_path), bucket, key,
++        ExtraArgs={
++            "ServerSideEncryption": "aws:kms", "SSEKMSKeyId": kms_key_id,
++            "ObjectLockMode": "COMPLIANCE", "ObjectLockRetainUntilDate": retain_until,
++            "ContentType": "application/octet-stream",
++        },
++    )
++    head = s3.head_object(Bucket=bucket, Key=key)
++    version_id = head.get("VersionId")
++    if not version_id:
++        raise OffsiteBackupError("S3 did not return a version ID; refusing to publish the backup index")
++    if (head.get("ServerSideEncryption") != "aws:kms"
++            or not _key_ids_match(str(head.get("SSEKMSKeyId", "")), kms_key_id)):
++        raise OffsiteBackupError(f"S3 object {key} is not confirmed encrypted with the selected KMS key")
++    if head.get("ObjectLockMode") != "COMPLIANCE":
++        raise OffsiteBackupError(f"S3 object {key} is not under COMPLIANCE retention")
++    actual_retain = head.get("ObjectLockRetainUntilDate")
++    if not actual_retain or actual_retain < retain_until - timedelta(minutes=2):
++        raise OffsiteBackupError(f"S3 object {key} does not have the requested retention date")
++    if int(head.get("ContentLength", -1)) != file_path.stat().st_size:
++        raise OffsiteBackupError(f"S3 object {key} size differs from the local verified file")
++    return {"key": key, "version_id": version_id, "size_bytes": file_path.stat().st_size,
++            "sha256": sha256_file(file_path), "encryption": "aws:kms", "object_lock": "COMPLIANCE",
++            "retain_until": actual_retain.astimezone(timezone.utc).isoformat()}
++
++
++def create_and_publish_backup_set(
++    *, s3: Any, kms: Any, bucket: str, kms_key_id: str, region: str, prefix: str,
++    retention_days: int, age_recipient: str, environ: dict[str, str] | None = None,
++    work_root: Path | None = None,
++) -> dict[str, Any]:
++    if not age_recipient.startswith("age1"):
++        raise OffsiteBackupError("A valid age public recipient is required; plaintext backups are forbidden")
++    if prefix != "byoc-production":
++        raise OffsiteBackupError("Backup prefix must be exactly 'byoc-production' to match the bucket IAM and policy boundaries")
++    env = os.environ if environ is None else environ
++    missing = [name for name in DATABASES if not env.get(f"BYOC_PROD_DB_URL_{name.upper()}")]
++    if missing:
++        raise OffsiteBackupError("Missing production database URL variables: " + ", ".join(missing))
++    if str(env.get("BYOC_PLATFORM_BACKUP_QUIESCED", "")).lower() != "true":
++        raise OffsiteBackupError(
++            "Set BYOC_PLATFORM_BACKUP_QUIESCED=true only after maintenance mode is active and all write-capable workers are drained"
++        )
++    controls = validate_destination(s3, kms, bucket, kms_key_id, retention_days, expected_region=region)
++    root = work_root or Path(tempfile.mkdtemp(prefix="byoc-offsite-backup-"))
++    root.mkdir(parents=True, exist_ok=True, mode=0o700)
++    os.chmod(root, 0o700)
++    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:10]
++    run_prefix = f"{prefix.rstrip('/')}/{run_id}"
++    retain_until = datetime.now(timezone.utc) + timedelta(days=retention_days)
++    entries: list[dict[str, Any]] = []
++    try:
++        for name in DATABASES:
++            db_dir = root / name
++            manifest_path = create_backup(
++                env[f"BYOC_PROD_DB_URL_{name.upper()}"], name, db_dir,
++                age_recipient=age_recipient, require_encryption=True,
++            )
++            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++            archive_path = manifest_path.parent / manifest["file_name"]
++            if manifest.get("encryption") != "age" or not archive_path.is_file():
++                raise OffsiteBackupError(f"{name}: backup is not age-encrypted or archive is missing")
++            archive_key = f"{run_prefix}/{archive_path.name}"
++            manifest_key = f"{run_prefix}/{manifest_path.name}"
++            archive_entry = _put_verified(s3, bucket=bucket, key=archive_key, file_path=archive_path,
++                                          kms_key_id=kms_key_id, retain_until=retain_until)
++            manifest_entry = _put_verified(s3, bucket=bucket, key=manifest_key, file_path=manifest_path,
++                                           kms_key_id=kms_key_id, retain_until=retain_until)
++            entries.append({"database": name, "archive": archive_entry, "manifest": manifest_entry,
++                            "source_user_table_count": int(manifest["source_user_table_count"])})
++        index = {
++            "format": "byoc.offsite-backup-set.v1", "run_id": run_id,
++            "created_at": datetime.now(timezone.utc).isoformat(), "region": region,
++            "age_encryption": "age", "s3_encryption": "aws:kms", "kms_key_arn": controls["kms_key_arn"],
++            "retention_days": retention_days, "object_lock": "COMPLIANCE",
++            "source_writes_quiesced": True,
++            "consistency_note": "Operator-attested maintenance mode with write-capable workers drained",
++            "database_count": len(entries), "databases": entries,
++        }
++        index_path = root / "index.json"
++        index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++        os.chmod(index_path, 0o600)
++        index_entry = _put_verified(s3, bucket=bucket, key=f"{run_prefix}/index.json", file_path=index_path,
++                                    kms_key_id=kms_key_id, retain_until=retain_until)
++        return {"status": "PASS", "bucket": bucket, "index": index_entry, "run_id": run_id,
++                "database_count": len(entries), "controls": controls}
++    finally:
++        # Caller-selected evidence root is preserved; temporary default workspace is removed.
++        if work_root is None:
++            shutil.rmtree(root, ignore_errors=True)
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--bucket", required=True)
++    parser.add_argument("--kms-key-id", required=True)
++    parser.add_argument("--region", required=True)
++    parser.add_argument("--prefix", default="byoc-production")
++    parser.add_argument("--retention-days", type=int, default=90)
++    parser.add_argument("--age-recipient", required=True)
++    parser.add_argument("--profile")
++    parser.add_argument("--execute", action="store_true", help="Run database dumps and publish encrypted S3 objects")
++    parser.add_argument("--confirm-bucket", help="Must exactly equal --bucket to authorize offsite upload")
++    parser.add_argument("--json-report", type=Path, default=Path("artifacts/offsite-backups/latest-backup-set.json"))
++    args = parser.parse_args(argv)
++    try:
++        if not args.execute:
++            print("DRY RUN: pass --execute and exact --confirm-bucket to publish backups")
++            return 0
++        if args.confirm_bucket != args.bucket:
++            raise OffsiteBackupError("--confirm-bucket must exactly equal --bucket")
++        import boto3
++        session = boto3.Session(profile_name=args.profile, region_name=args.region) if args.profile else boto3.Session(region_name=args.region)
++        report = create_and_publish_backup_set(
++            s3=session.client("s3"), kms=session.client("kms"), bucket=args.bucket,
++            kms_key_id=args.kms_key_id, region=args.region, prefix=args.prefix,
++            retention_days=args.retention_days, age_recipient=args.age_recipient,
++        )
++        args.json_report.parent.mkdir(parents=True, exist_ok=True)
++        temp = args.json_report.with_name(args.json_report.name + ".tmp")
++        temp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++        os.chmod(temp, 0o600)
++        temp.replace(args.json_report)
++        os.chmod(args.json_report, 0o600)
++        print(f"PASS offsite backup set {report['run_id']}: {report['database_count']} databases uploaded with SSE-KMS and Object Lock COMPLIANCE")
++        print(f"Restore reference: s3://{args.bucket}/{report['index']['key']} (VersionId={report['index']['version_id']})")
++        print(f"Backup evidence: {args.json_report}")
++        return 0
++    except Exception as exc:
++        print(f"FAIL OFFSITE_BACKUP: {exc if isinstance(exc, (OffsiteBackupError, BackupError)) else type(exc).__name__}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/restore_offsite_backup_v035.py b/scripts/restore_offsite_backup_v035.py
+new file mode 100644
+index 0000000..109f2db
+--- /dev/null
++++ b/scripts/restore_offsite_backup_v035.py
+@@ -0,0 +1,228 @@
++#!/usr/bin/env python3
++"""Download and verify a locked S3 backup set; restore all DBs into empty drill DBs."""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++import re
++import shutil
++import sys
++import tempfile
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any
++
++try:
++    from .backup_platform_database import BackupError, parse_database_url
++    from .restore_test_platform_database import restore_test
++except ImportError:
++    from backup_platform_database import BackupError, parse_database_url
++    from restore_test_platform_database import restore_test
++
++DATABASES = ("organizations", "entitlements", "architecture_advisor", "github_integrations",
++             "infrastructure", "pipelines", "deployments", "provisioning")
++
++
++class RestoreDrillError(RuntimeError):
++    pass
++
++
++def _download_verified(s3: Any, *, bucket: str, entry: dict[str, Any], destination: Path,
++                       kms_key_id: str) -> Path:
++    key = entry.get("key")
++    version = entry.get("version_id")
++    if not isinstance(key, str) or not isinstance(version, str) or not version:
++        raise RestoreDrillError("Backup index contains an invalid S3 object reference")
++    head = s3.head_object(Bucket=bucket, Key=key, VersionId=version)
++    actual_kms = str(head.get("SSEKMSKeyId", "")).lower()
++    expected_kms = kms_key_id.strip().lower()
++    if head.get("ServerSideEncryption") != "aws:kms" or not actual_kms or actual_kms != expected_kms:
++        raise RestoreDrillError(f"S3 backup object is not confirmed encrypted with the expected KMS key: {key}")
++    if head.get("ObjectLockMode") != "COMPLIANCE":
++        raise RestoreDrillError(f"S3 backup object is not under Object Lock COMPLIANCE: {key}")
++    retain_until = head.get("ObjectLockRetainUntilDate")
++    if not retain_until or retain_until <= datetime.now(timezone.utc):
++        raise RestoreDrillError(f"S3 backup object retention has expired: {key}")
++    response = s3.get_object(Bucket=bucket, Key=key, VersionId=version)
++    body = response["Body"]
++    digest = hashlib.sha256()
++    try:
++        with destination.open("wb") as stream:
++            os.chmod(destination, 0o600)
++            while True:
++                chunk = body.read(1024 * 1024)
++                if not chunk:
++                    break
++                digest.update(chunk)
++                stream.write(chunk)
++    finally:
++        close = getattr(body, "close", None)
++        if close:
++            close()
++    if digest.hexdigest() != entry.get("sha256"):
++        destination.unlink(missing_ok=True)
++        raise RestoreDrillError(f"S3 backup object SHA-256 does not match the signed index: {key}")
++    if destination.stat().st_size != int(entry.get("size_bytes", -1)):
++        destination.unlink(missing_ok=True)
++        raise RestoreDrillError(f"S3 backup object size does not match the signed index: {key}")
++    return destination
++
++
++def restore_backup_set(
++    *, s3: Any, bucket: str, index_key: str, index_version_id: str, target_urls: dict[str, str],
++    age_identity_path: str, kms_key_id: str, evidence_dir: Path,
++    expected_region: str | None = None,
++) -> Path:
++    missing = sorted(set(DATABASES) - set(target_urls))
++    if missing:
++        raise RestoreDrillError("Missing restore-test database targets: " + ", ".join(missing))
++    if not age_identity_path or not Path(age_identity_path).is_file() or Path(age_identity_path).is_symlink():
++        raise RestoreDrillError("A readable, non-symlink age identity file is required")
++    identity_mode = Path(age_identity_path).stat().st_mode & 0o777
++    if identity_mode & 0o077:
++        raise RestoreDrillError("Age identity file permissions must be 0600 or stricter")
++    target_database_names: dict[str, str] = {}
++    for service, url in target_urls.items():
++        database_name, _ = parse_database_url(url)
++        if not database_name.endswith("_restore_test") and not database_name.startswith("byoc_restore_"):
++            raise RestoreDrillError(f"{service}: target database must end in _restore_test or start byoc_restore_")
++        if database_name in target_database_names.values():
++            raise RestoreDrillError("Each service must use a different restore-test database")
++        target_database_names[service] = database_name
++    if not index_version_id:
++        raise RestoreDrillError("Exact S3 index VersionId from the backup evidence is required")
++    key_arn = re.fullmatch(r"arn:(?:aws|aws-us-gov|aws-cn):kms:([a-z0-9-]+):\d{12}:key/[A-Za-z0-9-]{16,128}", kms_key_id.strip())
++    if not key_arn or (expected_region and key_arn.group(1) != expected_region):
++        raise RestoreDrillError("Restore KMS key must be the exact full key ARN in the backup region")
++    head = s3.head_object(Bucket=bucket, Key=index_key, VersionId=index_version_id)
++    actual_kms = str(head.get("SSEKMSKeyId", "")).lower()
++    expected_kms = kms_key_id.strip().lower()
++    retained_until = head.get("ObjectLockRetainUntilDate")
++    if (head.get("ServerSideEncryption") != "aws:kms" or head.get("ObjectLockMode") != "COMPLIANCE"
++            or not actual_kms or actual_kms != expected_kms
++            or not retained_until or retained_until <= datetime.now(timezone.utc)):
++        raise RestoreDrillError("Offsite index is not protected by the expected SSE-KMS key and active Object Lock COMPLIANCE retention")
++    index_response = s3.get_object(Bucket=bucket, Key=index_key, VersionId=index_version_id)
++    body = index_response["Body"]
++    raw_index = body.read()
++    close = getattr(body, "close", None)
++    if close:
++        close()
++    try:
++        index = json.loads(raw_index)
++    except json.JSONDecodeError as exc:
++        raise RestoreDrillError("Offsite backup index is invalid JSON") from exc
++    run_id = str(index.get("run_id", ""))
++    expected_run_prefix = f"byoc-production/{run_id}/"
++    if (index.get("format") != "byoc.offsite-backup-set.v1"
++            or not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{10}", run_id)
++            or index_key != expected_run_prefix + "index.json"
++            or int(index.get("database_count", 0)) != len(DATABASES)
++            or index.get("age_encryption") != "age"
++            or index.get("s3_encryption") != "aws:kms"
++            or index.get("kms_key_arn") != kms_key_id
++            or index.get("object_lock") != "COMPLIANCE"
++            or index.get("source_writes_quiesced") is not True
++            or int(index.get("retention_days", 0)) < 35):
++        raise RestoreDrillError("Offsite index does not describe the expected complete, encrypted and retained backup set")
++    entries = {item.get("database"): item for item in index.get("databases", [])}
++    if set(entries) != set(DATABASES):
++        raise RestoreDrillError("Offsite backup set is missing or duplicates a platform database")
++    evidence_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
++    os.chmod(evidence_dir, 0o700)
++    evidence_items = []
++    with tempfile.TemporaryDirectory(prefix="byoc-restore-drill-") as temporary:
++        work = Path(temporary)
++        for name in DATABASES:
++            target_db = target_database_names[name]
++            entry = entries[name]
++            if not isinstance(entry, dict) or not isinstance(entry.get("archive"), dict) or not isinstance(entry.get("manifest"), dict):
++                raise RestoreDrillError(f"{name}: backup index entry is malformed")
++            archive_key = entry["archive"].get("key")
++            manifest_key = entry["manifest"].get("key")
++            if (not isinstance(archive_key, str) or not isinstance(manifest_key, str)
++                    or not archive_key.startswith(expected_run_prefix)
++                    or not manifest_key.startswith(expected_run_prefix)):
++                raise RestoreDrillError(f"{name}: backup objects are outside the indexed backup run")
++            archive_path = work / Path(archive_key).name
++            manifest_path = work / Path(manifest_key).name
++            if archive_path.name in {"", ".", ".."} or manifest_path.name in {"", ".", ".."}:
++                raise RestoreDrillError("Backup index contains an unsafe object filename")
++            _download_verified(s3, bucket=bucket, entry=entry["archive"], destination=archive_path,
++                               kms_key_id=kms_key_id)
++            _download_verified(s3, bucket=bucket, entry=entry["manifest"], destination=manifest_path,
++                               kms_key_id=kms_key_id)
++            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++            if (manifest.get("format") != "byoc.postgresql-backup.v1"
++                    or manifest.get("database_name") != name
++                    or manifest.get("file_name") != archive_path.name
++                    or manifest.get("encryption") != "age"
++                    or manifest.get("sha256") != entry["archive"].get("sha256")
++                    or int(manifest.get("size_bytes", -1)) != int(entry["archive"].get("size_bytes", -2))
++                    or int(manifest.get("source_user_table_count", -1)) != int(entry.get("source_user_table_count", -2))):
++                raise RestoreDrillError(f"{name}: archive manifest does not match the database, archive and backup-set index")
++            local_manifest = work / f"{name}.manifest.json"
++            if manifest_path != local_manifest:
++                shutil.copyfile(manifest_path, local_manifest)
++                os.chmod(local_manifest, 0o600)
++            # The existing restore helper validates the manifest hash, confirms an empty target,
++            # decrypts into a private temp file, restores in one transaction, and records evidence.
++            record = restore_test(local_manifest, target_urls[name], f"BYOC_RESTORE_TEST_DB_URL_{name.upper()}",
++                                  True, age_identity_path=age_identity_path)
++            evidence_items.append({"database": name, "target_database": target_db,
++                                   "source_sha256": entry["archive"]["sha256"],
++                                   "restore_evidence": json.loads(record.read_text(encoding="utf-8"))})
++    report = {
++        "format": "byoc.offsite-restore-drill.v1", "status": "PASS",
++        "restored_at": datetime.now(timezone.utc).isoformat(), "bucket": bucket,
++        "index_key": index_key, "index_version_id": index_version_id, "backup_run_id": index.get("run_id"),
++        "database_count": len(evidence_items), "checks": evidence_items,
++    }
++    path = evidence_dir / f"restore-drill-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
++    temp = path.with_suffix(".json.tmp")
++    temp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++    os.chmod(temp, 0o600)
++    temp.replace(path)
++    return path
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--bucket", required=True)
++    parser.add_argument("--index-key", required=True)
++    parser.add_argument("--index-version-id", required=True, help="Exact immutable index version ID saved from the backup report")
++    parser.add_argument("--region", required=True)
++    parser.add_argument("--kms-key-id", required=True)
++    parser.add_argument("--profile")
++    parser.add_argument("--age-identity-env", default="BYOC_AGE_IDENTITY_FILE")
++    parser.add_argument("--evidence-dir", type=Path, default=Path("artifacts/restore-drills"))
++    parser.add_argument("--execute", action="store_true", help="Restore all databases into explicitly named empty restore-test DBs")
++    parser.add_argument("--confirm-index-key", help="Must exactly equal --index-key to authorize database restores")
++    args = parser.parse_args(argv)
++    try:
++        if not args.execute:
++            print("DRY RUN: add --execute and exact --confirm-index-key to restore into isolated test databases")
++            return 0
++        if args.confirm_index_key != args.index_key:
++            raise RestoreDrillError("--confirm-index-key must exactly equal --index-key")
++        if not args.index_version_id:
++            raise RestoreDrillError("--index-version-id is required")
++        identity = os.environ.get(args.age_identity_env, "")
++        targets = {name: os.environ.get(f"BYOC_RESTORE_TEST_DB_URL_{name.upper()}", "") for name in DATABASES}
++        import boto3
++        session = boto3.Session(profile_name=args.profile, region_name=args.region) if args.profile else boto3.Session(region_name=args.region)
++        evidence = restore_backup_set(s3=session.client("s3"), bucket=args.bucket, index_key=args.index_key,
++                                      index_version_id=args.index_version_id, target_urls=targets, age_identity_path=identity,
++                                      kms_key_id=args.kms_key_id, evidence_dir=args.evidence_dir,
++                                      expected_region=args.region)
++        print(f"PASS complete offsite restore drill; evidence={evidence}")
++        return 0
++    except Exception as exc:
++        print(f"FAIL OFFSITE_RESTORE_DRILL: {exc if isinstance(exc, (RestoreDrillError, BackupError)) else type(exc).__name__}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/run_cloud_acceptance_v034.py b/scripts/run_cloud_acceptance_v034.py
+new file mode 100644
+index 0000000..8ee11c7
+--- /dev/null
++++ b/scripts/run_cloud_acceptance_v034.py
+@@ -0,0 +1,260 @@
++#!/usr/bin/env python3
++"""Create and destroy a tagged, isolated cloud canary in an explicitly selected account.
++
++Default operation is identity-only and read-only. Actual provisioning requires both
++--execute and --confirm-target with an exact account/subscription/project ID. The
++canary uses the same provider versions as the platform templates, contains no user
++data, and is destroyed in a finally block. If cleanup fails, Terraform state is
++retained under artifacts/cloud-acceptance for manual cleanup.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
++import urllib.error
++import urllib.parse
++import urllib.request
++import uuid
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any
++
++ROOT = Path(__file__).resolve().parents[1]
++MODULES = {p: ROOT / "infra" / "acceptance" / p for p in ("aws", "azure", "gcp")}
++
++
++class AcceptanceError(RuntimeError):
++    pass
++
++
++def _command(args: list[str], *, timeout: int = 60, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
++    try:
++        result = subprocess.run(args, text=True, capture_output=True, check=False,
++                                timeout=timeout, shell=False, env=env)
++    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
++        raise AcceptanceError(f"Required command unavailable or timed out: {args[0]}") from exc
++    if result.returncode != 0:
++        # Do not include raw CLI/Terraform diagnostics; provider CLIs can expose account metadata.
++        raise AcceptanceError(f"{args[0]} returned exit code {result.returncode}")
++    return result
++
++
++def verify_identity(provider: str, target_id: str, region: str, profile: str | None = None) -> dict[str, str]:
++    if provider == "aws":
++        try:
++            import boto3
++            session = boto3.Session(profile_name=profile) if profile else boto3.Session()
++            identity = session.client("sts", region_name=region).get_caller_identity()
++        except Exception as exc:
++            raise AcceptanceError("AWS identity unavailable; authenticate using SSO or short-lived workload identity") from exc
++        actual = str(identity.get("Account", ""))
++        if not re.fullmatch(r"\d{12}", target_id) or actual != target_id:
++            raise AcceptanceError("Active AWS identity does not match the exact expected 12-digit account ID")
++        return {"provider": provider, "target_id": target_id, "principal_suffix": str(identity.get("Arn", ""))[-24:]}
++    if provider == "azure":
++        if not re.fullmatch(r"[0-9a-fA-F-]{36}", target_id):
++            raise AcceptanceError("Azure target must be a subscription GUID")
++        result = _command(["az", "account", "show", "--subscription", target_id, "--output", "json"])
++        try:
++            account = json.loads(result.stdout)
++        except json.JSONDecodeError as exc:
++            raise AcceptanceError("Azure CLI returned invalid account metadata") from exc
++        if str(account.get("id", "")).lower() != target_id.lower() or str(account.get("state", "Enabled")) != "Enabled":
++            raise AcceptanceError("Active Azure subscription does not match the expected enabled subscription")
++        return {"provider": provider, "target_id": target_id.lower(), "tenant_id": str(account.get("tenantId", ""))}
++    if provider == "gcp":
++        if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", target_id):
++            raise AcceptanceError("GCP target must be a valid project ID")
++        # Terraform and this gate must use the same ADC credential source. Reject
++        # Terraform-only credential overrides instead of verifying one principal
++        # and allowing Terraform to mutate with another.
++        conflicting = [key for key in ("GOOGLE_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN",
++                                       "GOOGLE_CLOUD_KEYFILE_JSON", "GOOGLE_IMPERSONATE_SERVICE_ACCOUNT")
++                       if os.environ.get(key)]
++        if conflicting:
++            raise AcceptanceError(
++                "Remove Terraform-only GCP credential overrides and use the shared ADC chain; "
++                "GOOGLE_APPLICATION_CREDENTIALS is supported"
++            )
++        try:
++            import google.auth
++            from google.auth.transport.requests import Request
++            credentials, _project = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
++            credentials.refresh(Request())
++            token = getattr(credentials, "token", None)
++            if not token:
++                raise AcceptanceError("GCP ADC did not produce an access token")
++            endpoint = "https://cloudresourcemanager.googleapis.com/v3/projects/" + urllib.parse.quote(target_id, safe="")
++            request = urllib.request.Request(endpoint, headers={"Authorization": f"Bearer {token}"})
++            with urllib.request.urlopen(request, timeout=20) as response:
++                project = json.loads(response.read())
++        except AcceptanceError:
++            raise
++        except Exception as exc:
++            raise AcceptanceError(
++                "Could not verify the active Terraform-compatible GCP Application Default Credentials "
++                "against the requested project"
++            ) from exc
++        if project.get("projectId") != target_id or project.get("state") != "ACTIVE":
++            raise AcceptanceError("Active GCP ADC principal cannot verify the expected ACTIVE project")
++        return {"provider": provider, "target_id": target_id, "project_number": str(project.get("projectNumber", ""))}
++    raise AcceptanceError("Unsupported cloud provider")
++
++
++def _variables(provider: str, target_id: str, region: str, suffix: str) -> dict[str, Any]:
++    tags = {"managed-by": "byoc-acceptance", "purpose": "temporary-provider-canary", "ttl": "24h"}
++    if provider == "aws":
++        return {"region": region, "bucket_name": f"byoc-accept-{target_id[-4:]}-{suffix}", "tags": tags}
++    if provider == "azure":
++        return {"subscription_id": target_id, "resource_group_name": f"rg-byoc-accept-{suffix}",
++                "storage_account_name": f"byoc{suffix[:16]}", "location": region,
++                "tags": tags}
++    return {"project_id": target_id, "region": region, "bucket_name": f"byoc-accept-{suffix}",
++            "labels": {"managed_by": "byoc-acceptance", "purpose": "temporary-canary", "ttl": "24h"}}
++
++
++def run_canary(
++    provider: str, target_id: str, region: str, *, execute: bool, confirm_target: str | None,
++    profile: str | None = None, evidence_root: Path | None = None,
++) -> dict[str, Any]:
++    if profile and provider != "aws":
++        raise AcceptanceError("--profile is supported only for AWS; Azure uses Azure CLI and GCP uses ADC")
++    identity = verify_identity(provider, target_id, region, profile)
++    report: dict[str, Any] = {
++        "format": "byoc.live-cloud-acceptance.v1", "started_at": datetime.now(timezone.utc).isoformat(),
++        "provider": provider, "region": region, "identity": identity,
++        "mutations_authorized": bool(execute), "status": "IDENTITY_ONLY" if not execute else "RUNNING",
++    }
++    if not execute:
++        report["note"] = "Read-only identity check only; no provider resource was created."
++        return report
++    if confirm_target != target_id:
++        raise AcceptanceError("For cloud mutations, --confirm-target must exactly equal --target-id")
++    module = MODULES[provider]
++    if not module.is_dir() or not (module / "main.tf").is_file():
++        raise AcceptanceError("Terraform acceptance module is missing")
++    root = evidence_root or ROOT / "artifacts" / "cloud-acceptance"
++    root.mkdir(parents=True, exist_ok=True, mode=0o700)
++    os.chmod(root, 0o700)
++    suffix = uuid.uuid4().hex[:12]
++    work = Path(tempfile.mkdtemp(prefix=f"{provider}-{suffix}-", dir=root))
++    os.chmod(work, 0o700)
++    shutil.copytree(module, work, dirs_exist_ok=True)
++    variables = _variables(provider, target_id, region, suffix)
++    (work / "acceptance.auto.tfvars.json").write_text(json.dumps(variables, sort_keys=True) + "\n", encoding="utf-8")
++    os.chmod(work / "acceptance.auto.tfvars.json", 0o600)
++    env = os.environ.copy()
++    env.update({"TF_IN_AUTOMATION": "1", "TF_INPUT": "0", "CHECKPOINT_DISABLE": "1"})
++    # Identity verification and Terraform must use the same explicit principal.
++    # Otherwise a profile could verify one account while Terraform mutates another.
++    if provider == "aws" and profile:
++        # Do not let ambient short-lived keys override the explicitly verified profile.
++        for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
++                    "AWS_SECURITY_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN"):
++            env.pop(key, None)
++        env["AWS_PROFILE"] = profile
++    elif provider == "azure":
++        # The identity check used the Azure CLI login. Force Terraform to use that same
++        # CLI chain rather than accidentally preferring a different ARM_* service principal.
++        for key in ("ARM_CLIENT_ID", "ARM_CLIENT_SECRET", "ARM_CLIENT_CERTIFICATE_PATH",
++                    "ARM_CLIENT_CERTIFICATE_PASSWORD", "ARM_TENANT_ID", "ARM_OIDC_TOKEN",
++                    "ARM_OIDC_TOKEN_FILE_PATH", "ARM_CLIENT_SECRET_FILE_PATH"):
++            env.pop(key, None)
++        env["ARM_USE_CLI"] = "true"
++        env["ARM_SUBSCRIPTION_ID"] = target_id
++    elif provider == "gcp":
++        env["GOOGLE_PROJECT"] = target_id
++    apply_started = False
++    cleanup_ok = False
++    operation_error: Exception | None = None
++    resource_id = None
++    def tf(*args: str, timeout: int = 900) -> subprocess.CompletedProcess[str]:
++        return _command(["terraform", *args], timeout=timeout, env=env)
++    try:
++        tf("-chdir=" + str(work), "init", "-input=false", "-no-color", timeout=600)
++        tf("-chdir=" + str(work), "validate", "-no-color")
++        tf("-chdir=" + str(work), "plan", "-input=false", "-no-color", "-out=acceptance.tfplan", timeout=600)
++        apply_started = True
++        tf("-chdir=" + str(work), "apply", "-input=false", "-auto-approve", "-no-color", "acceptance.tfplan", timeout=900)
++        out = tf("-chdir=" + str(work), "output", "-json")
++        try:
++            outputs = json.loads(out.stdout)
++            resource_id = outputs.get("resource_id", {}).get("value")
++        except (json.JSONDecodeError, AttributeError):
++            raise AcceptanceError("Terraform did not produce the expected resource_id output")
++        if not resource_id:
++            raise AcceptanceError("Terraform acceptance resource ID is empty")
++        report["canary_resource_id"] = str(resource_id)
++        report["apply_status"] = "PASS"
++    except Exception as exc:
++        report["apply_status"] = "FAIL"
++        report["failure_type"] = type(exc).__name__
++        operation_error = exc
++    finally:
++        if apply_started:
++            try:
++                tf("-chdir=" + str(work), "destroy", "-input=false", "-auto-approve", "-no-color", timeout=900)
++                cleanup_ok = True
++                report["cleanup_status"] = "PASS"
++            except Exception:
++                report["cleanup_status"] = "FAILED"
++                report["terraform_state_retained_at"] = str(work)
++        else:
++            cleanup_ok = True
++            shutil.rmtree(work, ignore_errors=True)
++    if not cleanup_ok:
++        raise AcceptanceError(
++            f"Canary cleanup failed; Terraform state and workspace retained at {work}; "
++            "inspect resources and destroy manually before retrying"
++        ) from operation_error
++    shutil.rmtree(work, ignore_errors=True)
++    if operation_error is not None:
++        raise AcceptanceError(
++            f"Cloud canary operation failed ({type(operation_error).__name__}); "
++            "Terraform destroy completed successfully"
++        ) from operation_error
++    report["status"] = "PASS"
++    report["cleanup_status"] = "PASS"
++    report["finished_at"] = datetime.now(timezone.utc).isoformat()
++    return report
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--provider", required=True, choices=tuple(MODULES))
++    parser.add_argument("--target-id", required=True, help="Exact AWS account, Azure subscription or GCP project ID")
++    parser.add_argument("--region", required=True)
++    parser.add_argument("--profile", help="Optional AWS profile; Azure/GCP use their native CLI/ADC chains")
++    parser.add_argument("--execute", action="store_true", help="Create and destroy an isolated low-cost canary resource")
++    parser.add_argument("--confirm-target", help="Must exactly equal --target-id to authorize cloud mutations")
++    parser.add_argument("--json-report", type=Path)
++    args = parser.parse_args(argv)
++    try:
++        report = run_canary(args.provider, args.target_id, args.region, execute=args.execute,
++                            confirm_target=args.confirm_target, profile=args.profile)
++        if args.json_report:
++            args.json_report.parent.mkdir(parents=True, exist_ok=True)
++            temp = args.json_report.with_name(args.json_report.name + ".tmp")
++            temp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++            os.chmod(temp, 0o600)
++            temp.replace(args.json_report)
++            os.chmod(args.json_report, 0o600)
++        print(f"{report['status']} {args.provider} identity verified for target {args.target_id}")
++        if args.execute:
++            print(f"PASS temporary canary create/destroy; resource={report.get('canary_resource_id')}")
++        else:
++            print("IDENTITY ONLY: no cloud resources were created; pass --execute and exact --confirm-target for canary test")
++        return 0
++    except (AcceptanceError, OSError) as exc:
++        print(f"FAIL CLOUD_ACCEPTANCE: {exc}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/run_postgres_release_migrations_v034.py b/scripts/run_postgres_release_migrations_v034.py
+new file mode 100755
+index 0000000..9d46822
+--- /dev/null
++++ b/scripts/run_postgres_release_migrations_v034.py
+@@ -0,0 +1,202 @@
++#!/usr/bin/env python3
++"""Apply every service SQL migration to isolated temporary PostgreSQL DBs.
++
++The script requires a disposable PostgreSQL admin URL via
++BYOC_RELEASE_TEST_ADMIN_DATABASE_URL. It creates uniquely named databases,
++creates the service's SQLAlchemy baseline schema, applies the service's ordered
++SQL migrations with psql, verifies the final model contract, then drops only
++those databases it created. It never connects to a production DB by default.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import subprocess
++import sys
++import uuid
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any
++
++from sqlalchemy import create_engine, text
++from sqlalchemy.engine import make_url
++
++try:  # Support both ``python scripts/...py`` and ``python -m scripts...``.
++    from scripts.backup_platform_database import parse_database_url
++    from scripts.verify_release_databases_v034 import (
++        ROOT, SERVICES, GateError, inspect_database, load_schema_contract, load_service_metadata,
++    )
++except ModuleNotFoundError as exc:
++    if exc.name != "scripts":
++        raise
++    from backup_platform_database import parse_database_url
++    from verify_release_databases_v034 import (
++        ROOT, SERVICES, GateError, inspect_database, load_schema_contract, load_service_metadata,
++    )
++
++
++class MigrationAcceptanceError(RuntimeError):
++    pass
++
++
++def _validate_admin_url(value: str):
++    if not value.startswith(("postgresql://", "postgresql+psycopg://")):
++        raise MigrationAcceptanceError("Disposable migration-test admin URL must use PostgreSQL")
++    try:
++        parsed = make_url(value)
++    except Exception as exc:
++        raise MigrationAcceptanceError("Disposable migration-test admin URL is invalid") from exc
++    if not parsed.host or not parsed.database:
++        raise MigrationAcceptanceError("Disposable migration-test admin URL must include host and database")
++    return parsed
++
++
++def _make_database_name(service: str, token: str) -> str:
++    safe = re.sub(r"[^a-z0-9_]", "_", service.lower())
++    name = f"byoc_v034_{token[:10]}_{safe}"
++    if len(name) > 63:
++        raise MigrationAcceptanceError("Generated PostgreSQL test database identifier is too long")
++    return name
++
++
++def _run_migration(path: Path, database_url: str, *, timeout: int = 180) -> None:
++    _database, pg_env = parse_database_url(database_url)
++    pg_env["PGAPPNAME"] = "byoc-v034-migration-acceptance"
++    try:
++        result = subprocess.run(
++            ["psql", "--no-password", "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--file", str(path)],
++            text=True, capture_output=True, check=False, timeout=timeout, shell=False, env=pg_env,
++        )
++    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
++        raise MigrationAcceptanceError(f"PostgreSQL migration utility unavailable or timed out: {path.name}") from exc
++    if result.returncode != 0:
++        # SQL diagnostics may include data. Do not print them into CI logs.
++        raise MigrationAcceptanceError(f"Migration failed for {path.parent.parent.name}/{path.name} (exit {result.returncode})")
++
++
++def run_acceptance(
++    admin_url: str, *, confirm_host: str, confirm_database: str,
++    disposable_confirmed: bool, json_report: Path | None = None,
++) -> dict[str, Any]:
++    admin = _validate_admin_url(admin_url)
++    if not disposable_confirmed:
++        raise MigrationAcceptanceError(
++            "Set BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE=true only for an isolated disposable PostgreSQL instance"
++        )
++    if not confirm_host or admin.host != confirm_host:
++        raise MigrationAcceptanceError("Confirmation host must exactly match the PostgreSQL admin URL host")
++    if not confirm_database or admin.database != confirm_database:
++        raise MigrationAcceptanceError("Confirmation database must exactly match the PostgreSQL admin URL database")
++    admin_engine = create_engine(admin_url, pool_pre_ping=True, connect_args={"connect_timeout": 8})
++    token = uuid.uuid4().hex
++    created: dict[str, str] = {}
++    checks: list[dict[str, Any]] = []
++    postgres_major = 0
++    failure: Exception | None = None
++    cleanup_errors: list[str] = []
++    try:
++        with admin_engine.connect() as connection:
++            server_version_num = int(connection.execute(text("SELECT current_setting('server_version_num')::integer")).scalar_one())
++            postgres_major = server_version_num // 10000
++            if postgres_major < 14:
++                raise MigrationAcceptanceError("PostgreSQL 14 or newer is required for the release migration gate")
++        for service, relative_path in SERVICES.items():
++            database_name = _make_database_name(service, token)
++            quoted_name = '"' + database_name.replace('"', '""') + '"'
++            with admin_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
++                connection.exec_driver_sql(f"CREATE DATABASE {quoted_name}")
++            created[service] = database_name
++            database_url = admin.set(database=database_name).render_as_string(hide_password=False)
++
++            metadata = load_service_metadata(service, relative_path)
++            engine = create_engine(database_url, pool_pre_ping=True, connect_args={"connect_timeout": 8})
++            try:
++                metadata.create_all(engine, checkfirst=True)
++            finally:
++                engine.dispose()
++
++            migration_dir = ROOT / Path(relative_path).parent.parent / "migrations"
++            migration_files = sorted(migration_dir.glob("*.sql")) if migration_dir.is_dir() else []
++            for migration in migration_files:
++                _run_migration(migration, database_url)
++
++            contract = load_schema_contract(service, relative_path)
++            check = inspect_database(service, database_url, contract, require_tls=False)
++            checks.append({**check, "database_name": database_name,
++                           "migrations_applied": [item.name for item in migration_files]})
++    except Exception as exc:
++        failure = exc
++    finally:
++        for service, database_name in reversed(list(created.items())):
++            quoted_name = '"' + database_name.replace('"', '""') + '"'
++            try:
++                with admin_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
++                    connection.execute(
++                        text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
++                             "WHERE datname = :database_name AND pid <> pg_backend_pid()"),
++                        {"database_name": database_name},
++                    )
++                    connection.exec_driver_sql(f"DROP DATABASE IF EXISTS {quoted_name}")
++            except Exception:
++                cleanup_errors.append(database_name)
++        admin_engine.dispose()
++
++    if cleanup_errors:
++        raise MigrationAcceptanceError(
++            "Could not remove temporary migration databases; inspect and drop these isolated test DBs: "
++            + ", ".join(cleanup_errors)
++        ) from failure
++    if failure is not None:
++        if isinstance(failure, (MigrationAcceptanceError, GateError, OSError)):
++            raise MigrationAcceptanceError(str(failure)) from failure
++        raise MigrationAcceptanceError(f"Migration acceptance failed ({type(failure).__name__})") from failure
++
++    report = {
++        "format": "byoc.postgresql-migration-acceptance.v1",
++        "status": "PASS",
++        "checked_at": datetime.now(timezone.utc).isoformat(),
++        "postgres_host": admin.host,
++        "postgres_major_tested": postgres_major,
++        "services": checks,
++        "temporary_databases_removed": True,
++    }
++    if json_report:
++        json_report.parent.mkdir(parents=True, exist_ok=True)
++        temporary = json_report.with_name(json_report.name + ".tmp")
++        temporary.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++        os.chmod(temporary, 0o600)
++        temporary.replace(json_report)
++        os.chmod(json_report, 0o600)
++    return report
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--admin-url-env", default="BYOC_RELEASE_TEST_ADMIN_DATABASE_URL")
++    parser.add_argument("--confirm-host-env", default="BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM")
++    parser.add_argument("--confirm-database-env", default="BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM")
++    parser.add_argument("--disposable-env", default="BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE")
++    parser.add_argument("--json-report", type=Path, default=Path("artifacts/acceptance/postgres-migrations.json"))
++    args = parser.parse_args(argv)
++    try:
++        admin_url = os.environ.get(args.admin_url_env, "")
++        if not admin_url:
++            raise MigrationAcceptanceError(f"Set {args.admin_url_env} to a disposable PostgreSQL admin URL")
++        report = run_acceptance(
++            admin_url,
++            confirm_host=os.environ.get(args.confirm_host_env, ""),
++            confirm_database=os.environ.get(args.confirm_database_env, ""),
++            disposable_confirmed=os.environ.get(args.disposable_env, "").lower() == "true",
++            json_report=args.json_report,
++        )
++        print(f"PASS PostgreSQL migrations and schema validation: {len(report['services'])} isolated service databases")
++        return 0
++    except (MigrationAcceptanceError, OSError) as exc:
++        print(f"FAIL POSTGRES_RELEASE_MIGRATIONS: {exc}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/tests/test_offsite_backup_v035.py b/scripts/tests/test_offsite_backup_v035.py
+new file mode 100644
+index 0000000..ebe7cd2
+--- /dev/null
++++ b/scripts/tests/test_offsite_backup_v035.py
+@@ -0,0 +1,265 @@
++from __future__ import annotations
++
++import hashlib
++import io
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++import pytest
++
++from scripts import offsite_backup_v035 as backup
++from scripts import restore_offsite_backup_v035 as restore
++
++
++class FakeS3:
++    def __init__(self, *, versioning="Enabled", object_lock=True, retention_days=90):
++        self.versioning = versioning
++        self.object_lock = object_lock
++        self.retention_days = retention_days
++    def head_bucket(self, **kwargs): return {}
++    def get_bucket_location(self, **kwargs): return {"LocationConstraint": "ap-south-1"}
++    def get_bucket_versioning(self, **kwargs): return {"Status": self.versioning}
++    def get_public_access_block(self, **kwargs):
++        return {"PublicAccessBlockConfiguration": {k: True for k in
++                ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")}}
++    def get_bucket_encryption(self, **kwargs):
++        return {"ServerSideEncryptionConfiguration": {"Rules": [{"ApplyServerSideEncryptionByDefault": {
++            "SSEAlgorithm": "aws:kms", "KMSMasterKeyID": "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111"}}]}}
++    def get_object_lock_configuration(self, **kwargs):
++        if not self.object_lock: raise RuntimeError("Object Lock missing")
++        return {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {
++            "Mode": "COMPLIANCE", "Days": self.retention_days}}}}
++    def upload_file(self, filename, bucket, key, ExtraArgs):
++        self.put_args = ExtraArgs
++        self.last_size = Path(filename).stat().st_size
++    def head_object(self, **kwargs):
++        return {"VersionId": "v1", "ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111",
++                "ObjectLockMode": "COMPLIANCE", "ObjectLockRetainUntilDate": self.put_args["ObjectLockRetainUntilDate"],
++                "ContentLength": getattr(self, "last_size", 1)}
++
++
++class FakeKms:
++    def describe_key(self, **kwargs):
++        return {"KeyMetadata": {"KeyState": "Enabled", "KeyUsage": "ENCRYPT_DECRYPT",
++                                 "Arn": "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111"}}
++    def get_key_rotation_status(self, **kwargs):
++        return {"KeyRotationEnabled": True}
++
++
++def test_destination_requires_versioning_and_compliance_object_lock():
++    with pytest.raises(backup.OffsiteBackupError, match="versioning"):
++        backup.validate_destination(FakeS3(versioning="Suspended"), FakeKms(), "bucket", "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111", 90)
++    with pytest.raises(backup.OffsiteBackupError, match="COMPLIANCE"):
++        backup.validate_destination(FakeS3(object_lock=False), FakeKms(), "bucket", "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111", 90)
++
++
++def test_destination_requires_automatic_kms_rotation():
++    class RotationDisabledKms(FakeKms):
++        def get_key_rotation_status(self, **kwargs):
++            return {"KeyRotationEnabled": False}
++    with pytest.raises(backup.OffsiteBackupError, match="rotation must be enabled"):
++        backup.validate_destination(FakeS3(), RotationDisabledKms(), "bucket",
++                                    "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111", 90)
++
++
++def test_destination_requires_minimum_retention_and_exact_kms_encryption():
++    with pytest.raises(backup.OffsiteBackupError, match="at least"):
++        backup.validate_destination(FakeS3(), FakeKms(), "bucket", "key", 30)
++    with pytest.raises(backup.OffsiteBackupError, match="full customer-managed key ARN"):
++        backup.validate_destination(FakeS3(), FakeKms(), "bucket", "wrong-key", 90)
++
++
++def test_offsite_object_upload_verifies_kms_object_lock_and_sha(tmp_path: Path):
++    item = tmp_path / "backup.dump.age"
++    item.write_bytes(b"encrypted-test-backup")
++    s3 = FakeS3()
++    s3.last_size = item.stat().st_size
++    uploaded = backup._put_verified(s3, bucket="bucket", key="run/backup.dump.age", file_path=item,
++                                    kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111",
++                                    retain_until=datetime.now(timezone.utc) + timedelta(days=90))
++    assert uploaded["version_id"] == "v1"
++    assert uploaded["sha256"] == hashlib.sha256(item.read_bytes()).hexdigest()
++    assert s3.put_args["ObjectLockMode"] == "COMPLIANCE"
++    assert s3.put_args["ServerSideEncryption"] == "aws:kms"
++
++
++def test_restore_download_checks_object_kms_key_and_hash(tmp_path: Path):
++    payload = b"verified encrypted bytes"
++    class Body(io.BytesIO):
++        pass
++    class S3:
++        def head_object(self, **kwargs):
++            return {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111",
++                    "ObjectLockMode": "COMPLIANCE", "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=10),
++                    "ContentLength": len(payload)}
++        def get_object(self, **kwargs): return {"Body": Body(payload)}
++    entry = {"key": "run/archive.age", "version_id": "v1", "size_bytes": len(payload),
++             "sha256": hashlib.sha256(payload).hexdigest()}
++    target = restore._download_verified(S3(), bucket="bucket", entry=entry, destination=tmp_path / "archive.age",
++                                        kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111")
++    assert target.read_bytes() == payload
++
++
++def test_restore_refuses_hash_mismatch(tmp_path: Path):
++    class Body(io.BytesIO):
++        pass
++    class S3:
++        def head_object(self, **kwargs):
++            return {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111",
++                    "ObjectLockMode": "COMPLIANCE", "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=10),
++                    "ContentLength": 3}
++        def get_object(self, **kwargs): return {"Body": Body(b"bad")}
++    entry = {"key": "run/archive.age", "version_id": "v1", "size_bytes": 3, "sha256": "0" * 64}
++    with pytest.raises(restore.RestoreDrillError, match="SHA-256"):
++        restore._download_verified(S3(), bucket="bucket", entry=entry, destination=tmp_path / "archive.age",
++                                   kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111")
++
++class VersionedMemoryS3(FakeS3):
++    def __init__(self):
++        super().__init__()
++        self.objects = {}
++        self.counter = 0
++        self.latest = {}
++        self.last_extra = {}
++    def upload_file(self, filename, bucket, key, ExtraArgs):
++        payload = Path(filename).read_bytes()
++        self.counter += 1
++        version = f"v{self.counter}"
++        self.objects[(key, version)] = payload
++        self.latest[key] = version
++        self.last_extra[(key, version)] = ExtraArgs
++    def head_object(self, Bucket, Key, VersionId=None):
++        version = VersionId or self.latest[Key]
++        payload = self.objects[(Key, version)]
++        extra = self.last_extra[(Key, version)]
++        return {"VersionId": version, "ServerSideEncryption": extra["ServerSideEncryption"],
++                "SSEKMSKeyId": extra["SSEKMSKeyId"], "ObjectLockMode": extra["ObjectLockMode"],
++                "ObjectLockRetainUntilDate": extra["ObjectLockRetainUntilDate"],
++                "ContentLength": len(payload)}
++    def get_object(self, Bucket, Key, VersionId=None):
++        version = VersionId or self.latest[Key]
++        return {"Body": io.BytesIO(self.objects[(Key, version)])}
++
++
++def _fake_create_backup(database_url, database_name, output_dir, *, age_recipient, require_encryption):
++    output_dir.mkdir(parents=True, exist_ok=True)
++    filename = f"{database_name}_20261231T120000Z.dump.age"
++    archive = output_dir / filename
++    archive.write_bytes(f"age-ciphertext-{database_name}".encode())
++    manifest = {"format": "byoc.postgresql-backup.v1", "database_name": database_name,
++                "file_name": filename, "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
++                "size_bytes": archive.stat().st_size,
++                "source_user_table_count": 3, "encryption": "age"}
++    manifest_path = output_dir / f"{database_name}.manifest.json"
++    manifest_path.write_text(json.dumps(manifest))
++    return manifest_path
++
++
++def test_full_backup_set_requires_all_eight_databases_and_publishes_index_last(tmp_path: Path, monkeypatch):
++    s3 = VersionedMemoryS3()
++    monkeypatch.setattr(backup, "create_backup", _fake_create_backup)
++    urls = {f"BYOC_PROD_DB_URL_{name.upper()}": f"postgresql://u:p@db:5432/{name}" for name in backup.DATABASES}
++    urls["BYOC_PLATFORM_BACKUP_QUIESCED"] = "true"
++    report = backup.create_and_publish_backup_set(
++        s3=s3, kms=FakeKms(), bucket="bucket", kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111",
++        region="ap-south-1", prefix="byoc-production", retention_days=90,
++        age_recipient="age1" + "a" * 40, environ=urls, work_root=tmp_path,
++    )
++    assert report["status"] == "PASS"
++    assert report["database_count"] == 8
++    assert len(s3.objects) == 17  # 8 archives + 8 per-database manifests + final index.
++    assert report["index"]["version_id"] == s3.latest[report["index"]["key"]]
++    index = json.loads(s3.objects[(report["index"]["key"], report["index"]["version_id"])])
++    assert index["database_count"] == 8
++    assert index["object_lock"] == "COMPLIANCE"
++    assert index["source_writes_quiesced"] is True
++    assert len(index["databases"]) == 8
++
++
++def test_backup_set_refuses_to_publish_with_one_database_missing(tmp_path: Path):
++    urls = {f"BYOC_PROD_DB_URL_{name.upper()}": f"postgresql://u:p@db:5432/{name}" for name in backup.DATABASES[:-1]}
++    with pytest.raises(backup.OffsiteBackupError, match="Missing production database"):
++        backup.create_and_publish_backup_set(
++            s3=VersionedMemoryS3(), kms=FakeKms(), bucket="bucket",
++            kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111", region="ap-south-1",
++            prefix="byoc-production", retention_days=90, age_recipient="age1" + "a" * 40,
++            environ=urls, work_root=tmp_path,
++        )
++
++
++def test_complete_restore_drill_requires_exact_index_version_and_unique_empty_targets(tmp_path: Path, monkeypatch):
++    from scripts import restore_offsite_backup_v035 as restore_module
++    s3 = VersionedMemoryS3()
++    monkeypatch.setattr(backup, "create_backup", _fake_create_backup)
++    urls = {f"BYOC_PROD_DB_URL_{name.upper()}": f"postgresql://u:p@db:5432/{name}" for name in backup.DATABASES}
++    urls["BYOC_PLATFORM_BACKUP_QUIESCED"] = "true"
++    report = backup.create_and_publish_backup_set(
++        s3=s3, kms=FakeKms(), bucket="bucket", kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111",
++        region="ap-south-1", prefix="byoc-production", retention_days=90,
++        age_recipient="age1" + "a" * 40, environ=urls, work_root=tmp_path / "backup",
++    )
++    identity = tmp_path / "age-identity.txt"
++    identity.write_text("AGE-SECRET-KEY-1EXAMPLE\n")
++    identity.chmod(0o600)
++    targets = {name: f"postgresql://restore:pw@db:5432/{name}_restore_test" for name in backup.DATABASES}
++    def fake_restore(manifest_path, target_url, target_env, confirm_empty, age_identity_path=None):
++        manifest = json.loads(manifest_path.read_text())
++        archive = manifest_path.parent / manifest["file_name"]
++        assert archive.is_file()
++        path = manifest_path.parent / f"{manifest['database_name']}.restore-evidence.json"
++        path.write_text(json.dumps({"status": "passed", "restored_user_table_count": 3}))
++        return path
++    monkeypatch.setattr(restore_module, "restore_test", fake_restore)
++    evidence = restore_module.restore_backup_set(
++        s3=s3, bucket="bucket", index_key=report["index"]["key"],
++        index_version_id=report["index"]["version_id"], target_urls=targets,
++        age_identity_path=str(identity), kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111",
++        evidence_dir=tmp_path / "drill-evidence", expected_region="ap-south-1",
++    )
++    record = json.loads(evidence.read_text())
++    assert record["status"] == "PASS"
++    assert record["database_count"] == 8
++    assert len(record["checks"]) == 8
++
++
++def test_restore_drill_rejects_duplicate_database_targets_before_restoring(tmp_path: Path):
++    identity = tmp_path / "age-key"
++    identity.write_text("private-key")
++    identity.chmod(0o600)
++    targets = {name: "postgresql://u:p@db:5432/shared_restore_test" for name in restore.DATABASES}
++    with pytest.raises(restore.RestoreDrillError, match="different restore-test database"):
++        restore.restore_backup_set(
++            s3=object(), bucket="bucket", index_key="index", index_version_id="v1",
++            target_urls=targets, age_identity_path=str(identity), kms_key_id="key",
++            evidence_dir=tmp_path / "evidence",
++        )
++
++
++def test_backup_set_requires_platform_write_quiescence(tmp_path: Path):
++    urls = {f"BYOC_PROD_DB_URL_{name.upper()}": f"postgresql://u:p@db:5432/{name}" for name in backup.DATABASES}
++    with pytest.raises(backup.OffsiteBackupError, match="maintenance mode is active"):
++        backup.create_and_publish_backup_set(
++            s3=VersionedMemoryS3(), kms=FakeKms(), bucket="bucket",
++            kms_key_id="arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111", region="ap-south-1",
++            prefix="byoc-production", retention_days=90, age_recipient="age1" + "a" * 40,
++            environ=urls, work_root=tmp_path,
++        )
++
++
++def test_destination_requires_exact_kms_arn_and_region():
++    key_arn = "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111"
++    with pytest.raises(backup.OffsiteBackupError, match="full customer-managed key ARN"):
++        backup.validate_destination(FakeS3(), FakeKms(), "bucket", "11111111-1111-1111-1111-111111111111", 90)
++    with pytest.raises(backup.OffsiteBackupError, match="region"):
++        backup.validate_destination(FakeS3(), FakeKms(), "bucket", key_arn, 90, expected_region="us-east-1")
++
++
++def test_destination_requires_bucket_and_kms_region_match():
++    key_arn = "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111"
++    class WrongRegionS3(FakeS3):
++        def get_bucket_location(self, **kwargs):
++            return {"LocationConstraint": "us-east-1"}
++    with pytest.raises(backup.OffsiteBackupError, match="bucket region"):
++        backup.validate_destination(WrongRegionS3(), FakeKms(), "bucket", key_arn, 90,
++                                     expected_region="ap-south-1")
+diff --git a/scripts/tests/test_production_acceptance_v034.py b/scripts/tests/test_production_acceptance_v034.py
+new file mode 100644
+index 0000000..a7dca92
+--- /dev/null
++++ b/scripts/tests/test_production_acceptance_v034.py
+@@ -0,0 +1,207 @@
++from __future__ import annotations
++
++import json
++import subprocess
++from pathlib import Path
++from unittest.mock import patch
++
++import pytest
++
++from scripts import run_cloud_acceptance_v034 as cloud
++from scripts import verify_deployment_runtime_v034 as runtime
++from scripts import verify_kubernetes_execution_v034 as k8s
++from scripts import verify_release_databases_v034 as dbgate
++
++
++def test_schema_contract_loads_real_organization_and_deployment_models():
++    org = dbgate.load_schema_contract("organizations", "services/organization-service/app/db.py")
++    deployments = dbgate.load_schema_contract("deployments", "services/deployment-service/app/db.py")
++    assert {"organizations", "organization_memberships", "projects"} <= set(org)
++    assert "deployment_reconciliation_evidence" in deployments
++    assert "organization_id" in deployments["deployments"]
++
++
++def test_database_gate_fails_closed_when_one_service_url_is_missing():
++    try:
++        dbgate.run_gate(environ={})
++    except dbgate.GateError as exc:
++        assert "Missing required database connection variables" in str(exc)
++        assert "provisioning" in str(exc)
++    else:
++        raise AssertionError("Release DB gate accepted absent production DB URLs")
++
++
++def test_database_gate_rejects_sqlite_as_production_backend():
++    with pytest.raises(dbgate.GateError, match="must use PostgreSQL"):
++        dbgate.inspect_database("organizations", "sqlite:///./local.db", {"organizations": {"id"}})
++
++
++def test_kubernetes_probe_url_requires_allowlist_for_allowed_host():
++    assert k8s._check_probe_url("https://registry.terraform.io/", allowed=True) == "registry.terraform.io"
++    with pytest.raises(k8s.ClusterGateError, match="must match the policy allow-list"):
++        k8s._check_probe_url("https://example.com/", allowed=True)
++    with pytest.raises(k8s.ClusterGateError, match="must not"):
++        k8s._check_probe_url("https://registry.terraform.io/", allowed=False)
++
++
++def test_kubernetes_probe_image_must_be_pinned():
++    with pytest.raises(k8s.ClusterGateError, match="pinned"):
++        k8s.run_egress_probe("ctx", "ns", "gvisor", "curlimages/curl:latest",
++                             "https://registry.terraform.io/", "https://example.com/")
++
++
++def test_cloud_canary_requires_exact_confirmation_before_terraform_mutation():
++    with patch.object(cloud, "verify_identity", return_value={"provider": "aws", "target_id": "123456789012"}), \
++         patch.object(cloud, "_command") as runner:
++        with pytest.raises(cloud.AcceptanceError, match="exactly equal"):
++            cloud.run_canary("aws", "123456789012", "ap-south-1", execute=True,
++                             confirm_target="123456789011")
++        runner.assert_not_called()
++
++
++def test_cloud_identity_only_never_invokes_terraform():
++    with patch.object(cloud, "verify_identity", return_value={"provider": "gcp", "target_id": "byoc-test-123"}), \
++         patch.object(cloud, "_command") as runner:
++        report = cloud.run_canary("gcp", "byoc-test-123", "asia-south1", execute=False,
++                                  confirm_target=None)
++    assert report["status"] == "IDENTITY_ONLY"
++    assert report["mutations_authorized"] is False
++    runner.assert_not_called()
++
++
++def test_cloud_canary_runs_destroy_even_after_success(tmp_path: Path):
++    calls = []
++    def fake_command(args, *, timeout=60, env=None):
++        calls.append(args)
++        if "output" in args:
++            return subprocess.CompletedProcess(args, 0, json.dumps({"resource_id": {"value": "test-id"}}), "")
++        return subprocess.CompletedProcess(args, 0, "", "")
++    with patch.object(cloud, "verify_identity", return_value={"provider": "aws", "target_id": "123456789012"}), \
++         patch.object(cloud, "_command", side_effect=fake_command):
++        report = cloud.run_canary("aws", "123456789012", "ap-south-1", execute=True,
++                                  confirm_target="123456789012", evidence_root=tmp_path)
++    assert report["status"] == "PASS"
++    assert report["cleanup_status"] == "PASS"
++    assert any("destroy" in call for call in calls)
++    assert not list(tmp_path.iterdir())
++
++
++def test_probe_runtime_image_requires_digest():
++    with pytest.raises(runtime.RuntimeAcceptanceError, match="SHA-256 digest"):
++        runtime.validate_image("nginx:latest")
++    runtime.validate_image("nginx@sha256:" + "a" * 64)
++
++
++def test_live_runtime_canary_requires_exact_target_confirmation():
++    with patch.object(runtime, "docker_context", return_value="local"):
++        result = runtime.main(["--runtime", "compose", "--target", "local", "--probe-image",
++                               "busybox@sha256:" + "a" * 64, "--execute", "--confirm-target", "other"])
++    assert result == 2
++
++
++
++def test_cloud_terraform_uses_the_same_explicit_aws_profile(tmp_path: Path):
++    captured_env = []
++    calls = []
++    def fake_command(args, *, timeout=60, env=None):
++        calls.append(args)
++        captured_env.append(dict(env or {}))
++        if "output" in args:
++            return subprocess.CompletedProcess(args, 0, json.dumps({"resource_id": {"value": "test-id"}}), "")
++        return subprocess.CompletedProcess(args, 0, "", "")
++    with patch.object(cloud, "verify_identity", return_value={"provider": "aws", "target_id": "123456789012"}), \
++         patch.object(cloud, "_command", side_effect=fake_command):
++        with patch.dict("os.environ", {"AWS_ACCESS_KEY_ID": "ambient", "AWS_SECRET_ACCESS_KEY": "ambient-secret"}):
++            report = cloud.run_canary("aws", "123456789012", "ap-south-1", execute=True,
++                                      confirm_target="123456789012", profile="production", evidence_root=tmp_path)
++    assert report["status"] == "PASS"
++    assert captured_env and all(item.get("AWS_PROFILE") == "production" for item in captured_env)
++    assert all("AWS_ACCESS_KEY_ID" not in item and "AWS_SECRET_ACCESS_KEY" not in item for item in captured_env)
++
++
++def test_cloud_canary_retains_state_and_reports_path_when_cleanup_fails(tmp_path: Path):
++    def fake_command(args, *, timeout=60, env=None):
++        if "apply" in args or "destroy" in args:
++            raise cloud.AcceptanceError("simulated terraform failure")
++        return subprocess.CompletedProcess(args, 0, "", "")
++    with patch.object(cloud, "verify_identity", return_value={"provider": "aws", "target_id": "123456789012"}), \
++         patch.object(cloud, "_command", side_effect=fake_command):
++        with pytest.raises(cloud.AcceptanceError, match="state and workspace retained"):
++            cloud.run_canary("aws", "123456789012", "ap-south-1", execute=True,
++                             confirm_target="123456789012", evidence_root=tmp_path)
++    retained = list(tmp_path.glob("aws-*-*"))
++    assert len(retained) == 1
++    assert (retained[0] / "terraform.tfstate").exists() is False  # Terraform never completed a state write in this test.
++
++
++def test_gcp_acceptance_rejects_terraform_only_credentials_that_could_change_principal():
++    with patch.dict("os.environ", {"GOOGLE_CREDENTIALS": "ambient-other-principal"}, clear=True):
++        with pytest.raises(cloud.AcceptanceError, match="Terraform-only GCP credential overrides"):
++            cloud.verify_identity("gcp", "byoc-test-123", "asia-south1")
++
++
++def test_gcp_acceptance_uses_adc_token_for_exact_project_lookup(monkeypatch):
++    import sys
++    from types import ModuleType
++
++    seen = {}
++    class Credentials:
++        token = None
++        def refresh(self, request):
++            self.token = "adc-token-not-logged"
++    credentials = Credentials()
++    google = ModuleType("google")
++    google.__path__ = []
++    auth = ModuleType("google.auth")
++    auth.default = lambda scopes: (credentials, None)
++    transport = ModuleType("google.auth.transport")
++    transport.__path__ = []
++    requests = ModuleType("google.auth.transport.requests")
++    requests.Request = lambda: object()
++    google.auth = auth
++    auth.transport = transport
++    transport.requests = requests
++
++    class Response:
++        def __enter__(self): return self
++        def __exit__(self, *_args): return None
++        def read(self): return json.dumps({"projectId": "byoc-test-123", "projectNumber": "123456789", "state": "ACTIVE"}).encode()
++
++    def open_url(request, timeout):
++        seen["authorization"] = request.get_header("Authorization")
++        seen["timeout"] = timeout
++        return Response()
++
++    monkeypatch.setitem(sys.modules, "google", google)
++    monkeypatch.setitem(sys.modules, "google.auth", auth)
++    monkeypatch.setitem(sys.modules, "google.auth.transport", transport)
++    monkeypatch.setitem(sys.modules, "google.auth.transport.requests", requests)
++    monkeypatch.setattr(cloud.urllib.request, "urlopen", open_url)
++    monkeypatch.delenv("GOOGLE_CREDENTIALS", raising=False)
++    monkeypatch.delenv("GOOGLE_OAUTH_ACCESS_TOKEN", raising=False)
++    monkeypatch.delenv("GOOGLE_CLOUD_KEYFILE_JSON", raising=False)
++    monkeypatch.delenv("GOOGLE_IMPERSONATE_SERVICE_ACCOUNT", raising=False)
++    identity = cloud.verify_identity("gcp", "byoc-test-123", "asia-south1")
++    assert identity["project_number"] == "123456789"
++    assert seen["authorization"] == "Bearer adc-token-not-logged"
++    assert seen["timeout"] == 20
++
++
++def test_kubernetes_egress_probe_requires_exact_context_confirmation():
++    with patch.object(k8s, "kubectl", return_value="production"):
++        result = k8s.main(["--context", "production", "--execute-probe", "--probe-image",
++                           "curlimages/curl@sha256:" + "a" * 64, "--confirm-context", "staging"])
++    assert result == 2
++
++
++def test_helm_runtime_acceptance_is_a_supported_digest_pinned_canary():
++    image = "nginxinc/nginx-unprivileged@sha256:" + "a" * 64
++    with patch.object(runtime, "helm_canary", return_value={
++        "runtime": "helm", "rollback_status": "PASS", "restored_image": image,
++    }) as canary:
++        result = runtime.main([
++            "--runtime", "helm", "--target", "staging-context", "--probe-image", image,
++            "--execute", "--confirm-target", "staging-context",
++        ])
++    assert result == 0
++    canary.assert_called_once_with(image, "staging-context")
+diff --git a/scripts/tests/test_release_database_gate_v034.py b/scripts/tests/test_release_database_gate_v034.py
+new file mode 100644
+index 0000000..8122335
+--- /dev/null
++++ b/scripts/tests/test_release_database_gate_v034.py
+@@ -0,0 +1,35 @@
++import pytest
++from scripts.verify_release_databases_v034 import SERVICES, load_schema_contract
++
++
++def test_schema_contracts_include_all_persistent_platform_services():
++    assert set(SERVICES) == {
++        "organizations", "entitlements", "architecture_advisor", "github_integrations",
++        "infrastructure", "pipelines", "deployments", "provisioning",
++    }
++    for name, path in SERVICES.items():
++        contract = load_schema_contract(name, path)
++        assert contract, name
++        assert all(columns for columns in contract.values()), name
++
++
++def test_temporary_migration_database_names_are_unique_and_safe():
++    from scripts.run_postgres_release_migrations_v034 import _make_database_name
++    first = _make_database_name("architecture_advisor", "a" * 32)
++    second = _make_database_name("architecture_advisor", "b" * 32)
++    assert first.startswith("byoc_v034_")
++    assert len(first) <= 63
++    assert first != second
++    assert all(character.islower() or character.isdigit() or character == "_" for character in first)
++
++
++def test_postgres_migration_gate_requires_disposable_instance_and_exact_confirmation():
++    from scripts.run_postgres_release_migrations_v034 import MigrationAcceptanceError, run_acceptance
++
++    url = "postgresql+psycopg://byoc_test:secret@127.0.0.1:5432/byoc_test"
++    with pytest.raises(MigrationAcceptanceError, match="disposable"):
++        run_acceptance(url, confirm_host="127.0.0.1", confirm_database="byoc_test", disposable_confirmed=False)
++    with pytest.raises(MigrationAcceptanceError, match="Confirmation host"):
++        run_acceptance(url, confirm_host="production-db.internal", confirm_database="byoc_test", disposable_confirmed=True)
++    with pytest.raises(MigrationAcceptanceError, match="Confirmation database"):
++        run_acceptance(url, confirm_host="127.0.0.1", confirm_database="postgres", disposable_confirmed=True)
+diff --git a/scripts/verify_deployment_runtime_v034.py b/scripts/verify_deployment_runtime_v034.py
+new file mode 100644
+index 0000000..11c3a48
+--- /dev/null
++++ b/scripts/verify_deployment_runtime_v034.py
+@@ -0,0 +1,399 @@
++#!/usr/bin/env python3
++"""Run isolated live partial-failure/recovery canaries against Docker or Kubernetes.
++
++No resources are created unless --execute and the exact active runtime target is
++repeated with --confirm-target. Kubernetes tests use a unique temporary namespace;
++Compose tests use a unique project name. All resources are removed in a finally block.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import subprocess
++import sys
++import tempfile
++import time
++import uuid
++from pathlib import Path
++from typing import Any
++
++
++class RuntimeAcceptanceError(RuntimeError):
++    pass
++
++
++def command(args: list[str], *, timeout: int = 90, check: bool = True) -> subprocess.CompletedProcess[str]:
++    try:
++        result = subprocess.run(args, text=True, capture_output=True, check=False, timeout=timeout, shell=False)
++    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
++        raise RuntimeAcceptanceError(f"Runtime command unavailable or timed out: {args[0]}") from exc
++    if check and result.returncode != 0:
++        raise RuntimeAcceptanceError(f"Runtime command failed: {args[0]} (exit {result.returncode})")
++    return result
++
++
++def validate_image(image: str) -> None:
++    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:+-]*@sha256:[0-9a-f]{64}", image or ""):
++        raise RuntimeAcceptanceError("Probe image must be pinned by a complete SHA-256 digest")
++
++
++def docker_context() -> str:
++    result = command(["docker", "context", "show"])
++    return result.stdout.strip()
++
++
++def compose_canary(image: str, expected_context: str) -> dict[str, Any]:
++    validate_image(image)
++    active = docker_context()
++    if active != expected_context:
++        raise RuntimeAcceptanceError("Docker context does not match the explicitly confirmed target")
++    project = "byoc-accept-" + uuid.uuid4().hex[:12]
++    with tempfile.TemporaryDirectory(prefix="byoc-compose-accept-") as temp:
++        compose_file = Path(temp) / "compose.yaml"
++        compose_file.write_text(f'''services:
++  probe:
++    image: {image}
++    command: ["sh", "-c", "mkdir -p /tmp/www && echo ok >/tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]
++    healthcheck:
++      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
++      interval: 2s
++      timeout: 2s
++      retries: 20
++      start_period: 2s
++  partial_failure:
++    image: {image}
++    command: ["sh", "-c", "exit 23"]
++    restart: "no"
++''', encoding="utf-8")
++        base = ["docker", "compose", "--project-name", project, "--file", str(compose_file)]
++        cleanup_error = None
++        try:
++            command(base + ["up", "-d"], timeout=180)
++            probe_id = command(base + ["ps", "-q", "probe"]).stdout.strip()
++            failed_id = command(base + ["ps", "-a", "-q", "partial_failure"]).stdout.strip()
++            if not probe_id or not failed_id:
++                raise RuntimeAcceptanceError("Compose did not create both canary containers")
++            healthy = False
++            for _ in range(60):
++                inspect = command(["docker", "inspect", "--format", "{{.State.Health.Status}}", probe_id], check=False)
++                if inspect.returncode == 0 and inspect.stdout.strip() == "healthy":
++                    healthy = True
++                    break
++                time.sleep(2)
++            if not healthy:
++                raise RuntimeAcceptanceError("Compose canary did not become healthy")
++            state = json.loads(command(["docker", "inspect", failed_id]).stdout)[0]["State"]
++            if state.get("Status") != "exited" or int(state.get("ExitCode", -1)) != 23:
++                raise RuntimeAcceptanceError("Compose partial-failure canary did not exit with the expected status")
++            command(base + ["rm", "--stop", "--force", "partial_failure"], timeout=90)
++            command(base + ["up", "-d", "probe"], timeout=90)
++            probe_id = command(base + ["ps", "-q", "probe"]).stdout.strip()
++            inspect = command(["docker", "inspect", "--format", "{{.State.Health.Status}}", probe_id], check=False)
++            if inspect.returncode != 0 or inspect.stdout.strip() != "healthy":
++                # Wait once more in case the container was recreated.
++                time.sleep(3)
++                inspect = command(["docker", "inspect", "--format", "{{.State.Health.Status}}", probe_id], check=False)
++            if inspect.returncode != 0 or inspect.stdout.strip() != "healthy":
++                raise RuntimeAcceptanceError("Compose recovery after partial failure did not return to healthy")
++            return {"runtime": "docker-compose", "target_context": active,
++                    "partial_failure_observed": True, "recovery_status": "PASS", "health_status": "healthy"}
++        finally:
++            down = command(base + ["down", "--volumes", "--remove-orphans"], timeout=120, check=False)
++            if down.returncode != 0:
++                cleanup_error = "Compose canary cleanup failed; remove project " + project
++            if cleanup_error:
++                raise RuntimeAcceptanceError(cleanup_error)
++
++
++def kubernetes_canary(image: str, context: str) -> dict[str, Any]:
++    validate_image(image)
++    active = command(["kubectl", "config", "current-context"]).stdout.strip()
++    if active != context:
++        raise RuntimeAcceptanceError("Kubernetes context does not match the explicitly confirmed target")
++    namespace = "byoc-accept-" + uuid.uuid4().hex[:10]
++    app = "runtime-recovery"
++    ns = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace,
++          "labels": {"pod-security.kubernetes.io/enforce": "restricted",
++                      "app.kubernetes.io/part-of": "byoc-acceptance"}}}
++    deployment = {"apiVersion": "apps/v1", "kind": "Deployment",
++        "metadata": {"name": app, "namespace": namespace},
++        "spec": {"replicas": 1, "revisionHistoryLimit": 3,
++            "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
++            "selector": {"matchLabels": {"app": app}},
++            "template": {"metadata": {"labels": {"app": app}}, "spec": {
++                "automountServiceAccountToken": False,
++                "securityContext": {"runAsNonRoot": True, "runAsUser": 101, "runAsGroup": 101,
++                                     "seccompProfile": {"type": "RuntimeDefault"}},
++                "volumes": [{"name": "tmp", "emptyDir": {}}],
++                "containers": [{"name": "web", "image": image, "imagePullPolicy": "IfNotPresent",
++                    "ports": [{"name": "http", "containerPort": 8080}],
++                    "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
++                    "readinessProbe": {"httpGet": {"path": "/", "port": 8080}, "periodSeconds": 3,
++                                       "timeoutSeconds": 2, "failureThreshold": 4},
++                    "resources": {"requests": {"cpu": "25m", "memory": "64Mi"},
++                                  "limits": {"cpu": "250m", "memory": "128Mi"}},
++                    "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
++                                        "runAsNonRoot": True, "runAsUser": 101, "runAsGroup": 101,
++                                        "capabilities": {"drop": ["ALL"]}}}]
++            }}}}
++    created = False
++    try:
++        # Mark cleanup as required before applying: namespace creation may succeed
++        # even if the Deployment in the same stream is rejected.
++        created = True
++        apply_result = subprocess.run(["kubectl", "--context", context, "apply", "-f", "-"],
++                                      input=json.dumps(ns) + "\n---\n" + json.dumps(deployment),
++                                      text=True, capture_output=True, check=False, timeout=90, shell=False)
++        if apply_result.returncode != 0:
++            raise RuntimeAcceptanceError("Kubernetes could not apply the isolated acceptance canary")
++        command(["kubectl", "--context", context, "-n", namespace, "rollout", "status", f"deployment/{app}",
++                 "--timeout=180s"], timeout=190)
++        bad_image = "invalid.invalid/byoc-acceptance/nonexistent:deliberate-failure"
++        patch = json.dumps({"spec": {"template": {"spec": {"containers": [{"name": "web", "image": bad_image}]}}}})
++        command(["kubectl", "--context", context, "-n", namespace, "patch", "deployment", app,
++                 "--type=strategic", "-p", patch])
++        failed_rollout = command(["kubectl", "--context", context, "-n", namespace, "rollout", "status",
++                                  f"deployment/{app}", "--timeout=75s"], timeout=90, check=False)
++        if failed_rollout.returncode == 0:
++            raise RuntimeAcceptanceError("Kubernetes negative canary unexpectedly rolled out successfully")
++        pods = json.loads(command(["kubectl", "--context", context, "-n", namespace,
++                                   "get", "pods", "-l", f"app={app}", "-o", "json"]).stdout)
++        old_ready = any((pod.get("status", {}).get("containerStatuses") or [{}])[0].get("ready") is True
++                        and (pod.get("spec", {}).get("containers") or [{}])[0].get("image") == image
++                        for pod in pods.get("items", []))
++        if not old_ready:
++            raise RuntimeAcceptanceError("Kubernetes did not preserve the previously healthy replica during failed rollout")
++        command(["kubectl", "--context", context, "-n", namespace, "rollout", "undo", f"deployment/{app}"])
++        command(["kubectl", "--context", context, "-n", namespace, "rollout", "status", f"deployment/{app}",
++                 "--timeout=180s"], timeout=190)
++        live = json.loads(command(["kubectl", "--context", context, "-n", namespace,
++                                   "get", "deployment", app, "-o", "json"]).stdout)
++        live_image = live["spec"]["template"]["spec"]["containers"][0]["image"]
++        if live_image != image:
++            raise RuntimeAcceptanceError("Kubernetes rollback did not restore the exact approved image digest")
++        return {"runtime": "kubernetes", "target_context": active, "namespace": namespace,
++                "partial_failure_observed": True, "old_replica_preserved": True,
++                "rollback_status": "PASS", "restored_image": image}
++    finally:
++        if created:
++            deleted = command(["kubectl", "--context", context, "delete", "namespace", namespace,
++                               "--ignore-not-found=true", "--wait=true", "--timeout=120s"], timeout=130, check=False)
++            if deleted.returncode != 0:
++                raise RuntimeAcceptanceError(f"Kubernetes cleanup failed; inspect namespace {namespace} manually")
++
++
++def helm_canary(image: str, context: str) -> dict[str, Any]:
++    """Exercise a real Helm install, failed upgrade and rollback on a disposable namespace."""
++    validate_image(image)
++    active = command(["kubectl", "config", "current-context"]).stdout.strip()
++    if active != context:
++        raise RuntimeAcceptanceError("Kubernetes context does not match the explicitly confirmed Helm target")
++    command(["helm", "version", "--short"])
++    namespace = "byoc-helm-accept-" + uuid.uuid4().hex[:10]
++    release = "byoc-runtime-recovery"
++    invalid_image = "invalid.invalid/byoc-acceptance/nonexistent:deliberate-failure"
++    with tempfile.TemporaryDirectory(prefix="byoc-helm-accept-") as temporary:
++        chart = Path(temporary) / "chart"
++        templates = chart / "templates"
++        templates.mkdir(parents=True)
++        (chart / "Chart.yaml").write_text(
++            "apiVersion: v2\nname: byoc-runtime-acceptance\ndescription: Temporary BYOC runtime recovery canary\ntype: application\nversion: 0.1.0\nappVersion: 1.0.0\n",
++            encoding="utf-8",
++        )
++        (chart / "values.yaml").write_text(
++            "image:\n  ref: \"\"\nservice:\n  port: 8080\n",
++            encoding="utf-8",
++        )
++        chart_template = '''apiVersion: apps/v1
++kind: Deployment
++metadata:
++  name: {{ .Release.Name }}
++  namespace: {{ .Release.Namespace }}
++  labels:
++    app.kubernetes.io/name: byoc-runtime-acceptance
++    app.kubernetes.io/instance: {{ .Release.Name }}
++spec:
++  replicas: 1
++  revisionHistoryLimit: 4
++  strategy:
++    type: RollingUpdate
++    rollingUpdate:
++      maxSurge: 1
++      maxUnavailable: 0
++  selector:
++    matchLabels:
++      app.kubernetes.io/instance: {{ .Release.Name }}
++  template:
++    metadata:
++      labels:
++        app.kubernetes.io/name: byoc-runtime-acceptance
++        app.kubernetes.io/instance: {{ .Release.Name }}
++    spec:
++      automountServiceAccountToken: false
++      securityContext:
++        runAsNonRoot: true
++        runAsUser: 101
++        runAsGroup: 101
++        seccompProfile:
++          type: RuntimeDefault
++      volumes:
++        - name: tmp
++          emptyDir: {}
++        - name: cache
++          emptyDir: {}
++        - name: run
++          emptyDir: {}
++      containers:
++        - name: web
++          image: {{ .Values.image.ref | quote }}
++          imagePullPolicy: IfNotPresent
++          ports:
++            - name: http
++              containerPort: {{ .Values.service.port }}
++          volumeMounts:
++            - name: tmp
++              mountPath: /tmp
++            - name: cache
++              mountPath: /var/cache/nginx
++            - name: run
++              mountPath: /var/run
++          readinessProbe:
++            httpGet:
++              path: /
++              port: http
++            periodSeconds: 3
++            timeoutSeconds: 2
++            failureThreshold: 4
++          resources:
++            requests:
++              cpu: 25m
++              memory: 64Mi
++            limits:
++              cpu: 250m
++              memory: 128Mi
++          securityContext:
++            allowPrivilegeEscalation: false
++            readOnlyRootFilesystem: true
++            runAsNonRoot: true
++            runAsUser: 101
++            runAsGroup: 101
++            capabilities:
++              drop: ["ALL"]
++'''
++        (templates / "deployment.yaml").write_text(chart_template, encoding="utf-8")
++        created_release = False
++        created_namespace = False
++        try:
++            # Set before the command: --create-namespace may succeed even if install fails.
++            created_namespace = True
++            command([
++                "helm", "--kube-context", context, "upgrade", "--install", release, str(chart),
++                "--namespace", namespace, "--create-namespace", "--set-string", f"image.ref={image}",
++                "--wait", "--timeout", "180s",
++            ], timeout=200)
++            created_release = True
++            created_namespace = True
++            history = json.loads(command([
++                "helm", "--kube-context", context, "history", release, "--namespace", namespace, "--output", "json",
++            ]).stdout)
++            successful = [item for item in history if str(item.get("status", "")).lower() == "deployed"]
++            if not successful:
++                raise RuntimeAcceptanceError("Helm did not record a successful initial release revision")
++            known_good_revision = int(successful[-1]["revision"])
++            initial = json.loads(command([
++                "kubectl", "--context", context, "-n", namespace, "get", "deployment", release, "-o", "json",
++            ]).stdout)
++            if initial["spec"]["template"]["spec"]["containers"][0]["image"] != image:
++                raise RuntimeAcceptanceError("Helm did not render the exact approved probe image digest")
++            if int((initial.get("status") or {}).get("availableReplicas", 0)) < 1:
++                raise RuntimeAcceptanceError("Helm release has no available replica before the failure test")
++
++            failed_upgrade = command([
++                "helm", "--kube-context", context, "upgrade", release, str(chart),
++                "--namespace", namespace, "--set-string", f"image.ref={invalid_image}",
++                "--wait", "--timeout", "60s",
++            ], timeout=75, check=False)
++            if failed_upgrade.returncode == 0:
++                raise RuntimeAcceptanceError("Helm negative upgrade unexpectedly succeeded")
++            pods = json.loads(command([
++                "kubectl", "--context", context, "-n", namespace, "get", "pods",
++                "-l", f"app.kubernetes.io/instance={release}", "-o", "json",
++            ]).stdout)
++            old_ready = any(
++                (pod.get("status", {}).get("containerStatuses") or [{}])[0].get("ready") is True
++                and (pod.get("spec", {}).get("containers") or [{}])[0].get("image") == image
++                for pod in pods.get("items", [])
++            )
++            if not old_ready:
++                raise RuntimeAcceptanceError("Helm failed upgrade did not preserve the previously healthy pod")
++            command([
++                "helm", "--kube-context", context, "rollback", release, str(known_good_revision),
++                "--namespace", namespace, "--wait", "--timeout", "180s",
++            ], timeout=200)
++            command([
++                "kubectl", "--context", context, "-n", namespace, "rollout", "status",
++                f"deployment/{release}", "--timeout=180s",
++            ], timeout=190)
++            restored = json.loads(command([
++                "kubectl", "--context", context, "-n", namespace, "get", "deployment", release, "-o", "json",
++            ]).stdout)
++            restored_image = restored["spec"]["template"]["spec"]["containers"][0]["image"]
++            if restored_image != image or int((restored.get("status") or {}).get("availableReplicas", 0)) < 1:
++                raise RuntimeAcceptanceError("Helm rollback did not restore the exact approved image and a healthy replica")
++            return {
++                "runtime": "helm", "target_context": context, "namespace": namespace,
++                "release": release, "partial_failure_observed": True, "old_replica_preserved": True,
++                "rollback_status": "PASS", "restored_image": image,
++            }
++        finally:
++            if created_release:
++                command([
++                    "helm", "--kube-context", context, "uninstall", release,
++                    "--namespace", namespace, "--wait", "--timeout", "90s",
++                ], timeout=100, check=False)
++            if created_namespace:
++                deleted = command([
++                    "kubectl", "--context", context, "delete", "namespace", namespace,
++                    "--ignore-not-found=true", "--wait=true", "--timeout=120s",
++                ], timeout=130, check=False)
++                if deleted.returncode != 0:
++                    raise RuntimeAcceptanceError(f"Helm canary cleanup failed; inspect namespace {namespace} manually")
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--runtime", choices=("compose", "kubernetes", "helm"), required=True)
++    parser.add_argument("--target", required=True, help="Exact active Docker context or Kubernetes context")
++    parser.add_argument("--probe-image", required=True, help="Digest-pinned HTTP probe image; see runbook for runtime requirements")
++    parser.add_argument("--execute", action="store_true", help="Create temporary workloads and test partial-failure recovery")
++    parser.add_argument("--confirm-target", help="Must exactly equal --target before any resources are created")
++    parser.add_argument("--json-report", type=Path)
++    args = parser.parse_args(argv)
++    try:
++        validate_image(args.probe_image)
++        if not args.execute:
++            print("DRY RUN: pass --execute and exact --confirm-target to create the isolated canary")
++            return 0
++        if args.confirm_target != args.target:
++            raise RuntimeAcceptanceError("--confirm-target must exactly equal --target")
++        report = (compose_canary(args.probe_image, args.target) if args.runtime == "compose"
++                  else kubernetes_canary(args.probe_image, args.target) if args.runtime == "kubernetes"
++                  else helm_canary(args.probe_image, args.target))
++        report.update({"format": "byoc.deployment-runtime-acceptance.v1", "status": "PASS",
++                       "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
++        if args.json_report:
++            args.json_report.parent.mkdir(parents=True, exist_ok=True)
++            temp = args.json_report.with_name(args.json_report.name + ".tmp")
++            temp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++            os.chmod(temp, 0o600)
++            temp.replace(args.json_report)
++        print(f"PASS {args.runtime} partial-failure and recovery canary")
++        return 0
++    except (RuntimeAcceptanceError, OSError) as exc:
++        print(f"FAIL DEPLOYMENT_RUNTIME_ACCEPTANCE: {exc}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/verify_kubernetes_execution_v034.py b/scripts/verify_kubernetes_execution_v034.py
+new file mode 100644
+index 0000000..3093bd8
+--- /dev/null
++++ b/scripts/verify_kubernetes_execution_v034.py
+@@ -0,0 +1,267 @@
++#!/usr/bin/env python3
++"""Verify live Kubernetes execution isolation and Cilium DNS/FQDN egress.
++
++Read-only checks run by default. Network enforcement is tested only when the
++operator explicitly passes --execute-probe and supplies an image pinned by digest
++that contains /bin/sh and curl. The probe pod receives the same labels, RuntimeClass,
++service account and restrictive security context as Terraform execution pods.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import re
++import shlex
++import subprocess
++import sys
++import time
++import uuid
++from typing import Any
++from urllib.parse import urlparse
++
++
++class ClusterGateError(RuntimeError):
++    pass
++
++
++def run(command: list[str], *, timeout: int = 45, input_text: str | None = None) -> str:
++    try:
++        result = subprocess.run(command, input=input_text, text=True, capture_output=True,
++                                check=False, timeout=timeout, shell=False)
++    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
++        raise ClusterGateError(f"Required Kubernetes command failed to run: {command[0]}") from exc
++    if result.returncode != 0:
++        # kubectl output may contain customer metadata; do not echo it into CI logs.
++        raise ClusterGateError(f"Command failed: {shlex.join(command[:4])} (exit {result.returncode})")
++    return result.stdout.strip()
++
++
++def kubectl(context: str, *args: str, timeout: int = 45, input_text: str | None = None) -> str:
++    return run(["kubectl", "--context", context, *args], timeout=timeout, input_text=input_text)
++
++
++def _json(command: list[str]) -> dict[str, Any]:
++    try:
++        return json.loads(run(command))
++    except json.JSONDecodeError as exc:
++        raise ClusterGateError("Kubernetes API returned invalid JSON") from exc
++
++
++def _check_probe_url(url: str, *, allowed: bool) -> str:
++    parsed = urlparse(url)
++    host = (parsed.hostname or "").lower().rstrip(".")
++    if parsed.scheme != "https" or not host or parsed.username or parsed.password or parsed.port not in (None, 443):
++        raise ClusterGateError("Probe URLs must be HTTPS host URLs without credentials or non-standard ports")
++    allowed_hosts = (
++        "registry.terraform.io", "releases.hashicorp.com", "sts.amazonaws.com",
++        "management.azure.com", "login.microsoftonline.com", "oauth2.googleapis.com",
++        "sts.googleapis.com", "iamcredentials.googleapis.com", "storage.googleapis.com",
++        "artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com",
++        "serviceusage.googleapis.com",
++    )
++    host_is_allowed = host in allowed_hosts or any(
++        suffix.startswith("*.") and host.endswith(suffix[1:]) and host != suffix[2:]
++        for suffix in ("*.amazonaws.com", "*.blob.core.windows.net", "*.azure.com",
++                       "*.microsoftonline.com", "*.googleapis.com")
++    )
++    if host_is_allowed != allowed:
++        raise ClusterGateError("Allowed probe host must match the policy allow-list; denied probe host must not")
++    return host
++
++
++def verify_static_cluster(context: str, namespace: str, runtime_class: str) -> dict[str, Any]:
++    ns = _json(["kubectl", "--context", context, "get", "namespace", namespace, "-o", "json"])
++    labels = (ns.get("metadata") or {}).get("labels") or {}
++    if labels.get("pod-security.kubernetes.io/enforce") != "restricted":
++        raise ClusterGateError("Execution namespace must enforce Pod Security Standards 'restricted'")
++    crd = kubectl(context, "get", "crd", "ciliumnetworkpolicies.cilium.io", "-o", "name")
++    if not crd:
++        raise ClusterGateError("CiliumNetworkPolicy CRD is not installed")
++    kubectl(context, "get", "--raw", "/apis/cilium.io/v2")
++    ds = _json(["kubectl", "--context", context, "-n", "kube-system", "get", "daemonset", "cilium", "-o", "json"])
++    status = ds.get("status") or {}
++    desired = int(status.get("desiredNumberScheduled") or 0)
++    ready = int(status.get("numberReady") or 0)
++    if desired < 1 or ready != desired:
++        raise ClusterGateError(f"Cilium DaemonSet is not ready on every scheduled node ({ready}/{desired})")
++    cilium_status = run(["cilium", "--context", context, "status", "--wait", "--verbose"], timeout=120)
++    if not re.search(r"L7 Proxy:\s*Enabled", cilium_status, flags=re.I):
++        raise ClusterGateError("Cilium L7 proxy is not reported enabled; FQDN policy is not verified")
++    pvc = _json(["kubectl", "--context", context, "-n", namespace,
++                "get", "pvc", "byoc-execution-workspaces", "-o", "json"])
++    pvc_spec, pvc_status = pvc.get("spec") or {}, pvc.get("status") or {}
++    if "ReadWriteMany" not in set(pvc_spec.get("accessModes") or []) or pvc_status.get("phase") != "Bound":
++        raise ClusterGateError("Execution workspace PVC must be Bound and support ReadWriteMany")
++    kubectl(context, "-n", namespace, "get", "networkpolicy", "byoc-terraform-deny-all", "-o", "json")
++    # Reuse the production runner's exact selector and deny-all validators.
++    try:
++        import sys
++        from pathlib import Path
++        provisioning_root = Path(__file__).resolve().parents[1] / "services" / "provisioning-service"
++        if str(provisioning_root) not in sys.path:
++            sys.path.insert(0, str(provisioning_root))
++        from app.kubernetes_execution import (  # type: ignore[import-not-found]
++            _clusterwide_cilium_selector_may_match, validate_cilium_egress_policy,
++            validate_kubernetes_network_policies,
++        )
++        network_policies = _json(["kubectl", "--context", context, "-n", namespace,
++                                  "get", "networkpolicies", "-o", "json"]).get("items", [])
++        validate_kubernetes_network_policies(network_policies)
++    except Exception as exc:
++        raise ClusterGateError("Live Kubernetes NetworkPolicy set conflicts with the production isolation contract") from exc
++    policy_list = _json(["kubectl", "--context", context, "-n", namespace,
++                         "get", "ciliumnetworkpolicies", "-o", "json"]).get("items", [])
++    if len(policy_list) != 1:
++        raise ClusterGateError("Exactly one reviewed CiliumNetworkPolicy is permitted in the execution namespace")
++    policy = policy_list[0]
++    try:
++        validate_cilium_egress_policy(policy, namespace=namespace)
++        cluster_policies = _json(["kubectl", "--context", context, "get",
++                                  "ciliumclusterwidenetworkpolicies", "-o", "json"]).get("items", [])
++        if any(_clusterwide_cilium_selector_may_match(item, namespace) for item in cluster_policies):
++            raise ClusterGateError("A Cilium cluster-wide policy may also select Terraform execution pods")
++    except ClusterGateError:
++        raise
++    except Exception as exc:
++        raise ClusterGateError("Live Cilium policy differs from the production egress contract") from exc
++    selector = ((policy.get("spec") or {}).get("endpointSelector") or {}).get("matchLabels") or {}
++    expected = {
++        "k8s:app.kubernetes.io/name": "byoc-terraform-execution",
++        "k8s:byoc.io/role": "terraform-runtime",
++    }
++    if any(selector.get(k) != v for k, v in expected.items()):
++        raise ClusterGateError("Cilium FQDN policy does not select the exact Terraform runtime labels")
++    rc = _json(["kubectl", "--context", context, "get", "runtimeclass", runtime_class, "-o", "json"])
++    handler = str(rc.get("handler") or "").lower()
++    if handler not in {"runsc", "kata", "kata-qemu", "kata-clh", "kata-fc"}:
++        raise ClusterGateError("Execution RuntimeClass must use an approved gVisor or Kata handler")
++    sa = _json(["kubectl", "--context", context, "-n", namespace,
++                "get", "serviceaccount", "byoc-execution-job", "-o", "json"])
++    if (sa.get("automountServiceAccountToken") is not False):
++        raise ClusterGateError("Execution service account must disable API token automount")
++    return {
++        "context": context,
++        "namespace": namespace,
++        "cilium_ready_nodes": ready,
++        "runtime_class": runtime_class,
++        "runtime_handler": handler,
++        "pod_security_enforce": "restricted",
++        "deny_all_network_policy": True,
++        "cilium_fqdn_policy": True,
++        "execution_service_account_tokenless": True,
++    }
++
++
++def run_egress_probe(
++    context: str, namespace: str, runtime_class: str, image: str,
++    allowed_url: str, denied_url: str,
++) -> dict[str, Any]:
++    if "@sha256:" not in image or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", image):
++        raise ClusterGateError("Probe image must be pinned by a complete SHA-256 digest")
++    allowed_host = _check_probe_url(allowed_url, allowed=True)
++    denied_host = _check_probe_url(denied_url, allowed=False)
++    if allowed_host == denied_host:
++        raise ClusterGateError("Allowed and denied egress probes must use different hosts")
++    name = f"byoc-egress-probe-{uuid.uuid4().hex[:10]}"
++    manifest = {
++        "apiVersion": "v1", "kind": "Pod",
++        "metadata": {"name": name, "namespace": namespace, "labels": {
++            "app.kubernetes.io/name": "byoc-terraform-execution",
++            "app.kubernetes.io/managed-by": "byoc-provisioning",
++            "byoc.io/role": "terraform-runtime",
++            "byoc.io/acceptance-probe": "true",
++        }},
++        "spec": {
++            "restartPolicy": "Never", "activeDeadlineSeconds": 180,
++            "serviceAccountName": "byoc-execution-job", "automountServiceAccountToken": False,
++            "enableServiceLinks": False, "hostNetwork": False, "hostPID": False, "hostIPC": False,
++            "runtimeClassName": runtime_class,
++            "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532,
++                                "seccompProfile": {"type": "RuntimeDefault"}},
++            "containers": [{"name": "probe", "image": image, "imagePullPolicy": "IfNotPresent",
++                             "command": ["/bin/sh", "-c", "sleep 150"],
++                             "resources": {"requests": {"cpu": "10m", "memory": "32Mi"},
++                                           "limits": {"cpu": "100m", "memory": "96Mi"}},
++                             "securityContext": {"allowPrivilegeEscalation": False,
++                                                 "readOnlyRootFilesystem": True,
++                                                 "runAsNonRoot": True, "runAsUser": 65532,
++                                                 "runAsGroup": 65532, "capabilities": {"drop": ["ALL"]}}}],
++        },
++    }
++    created = False
++    try:
++        kubectl(context, "apply", "-f", "-", input_text=json.dumps(manifest))
++        created = True
++        kubectl(context, "-n", namespace, "wait", f"pod/{name}", "--for=condition=Ready", "--timeout=150s", timeout=160)
++        kubectl(context, "-n", namespace, "exec", name, "--", "curl", "-fsS", "--connect-timeout", "8",
++                "--max-time", "15", "-o", "/dev/null", allowed_url, timeout=25)
++        denied = subprocess.run(
++            ["kubectl", "--context", context, "-n", namespace, "exec", name, "--", "curl", "-fsS",
++             "--connect-timeout", "8", "--max-time", "15", "-o", "/dev/null", denied_url],
++            text=True, capture_output=True, check=False, timeout=30, shell=False,
++        )
++        if denied.returncode == 0:
++            raise ClusterGateError("Denied egress probe unexpectedly succeeded; execution egress policy is not restrictive")
++        return {"allowed_host": allowed_host, "allowed_probe": "PASS", "denied_host": denied_host,
++                "denied_probe": "BLOCKED", "probe_pod_deleted": True}
++    finally:
++        if created:
++            deleted = subprocess.run(["kubectl", "--context", context, "-n", namespace, "delete", "pod", name,
++                                      "--wait=true", "--timeout=45s"], text=True, capture_output=True,
++                                     check=False, timeout=55, shell=False)
++            if deleted.returncode != 0:
++                raise ClusterGateError(f"Egress probe cleanup failed; inspect pod {namespace}/{name} manually")
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--context", required=True, help="Exact Kubernetes context to inspect")
++    parser.add_argument("--namespace", default="byoc-execution")
++    parser.add_argument("--runtime-class", default="gvisor")
++    parser.add_argument("--execute-probe", action="store_true", help="Create a short-lived isolated pod and test allow/deny egress")
++    parser.add_argument("--confirm-context", help="Must exactly equal --context to authorize creating the temporary probe pod")
++    parser.add_argument("--probe-image", help="Image pinned by sha256 digest; must contain /bin/sh and curl")
++    parser.add_argument("--allowed-url", default="https://registry.terraform.io/.well-known/terraform.json")
++    parser.add_argument("--denied-url", default="https://example.com/")
++    parser.add_argument("--json-report")
++    args = parser.parse_args(argv)
++    try:
++        active = kubectl(args.context, "config", "view", "--minify", "-o", "jsonpath={.contexts[0].name}")
++        if active != args.context:
++            raise ClusterGateError("Kubernetes context does not match the explicit --context")
++        report = {"format": "byoc.kubernetes-execution-acceptance.v1", "status": "PASS",
++                  "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++                  "static_checks": verify_static_cluster(args.context, args.namespace, args.runtime_class),
++                  "network_probe_executed": False}
++        if args.execute_probe:
++            if args.confirm_context != args.context:
++                raise ClusterGateError("--confirm-context must exactly equal --context before creating a probe pod")
++            if not args.probe_image:
++                raise ClusterGateError("--probe-image is required with --execute-probe")
++            report["egress_probe"] = run_egress_probe(
++                args.context, args.namespace, args.runtime_class, args.probe_image,
++                args.allowed_url, args.denied_url,
++            )
++            report["network_probe_executed"] = True
++        if args.json_report:
++            from pathlib import Path
++            path = Path(args.json_report)
++            path.parent.mkdir(parents=True, exist_ok=True)
++            temp = path.with_name(path.name + ".tmp")
++            temp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++            import os
++            os.chmod(temp, 0o600)
++            temp.replace(path)
++        print("PASS Kubernetes execution static isolation checks")
++        if report["network_probe_executed"]:
++            print("PASS allowed FQDN egress; PASS denied egress blocked")
++        else:
++            print("NOT RUN: live allow/deny egress probe (use --execute-probe after reviewing the target context)")
++        return 0
++    except (ClusterGateError, OSError) as exc:
++        print(f"FAIL KUBERNETES_EXECUTION_ACCEPTANCE: {exc}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/verify_release_databases_v034.py b/scripts/verify_release_databases_v034.py
+new file mode 100644
+index 0000000..55670ad
+--- /dev/null
++++ b/scripts/verify_release_databases_v034.py
+@@ -0,0 +1,173 @@
++#!/usr/bin/env python3
++"""Fail-closed, read-only schema and PostgreSQL readiness gate for production.
++
++The required connection variables are BYOC_PROD_DB_URL_<SERVICE>. URLs must be
++provided by the operator/secret manager; this tool never accepts them on argv or
++writes them to the report. SQLAlchemy metadata is loaded from the actual service
++models so the check follows the deployed application schema contract.
++"""
++from __future__ import annotations
++
++import argparse
++import hashlib
++import importlib.util
++import json
++import os
++import sys
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any
++
++from sqlalchemy import create_engine, inspect, text
++from sqlalchemy.engine import Engine
++
++ROOT = Path(__file__).resolve().parents[1]
++SERVICES = {
++    "organizations": "services/organization-service/app/db.py",
++    "entitlements": "services/entitlements-service/app/db.py",
++    "architecture_advisor": "services/architecture-advisor-service/app/db.py",
++    "github_integrations": "services/github-integration-service/app/db.py",
++    "infrastructure": "services/infrastructure-service/app/db.py",
++    "pipelines": "services/pipeline-service/app/db.py",
++    "deployments": "services/deployment-service/app/db.py",
++    "provisioning": "services/provisioning-service/app/db.py",
++}
++
++
++class GateError(RuntimeError):
++    pass
++
++
++def load_service_metadata(service: str, relative_path: str):
++    path = ROOT / relative_path
++    if not path.is_file():
++        raise GateError(f"Schema model file is missing for {service}")
++    module_name = f"_byoc_schema_contract_{service}"
++    spec = importlib.util.spec_from_file_location(module_name, path)
++    if spec is None or spec.loader is None:
++        raise GateError(f"Could not load schema model for {service}")
++    module = importlib.util.module_from_spec(spec)
++    # SQLAlchemy resolves postponed Mapped[...] annotations through sys.modules.
++    # Keep the uniquely named module registered for as long as its metadata lives.
++    sys.modules[module_name] = module
++    spec.loader.exec_module(module)
++    base = getattr(module, "Base", None)
++    metadata = getattr(base, "metadata", None)
++    if metadata is None or not metadata.tables:
++        raise GateError(f"No SQLAlchemy schema metadata found for {service}")
++    return metadata
++
++
++def load_schema_contract(service: str, relative_path: str) -> dict[str, set[str]]:
++    metadata = load_service_metadata(service, relative_path)
++    return {table.name: {column.name for column in table.columns} for table in metadata.sorted_tables}
++
++
++def inspect_database(
++    service: str,
++    database_url: str,
++    expected_schema: dict[str, set[str]],
++    *,
++    require_tls: bool = True,
++    engine_factory=create_engine,
++) -> dict[str, Any]:
++    if not database_url.startswith(("postgresql://", "postgresql+psycopg://")):
++        raise GateError(f"{service}: production database URL must use PostgreSQL")
++    engine: Engine | None = None
++    try:
++        engine = engine_factory(database_url, pool_pre_ping=True, connect_args={"connect_timeout": 8})
++        with engine.connect() as connection:
++            details = connection.execute(text(
++                "SELECT current_database(), current_setting('server_version_num')::integer, "
++                "COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), false)"
++            )).one()
++            database_name, server_version_num, tls_enabled = str(details[0]), int(details[1]), bool(details[2])
++            if server_version_num < 140000:
++                raise GateError(f"{service}: PostgreSQL 14 or newer is required")
++            if require_tls and not tls_enabled:
++                raise GateError(f"{service}: database connection is not using TLS")
++            inspector = inspect(connection)
++            available_tables = set(inspector.get_table_names())
++            missing_tables = sorted(set(expected_schema) - available_tables)
++            missing_columns: dict[str, list[str]] = {}
++            for table_name in sorted(set(expected_schema) & available_tables):
++                present = {column["name"] for column in inspector.get_columns(table_name)}
++                absent = sorted(expected_schema[table_name] - present)
++                if absent:
++                    missing_columns[table_name] = absent
++            if missing_tables or missing_columns:
++                raise GateError(
++                    f"{service}: schema is behind the release contract; "
++                    f"missing_tables={missing_tables}, missing_columns={missing_columns}"
++                )
++            contract_rows = [f"{table}:{','.join(sorted(columns))}" for table, columns in sorted(expected_schema.items())]
++            fingerprint = hashlib.sha256("\n".join(contract_rows).encode()).hexdigest()
++            return {
++                "service": service,
++                "status": "PASS",
++                "database_name": database_name,
++                "postgres_major": server_version_num // 10000,
++                "tls": tls_enabled,
++                "required_tables": len(expected_schema),
++                "schema_contract_sha256": fingerprint,
++            }
++    except GateError:
++        raise
++    except Exception as exc:
++        raise GateError(f"{service}: database connection or schema inspection failed ({type(exc).__name__})") from exc
++    finally:
++        if engine is not None:
++            engine.dispose()
++
++
++def run_gate(*, require_tls: bool = True, environ: dict[str, str] | None = None) -> dict[str, Any]:
++    env = os.environ if environ is None else environ
++    missing = [service for service in SERVICES if not env.get(f"BYOC_PROD_DB_URL_{service.upper()}")]
++    if missing:
++        raise GateError("Missing required database connection variables: " + ", ".join(missing))
++    checks = []
++    for service, relative_path in SERVICES.items():
++        contract = load_schema_contract(service, relative_path)
++        checks.append(inspect_database(
++            service,
++            env[f"BYOC_PROD_DB_URL_{service.upper()}"],
++            contract,
++            require_tls=require_tls,
++        ))
++    return {
++        "format": "byoc.production-database-gate.v1",
++        "checked_at": datetime.now(timezone.utc).isoformat(),
++        "status": "PASS",
++        "require_tls": require_tls,
++        "checks": checks,
++    }
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--environment", choices=("production", "staging"), default="production")
++    parser.add_argument("--allow-non-tls-for-staging", action="store_true")
++    parser.add_argument("--json-report", type=Path)
++    args = parser.parse_args(argv)
++    if args.allow_non_tls_for_staging and args.environment != "staging":
++        parser.error("--allow-non-tls-for-staging is permitted only with --environment staging")
++    try:
++        report = run_gate(require_tls=not args.allow_non_tls_for_staging)
++        for check in report["checks"]:
++            print(f"PASS {check['service']}: {check['required_tables']} required tables; PostgreSQL {check['postgres_major']}; TLS={check['tls']}")
++        if args.json_report:
++            args.json_report.parent.mkdir(parents=True, exist_ok=True)
++            temporary = args.json_report.with_name(args.json_report.name + ".tmp")
++            temporary.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++            os.chmod(temporary, 0o600)
++            temporary.replace(args.json_report)
++            os.chmod(args.json_report, 0o600)
++        print("PASS all production PostgreSQL schema contracts")
++        return 0
++    except (GateError, OSError) as exc:
++        print(f"FAIL DATABASE_RELEASE_GATE: {exc}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/services/provisioning-service/app/templates/secure_azure_storage_account.tf b/services/provisioning-service/app/templates/secure_azure_storage_account.tf
+index e7a4dae..4c3ea28 100755
+--- a/services/provisioning-service/app/templates/secure_azure_storage_account.tf
++++ b/services/provisioning-service/app/templates/secure_azure_storage_account.tf
+@@ -37,7 +37,7 @@ resource "azurerm_storage_account" "main" {
+   min_tls_version                   = "TLS1_2"
+   allow_nested_items_to_be_public   = false
+   shared_access_key_enabled         = false
+-  public_network_access_enabled     = false
++  public_network_access             = "Disabled"
+   infrastructure_encryption_enabled = true
+   cross_tenant_replication_enabled  = false
+   tags                              = var.platform_tags

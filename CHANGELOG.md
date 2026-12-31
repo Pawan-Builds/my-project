@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.35.0 — Offsite database backup and restore assurance
+
+- Added encrypted, versioned backup sets for all eight platform PostgreSQL databases.
+- Added age payload encryption, customer-managed KMS verification/rotation checks, S3 versioning, public-access blocking, SSE-KMS and Object Lock COMPLIANCE retention.
+- Added a pinned aggregate backup index published last, with exact S3 version IDs, sizes and SHA-256 checksums.
+- Added a restore drill for all eight databases into distinct empty restore-test databases, with one-transaction `pg_restore`, table-count checks and evidence.
+- Added a dedicated AWS backup-bucket Terraform module with KMS rotation, retention, TLS/KMS bucket policy and scoped backup-role permissions.
+- Backup publication now requires operator attestation that writes are quiesced. The code does not toggle maintenance mode or drain workers automatically.
+- Live backup/restore drills and Terraform CLI validation are operator acceptance steps, not results inferred from unit tests.
+
+## v0.34.0 — Critical live acceptance gates
+
+- Added read-only production PostgreSQL schema/TLS checks for the eight persistent services using each service's actual SQLAlchemy metadata.
+- Added a disposable PostgreSQL 14+ integration gate that creates eight temporary databases, applies every ordered service SQL migration, checks the final model contract and drops only the databases created by the gate; added it to full-platform CI.
+- Added cluster-specific Kubernetes execution checks for Cilium CRD/API, Cilium L7 readiness, policy overlap, RuntimeClass, Pod Security, PVC and tokenless service account.
+- Added an opt-in Cilium allow/deny FQDN probe using an immutable digest-pinned image.
+- Added exact-account identity checks and explicit create/destroy canaries for AWS, Azure and GCP Terraform providers.
+- Added digest-pinned Docker Compose and Kubernetes partial-failure/recovery canaries with exact target confirmation and cleanup.
+- Added Make targets and CI Terraform validation for all new acceptance modules.
+- Live cluster, provider and production database checks require operator credentials and were not run in the authoring environment.
+
 ## v0.24.0 — Full-platform CI and release validation
 
 - Added a full-platform workflow for every push to `main`, every PR targeting `main`, and manual dispatch, independent of per-service path filters.
@@ -148,3 +169,10 @@ See the previous release notes and per-version installation instructions in the 
 - Added an internal-key-protected Prometheus metrics endpoint without tenant/user labels.
 - Added a cluster-context-bound Cilium policy preflight/apply helper. It fails closed when the Cilium CRD/API, ready Cilium DaemonSet or L7 proxy is not confirmed; it never installs Cilium into an arbitrary existing cluster.
 - Added release and rollout documentation. Offsite replication, retention/object lock, secret-managed age identities and provider network allow/deny acceptance remain operator requirements.
+
+## v0.34.0 + v0.35.0
+
+- Added fail-closed production acceptance gates for live service databases, Kubernetes/Cilium execution isolation, provider identity/resource CRUD, and runtime failure/recovery.
+- Added disposable PostgreSQL migration integration to release CI.
+- Added encrypted/versioned/offsite PostgreSQL backup sets with KMS, Object Lock COMPLIANCE, exact-version index and restore drills.
+- Added AWS backup bucket/KMS Terraform module; updated deprecated AzureRM storage setting.

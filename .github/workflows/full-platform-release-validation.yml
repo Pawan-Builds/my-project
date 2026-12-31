@@ -155,8 +155,8 @@ jobs:
           terraform_version: "1.10.5"
           terraform_wrapper: false
 
-      - name: Format and validate all provisioning templates
-        run: make validate-terraform-v024
+      - name: Format and validate all provisioning templates and release acceptance modules
+        run: make validate-terraform-v024 validate-production-terraform-v035
 
   container-builds:
     name: Compose images and functional runtime acceptance
@@ -253,6 +253,51 @@ jobs:
           PYTHONPATH: services/provisioning-service:packages/platform-common
         run: python -m pytest -q services/provisioning-service/tests/test_postgres_execution_safety_v028.py
 
+  all-service-postgres-migrations:
+    name: PostgreSQL migration and schema integration (all services)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: byoc_test
+          POSTGRES_USER: byoc_test
+          POSTGRES_PASSWORD: byoc-test-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U byoc_test -d byoc_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Install repository Python dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Create isolated temporary DBs, apply service migrations and verify schema
+        env:
+          BYOC_RELEASE_TEST_ADMIN_DATABASE_URL: postgresql+psycopg://byoc_test:byoc-test-only-password@127.0.0.1:5432/byoc_test
+          BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM: 127.0.0.1
+          BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM: byoc_test
+          BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE: "true"
+        run: python scripts/run_postgres_release_migrations_v034.py --json-report artifacts/acceptance/postgres-migrations.json
+
   isolated-execution-security:
     name: Isolated Terraform execution and cloud credential security
     runs-on: ubuntu-latest
@@ -294,6 +339,7 @@ jobs:
       - container-builds
       - provisioning-postgres-migration
       - isolated-execution-security
+      - all-service-postgres-migrations
     runs-on: ubuntu-latest
     steps:
       - name: Require every validation job to succeed
@@ -305,6 +351,7 @@ jobs:
           CONTAINERS_RESULT: ${{ needs.container-builds.result }}
           PROVISIONING_POSTGRES_RESULT: ${{ needs.provisioning-postgres-migration.result }}
           ISOLATED_EXECUTION_RESULT: ${{ needs.isolated-execution-security.result }}
+          ALL_SERVICE_POSTGRES_RESULT: ${{ needs.all-service-postgres-migrations.result }}
         run: |
           set -euo pipefail
           printf 'Backend test matrix: %s\n' "$BACKEND_TESTS_RESULT"
@@ -314,6 +361,7 @@ jobs:
           printf 'Container build and startup smoke: %s\n' "$CONTAINERS_RESULT"
           printf 'Provisioning PostgreSQL migration: %s\n' "$PROVISIONING_POSTGRES_RESULT"
           printf 'Isolated execution security: %s\n' "$ISOLATED_EXECUTION_RESULT"
+          printf 'All-service PostgreSQL migrations: %s\n' "$ALL_SERVICE_POSTGRES_RESULT"
 
           for result in \
             "$BACKEND_TESTS_RESULT" \
@@ -322,7 +370,8 @@ jobs:
             "$TERRAFORM_RESULT" \
             "$CONTAINERS_RESULT" \
             "$PROVISIONING_POSTGRES_RESULT" \
-            "$ISOLATED_EXECUTION_RESULT"; do
+            "$ISOLATED_EXECUTION_RESULT" \
+            "$ALL_SERVICE_POSTGRES_RESULT"; do
             if [[ "$result" != "success" ]]; then
               echo "Full-platform release validation is blocked."
               exit 1

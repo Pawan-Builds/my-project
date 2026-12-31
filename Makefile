@@ -373,3 +373,110 @@ validate-cilium-egress-v033:
 
 test-release-v033: test-release-v031 test-deployment-recovery-v032 test-backup-restore-v033 validate-cilium-egress-v033
 	python -m py_compile services/deployment-service/app/main.py services/deployment-service/app/db.py services/deployment-service/app/schemas.py services/deployment-service/app/agent.py services/deployment-service/app/adapters.py services/deployment-service/app/preview_sweeper.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py
+
+# v0.34.0: live acceptance gates for PostgreSQL schema contracts, Kubernetes
+# execution isolation/Cilium FQDN egress, provider identity/CRUD canaries, and
+# deployment recovery on disposable Docker/Kubernetes targets.
+.PHONY: test-production-acceptance-v034 test-release-databases-v034 \
+	acceptance-kubernetes-static-v034 acceptance-kubernetes-egress-v034 \
+	acceptance-cloud-v034 acceptance-runtime-compose-v034 acceptance-runtime-kubernetes-v034 acceptance-runtime-helm-v034 \
+	test-release-v034 test-postgres-migrations-v034
+
+BYOC_ACCEPTANCE_REPORT_DIR ?= artifacts/acceptance
+BYOC_CLOUD_PROVIDER ?=
+BYOC_CLOUD_TARGET_ID ?=
+BYOC_CLOUD_REGION ?=
+BYOC_CLOUD_PROFILE ?=
+BYOC_DOCKER_CONTEXT ?=
+BYOC_DOCKER_PROBE_IMAGE ?=
+BYOC_KUBERNETES_CONTEXT ?=
+BYOC_KUBERNETES_PROBE_IMAGE ?=
+BYOC_HELM_PROBE_IMAGE ?=
+BYOC_EGRESS_PROBE_IMAGE ?=
+
+# Tests are local/non-mutating; they do not create cloud resources or cluster pods.
+test-production-acceptance-v034:
+	python -m pytest -q scripts/tests/test_production_acceptance_v034.py scripts/tests/test_release_database_gate_v034.py
+
+# Checks eight live PostgreSQL service DBs against the actual SQLAlchemy models.
+# Connection strings must be supplied by your secret manager in BYOC_PROD_DB_URL_*.
+test-release-databases-v034:
+	python scripts/verify_release_databases_v034.py --environment production --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/database-schema-gate.json
+
+acceptance-kubernetes-static-v034:
+	@test -n "$(BYOC_KUBERNETES_CONTEXT)" || (echo "Set BYOC_KUBERNETES_CONTEXT to the exact cluster context" >&2; exit 2)
+	python scripts/verify_kubernetes_execution_v034.py --context "$(BYOC_KUBERNETES_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/kubernetes-static.json
+
+# This creates one temporary pod; run only on an approved staging/acceptance cluster.
+acceptance-kubernetes-egress-v034:
+	@test -n "$(BYOC_KUBERNETES_CONTEXT)" || (echo "Set BYOC_KUBERNETES_CONTEXT" >&2; exit 2)
+	@test -n "$(BYOC_EGRESS_PROBE_IMAGE)" || (echo "Set BYOC_EGRESS_PROBE_IMAGE to a reviewed sh+curl image pinned by sha256 digest" >&2; exit 2)
+	python scripts/verify_kubernetes_execution_v034.py --context "$(BYOC_KUBERNETES_CONTEXT)" --execute-probe --confirm-context "$(BYOC_KUBERNETES_CONTEXT)" --probe-image "$(BYOC_EGRESS_PROBE_IMAGE)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/kubernetes-egress.json
+
+# Creates and destroys a provider-native canary. The exact cloud target is repeated
+# as an explicit confirmation string; provider identity is verified before Terraform.
+acceptance-cloud-v034:
+	@test -n "$(BYOC_CLOUD_PROVIDER)" -a -n "$(BYOC_CLOUD_TARGET_ID)" -a -n "$(BYOC_CLOUD_REGION)" || (echo "Set BYOC_CLOUD_PROVIDER, BYOC_CLOUD_TARGET_ID and BYOC_CLOUD_REGION" >&2; exit 2)
+	python scripts/run_cloud_acceptance_v034.py --provider "$(BYOC_CLOUD_PROVIDER)" --target-id "$(BYOC_CLOUD_TARGET_ID)" --region "$(BYOC_CLOUD_REGION)" $(if $(BYOC_CLOUD_PROFILE),--profile "$(BYOC_CLOUD_PROFILE)",) --execute --confirm-target "$(BYOC_CLOUD_TARGET_ID)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/cloud-$(BYOC_CLOUD_PROVIDER).json
+
+# Creates and removes temporary runtime workloads. Use an isolated staging context.
+acceptance-runtime-compose-v034:
+	@test -n "$(BYOC_DOCKER_CONTEXT)" -a -n "$(BYOC_DOCKER_PROBE_IMAGE)" || (echo "Set BYOC_DOCKER_CONTEXT and BYOC_DOCKER_PROBE_IMAGE (digest-pinned BusyBox with sh/httpd/wget)" >&2; exit 2)
+	python scripts/verify_deployment_runtime_v034.py --runtime compose --target "$(BYOC_DOCKER_CONTEXT)" --probe-image "$(BYOC_DOCKER_PROBE_IMAGE)" --execute --confirm-target "$(BYOC_DOCKER_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/runtime-compose.json
+
+acceptance-runtime-kubernetes-v034:
+	@test -n "$(BYOC_KUBERNETES_CONTEXT)" -a -n "$(BYOC_KUBERNETES_PROBE_IMAGE)" || (echo "Set BYOC_KUBERNETES_CONTEXT and BYOC_KUBERNETES_PROBE_IMAGE (digest-pinned unprivileged nginx image)" >&2; exit 2)
+	python scripts/verify_deployment_runtime_v034.py --runtime kubernetes --target "$(BYOC_KUBERNETES_CONTEXT)" --probe-image "$(BYOC_KUBERNETES_PROBE_IMAGE)" --execute --confirm-target "$(BYOC_KUBERNETES_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/runtime-kubernetes.json
+
+acceptance-runtime-helm-v034:
+	@test -n "$(BYOC_KUBERNETES_CONTEXT)" -a -n "$(BYOC_HELM_PROBE_IMAGE)" || (echo "Set BYOC_KUBERNETES_CONTEXT and BYOC_HELM_PROBE_IMAGE (digest-pinned unprivileged nginx image listening on port 8080)" >&2; exit 2)
+	python scripts/verify_deployment_runtime_v034.py --runtime helm --target "$(BYOC_KUBERNETES_CONTEXT)" --probe-image "$(BYOC_HELM_PROBE_IMAGE)" --execute --confirm-target "$(BYOC_KUBERNETES_CONTEXT)" --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/runtime-helm.json
+
+test-postgres-migrations-v034:
+	@test -n "$$BYOC_RELEASE_TEST_ADMIN_DATABASE_URL" || (echo "Set BYOC_RELEASE_TEST_ADMIN_DATABASE_URL to a disposable PostgreSQL admin URL with CREATEDB permission" >&2; exit 2)
+	@test -n "$$BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM" || (echo "Set BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM to the exact disposable database host" >&2; exit 2)
+	@test -n "$$BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM" || (echo "Set BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM to the exact disposable admin database name" >&2; exit 2)
+	@test "$$BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE" = "true" || (echo "Set BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE=true only for a disposable PostgreSQL instance" >&2; exit 2)
+	python scripts/run_postgres_release_migrations_v034.py --json-report $(BYOC_ACCEPTANCE_REPORT_DIR)/postgres-migrations.json
+
+test-release-v034: test-release-v033 test-production-acceptance-v034 test-postgres-migrations-v034
+	python -m py_compile scripts/verify_release_databases_v034.py scripts/run_postgres_release_migrations_v034.py scripts/verify_kubernetes_execution_v034.py scripts/run_cloud_acceptance_v034.py scripts/verify_deployment_runtime_v034.py
+	bash -n scripts/apply_execution_egress_v033.sh
+
+# v0.35.0: immutable offsite PostgreSQL backup set, KMS + age encryption,
+# S3 Object Lock COMPLIANCE retention and a full eight-database restore drill.
+.PHONY: test-offsite-backup-v035 validate-production-terraform-v035 \
+	offsite-backup-v035 offsite-restore-drill-v035 test-release-v035
+
+BYOC_BACKUP_BUCKET ?=
+BYOC_BACKUP_KMS_KEY_ID ?=
+BYOC_BACKUP_REGION ?=
+BYOC_AGE_RECIPIENT ?=
+BYOC_BACKUP_PROFILE ?=
+BYOC_BACKUP_INDEX_KEY ?=
+BYOC_BACKUP_INDEX_VERSION_ID ?=
+
+# Uses in-memory fakes only. No AWS or database credentials are required.
+test-offsite-backup-v035:
+	python -m pytest -q scripts/tests/test_offsite_backup_v035.py
+
+# Formatting and provider-schema validation; Terraform init runs with no backend.
+validate-production-terraform-v035:
+	terraform fmt -check -recursive infra/acceptance infra/aws/production-backup-bucket-v035 services/provisioning-service/app/templates
+	@set -e; for module in infra/acceptance/aws infra/acceptance/azure infra/acceptance/gcp infra/aws/production-backup-bucket-v035; do \
+		echo "Validating $$module"; \
+		terraform -chdir=$$module init -backend=false -input=false; \
+		terraform -chdir=$$module validate; \
+	done
+
+offsite-backup-v035:
+	@test -n "$(BYOC_BACKUP_BUCKET)" -a -n "$(BYOC_BACKUP_KMS_KEY_ID)" -a -n "$(BYOC_BACKUP_REGION)" -a -n "$(BYOC_AGE_RECIPIENT)" || (echo "Set BYOC_BACKUP_BUCKET, BYOC_BACKUP_KMS_KEY_ID, BYOC_BACKUP_REGION and BYOC_AGE_RECIPIENT" >&2; exit 2)
+	@test "$(BYOC_PLATFORM_BACKUP_QUIESCED)" = "true" || (echo "Set BYOC_PLATFORM_BACKUP_QUIESCED=true only after maintenance mode and worker drain" >&2; exit 2)
+	BYOC_PLATFORM_BACKUP_QUIESCED=true python scripts/offsite_backup_v035.py --bucket "$(BYOC_BACKUP_BUCKET)" --kms-key-id "$(BYOC_BACKUP_KMS_KEY_ID)" --region "$(BYOC_BACKUP_REGION)" --age-recipient "$(BYOC_AGE_RECIPIENT)" $(if $(BYOC_BACKUP_PROFILE),--profile "$(BYOC_BACKUP_PROFILE)",) --execute --confirm-bucket "$(BYOC_BACKUP_BUCKET)"
+
+offsite-restore-drill-v035:
+	@test -n "$(BYOC_BACKUP_BUCKET)" -a -n "$(BYOC_BACKUP_KMS_KEY_ID)" -a -n "$(BYOC_BACKUP_REGION)" -a -n "$(BYOC_BACKUP_INDEX_KEY)" -a -n "$(BYOC_BACKUP_INDEX_VERSION_ID)" || (echo "Set backup bucket/key/region and the exact index key/version ID from a successful backup" >&2; exit 2)
+	python scripts/restore_offsite_backup_v035.py --bucket "$(BYOC_BACKUP_BUCKET)" --kms-key-id "$(BYOC_BACKUP_KMS_KEY_ID)" --region "$(BYOC_BACKUP_REGION)" --index-key "$(BYOC_BACKUP_INDEX_KEY)" --index-version-id "$(BYOC_BACKUP_INDEX_VERSION_ID)" $(if $(BYOC_BACKUP_PROFILE),--profile "$(BYOC_BACKUP_PROFILE)",) --execute --confirm-index-key "$(BYOC_BACKUP_INDEX_KEY)"
+
+test-release-v035: test-release-v034 test-offsite-backup-v035 validate-production-terraform-v035
+	python -m py_compile scripts/offsite_backup_v035.py scripts/restore_offsite_backup_v035.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py

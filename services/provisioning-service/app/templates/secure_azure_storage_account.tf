@@ -37,7 +37,7 @@ resource "azurerm_storage_account" "main" {
   min_tls_version                   = "TLS1_2"
   allow_nested_items_to_be_public   = false
   shared_access_key_enabled         = false
-  public_network_access_enabled     = false
+  public_network_access             = "Disabled"
   infrastructure_encryption_enabled = true
   cross_tenant_replication_enabled  = false
   tags                              = var.platform_tags

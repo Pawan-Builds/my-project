@@ -176,3 +176,44 @@ The implementation adds read-only Docker Compose/Kubernetes/Helm reconciliation,
 Validation confirmed in this authoring environment: 8 runtime-adapter tests, 3 recovery-sweeper tests and 7 backup/restore tests passed in isolated runs; two deployment API recovery cases also returned 2 passed, but that pytest process did not terminate cleanly. Python compileall, shell syntax validation and the static v0.31 Kubernetes manifest validator passed. Ruff is unavailable here; the full deployment-service test suite, full scripts suite and aggregate release target are not claimed as passed.
 
 Not run: live PostgreSQL backup/restore, Docker/Compose validation or image build, Terraform validation, dashboard build, live Kubernetes/Cilium apply or FQDN allow/deny acceptance, offsite backup replication, and the PostgreSQL-backed provisioning integration test. Configure a disposable database and require `make test-release-v033` in the release environment before promotion. This patch is not production certification.
+
+
+# BYOC v0.34.0 + v0.35.0 build status
+
+## Source baseline
+
+- Based on the v0.33.0 source baseline. The user supplied a v0.33 `make test-release-v033` log with all listed suites complete and passing.
+- The implementation ZIP contains changed/new project files at their repository-relative paths, plus the corresponding unified patch and runbook.
+- No production credentials, `.env`, Terraform state, cloud resource IDs from live accounts, database dumps or private age identities are included.
+
+## Implemented in code
+
+- Eight-database PostgreSQL schema/TLS readiness gate using the real service SQLAlchemy models.
+- Live Kubernetes execution-isolation and Cilium FQDN allow/deny acceptance script.
+- Exact identity and opt-in create/destroy provider canaries for AWS, Azure and GCP.
+- Opt-in Docker Compose/Kubernetes partial-failure recovery/rollback canaries with digest-pinned images.
+- Eight-database age-encrypted offsite backup set, S3 SSE-KMS, key-rotation check, S3 versioning, Object Lock COMPLIANCE retention, pinned index and eight-database restore drill.
+- Dedicated AWS backup bucket/KMS Terraform module; new Make targets; full-platform CI Terraform validation for the added Terraform modules.
+
+## Validation performed in this authoring environment
+
+- `python -m pytest -q scripts/tests`: **107 passed**.
+- Focused v0.34/v0.35 and existing backup test group: **31 passed**.
+- Python compilation for all new/changed acceptance and backup scripts: passed.
+- `bash -n scripts/apply_execution_egress_v033.sh`: passed.
+- `make -n test-release-v035`: Makefile parsed and expanded successfully.
+- User-supplied `make test-release-v033` log: all backend suites, 83 script tests, dashboard lint/build, Terraform formatting/configuration, 14 Docker image builds, and v0.31-v0.33 focused checks passed.
+
+## Not validated here — must pass before production promotion
+
+- Ruff was not installed in this authoring container for the new files.
+- Terraform CLI was not installed here, so `terraform fmt/init/validate` for new modules must run in CI or the user's environment.
+- No live production PostgreSQL connections were supplied; run `make test-release-databases-v034` with all eight service database URLs.
+- No Kubernetes context/Cilium installation was available; run static and allow/deny cluster probes on the actual staging cluster.
+- No AWS/Azure/GCP account credentials were supplied; run provider canaries against approved disposable targets.
+- No Docker target was supplied; run runtime partial-failure canaries on approved staging Docker/Kubernetes targets.
+- No production DBs, S3 backup bucket, KMS key, age recipient/identity or isolated restore-test DBs were supplied; no real backup or restore drill was performed.
+- Cloud storage canaries verify provider identity and basic resource CRUD. They do not replace end-to-end tests of every BYOC provisioning template through the provisioning service.
+- Restore evidence verifies archive integrity, successful transactional restore, `SELECT 1` and user-table count. It does not yet compare every application's row-level/business invariants.
+
+**Release status: implementation and local unit validation complete; production acceptance remains gated on the live checks above.** Do not describe the platform as production-certified until those records have been collected.
