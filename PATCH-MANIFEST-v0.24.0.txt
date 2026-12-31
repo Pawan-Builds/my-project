@@ -1,0 +1,13 @@
+version=v0.24.0
+base=v0.23.4
+patch_type=incremental-overlay
+migration=none
+secrets=none
+customer_data=none
+terraform_state=none
+production_claim=not-certified
+
+purpose=full-platform-ci-and-release-validation
+validation_workflow=.github/workflows/full-platform-release-validation.yml
+full_gate=backend+shared+scripts+dashboard+terraform+compose-images+compose-startup-smoke
+publishes_images=no

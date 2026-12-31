@@ -141,3 +141,38 @@ Local patch-authoring validation: all `scripts/tests` passed (38/38); Python com
 # BYOC v0.26.0 build status
 
 v0.26.0 hardens the four background workers and adds both resolved-Compose and live Docker-inspect policy validators. The runtime smoke now fails if a running worker is root, has a writable root filesystem, retains capabilities, lacks no-new-privileges or resource limits, exposes writable `/run` credential mounts, uses host networking or mounts the Docker socket. Full runtime Docker validation must be rerun on the release host and in hosted CI; the patch authoring environment does not provide a Docker daemon or Ruff installation.
+
+# BYOC v0.27.0 build status
+
+See `BUILD_STATUS-v0.27.0.md`. The patch authoring environment passed the full provisioning-service suite (83), the full scripts suite (70), Python compilation, CloudFormation JSON parsing and `make -n test-release-v027`. Live AWS STS/CloudFormation/S3/Terraform acceptance, Ruff, Terraform CLI, Docker build/runtime and dashboard build are not claimed as executed here.
+
+# BYOC v0.28.0 build status
+
+The durable execution milestone adds the migration 0009 active-stack partial unique index, worker lease heartbeat and fencing generation, on-demand/scheduled governance serialization, and PostgreSQL 16 CI integration. In the patch-authoring environment, the complete provisioning-service suite passed 91 tests and the complete scripts suite passed 73 tests; Python compilation and the static migration validator passed. Ruff and real PostgreSQL execution could not run in this authoring environment. The new hosted `provisioning-postgres-migration` job applies every migration to PostgreSQL 16 and runs the database integration test. See `BUILD_STATUS-v0.28.0.md`; require the hosted release workflow before promotion.
+
+# BYOC v0.29.0 build status
+
+v0.29.0 adds Linux Terraform child-process controls, bounded diagnostic output, process-group termination, private ephemeral workspaces and explicit cleanup errors. The full provisioning-service suite passed 99 tests with one existing PostgreSQL-only integration test skipped in this authoring environment; focused v0.29 sandbox/governance tests passed 13/13. Ruff, Docker runtime, PostgreSQL 16 and hosted CI were not run here. Per-job VM/microVM isolation and egress allowlisting remain launch blockers for untrusted/customer-supplied code. See `BUILD_STATUS-v0.29.0.md`.
+
+## v0.30.0 — Isolated Terraform execution (staging-only)
+
+- Added one Kubernetes Job per Terraform command, tokenless execution identity, gVisor/Kata RuntimeClass requirement, private workspace subPath, worker-side locking, bounded resources and diagnostic output.
+- Added strict AWS STS/Azure OIDC/GCP WIF credential handoff and reduced Secret RBAC.
+- Focused Kubernetes execution/credential tests: 19 passed; provisioning app/test compileall passed.
+- Full provisioning suite did not return a final summary in the patch-authoring environment; Docker and Ruff were unavailable. No live Kubernetes, runtime, storage or cloud provisioning test was performed.
+- Production startup deliberately rejects v0.30 until v0.31 reviewed egress is added. See `BUILD_STATUS-v0.30.0.md`.
+
+## v0.31.0 — Controlled execution egress
+
+- Added strict Cilium FQDN/DNS policy preflight, cluster-wide Cilium overlap rejection, tokenless workspace janitor and static manifest validator.
+- Focused v0.30/v0.31 security tests: 32 passed; static Kubernetes manifest validation passed; YAML and Python syntax checks passed.
+- Full provisioning suite did not finish in the authoring environment; Ruff and Docker CLI were unavailable. No live Cilium/gVisor/Kata, RWX locking, KMS/audit or cloud apply tests were possible.
+- Production configuration now fail-closes unless Kubernetes isolation, reviewed Cilium egress and operator attestations are set. Actual cluster controls must still be independently verified. See `BUILD_STATUS-v0.31.0.md` and `PRODUCTION_READINESS-v0.31.0.md`.
+
+## v0.32.0 + v0.33.0 — Durable recovery and operational evidence
+
+The implementation adds read-only Docker Compose/Kubernetes/Helm reconciliation, immutable tenant-scoped evidence, an expiry recovery sweeper, gated retries, authenticated internal metrics, PostgreSQL backup/restore verification tooling and a context/CRD/Cilium readiness-gated egress helper.
+
+Validation confirmed in this authoring environment: 8 runtime-adapter tests, 3 recovery-sweeper tests and 7 backup/restore tests passed in isolated runs; two deployment API recovery cases also returned 2 passed, but that pytest process did not terminate cleanly. Python compileall, shell syntax validation and the static v0.31 Kubernetes manifest validator passed. Ruff is unavailable here; the full deployment-service test suite, full scripts suite and aggregate release target are not claimed as passed.
+
+Not run: live PostgreSQL backup/restore, Docker/Compose validation or image build, Terraform validation, dashboard build, live Kubernetes/Cilium apply or FQDN allow/deny acceptance, offsite backup replication, and the PostgreSQL-backed provisioning integration test. Configure a disposable database and require `make test-release-v033` in the release environment before promotion. This patch is not production certification.

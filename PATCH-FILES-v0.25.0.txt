@@ -1,0 +1,25 @@
+BYOC Platform v0.25.0 — Customer acceptance and runtime integration gate
+Base: v0.24.1
+Patch type: additive overlay; preserve .env, volumes, databases, Keycloak realm, customer data and Terraform state.
+
+Application/runtime checks:
+- scripts/customer_acceptance_v0221.py
+- scripts/ci/smoke-compose-stack.sh
+- .github/workflows/full-platform-release-validation.yml
+- .env.example
+
+Regression tests:
+- scripts/tests/test_customer_acceptance_v0221.py
+- scripts/tests/test_compose_stack_smoke.py
+
+Release/readiness documentation:
+- CHANGELOG.md
+- CHANGELOG-v0.25.0.md
+- BUILD_STATUS.md
+- PRODUCTION_READINESS.md
+- PRODUCTION_READINESS-v0.25.0.md
+- docs/operations/customer-acceptance-v0250.md
+- docs/releases/product-capability-matrix-v0.25.0.md
+- PATCH-INSTRUCTIONS.md
+- PATCH-INSTRUCTIONS-v0.25.0.md
+- PATCH-FILES-v0.25.0.txt

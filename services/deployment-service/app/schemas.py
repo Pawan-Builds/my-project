@@ -60,6 +60,20 @@ class DeployResult(BaseModel):
     failure_code: str | None = Field(default=None, max_length=64)
 
 
+class ReconciliationResult(BaseModel):
+    runtime_state: Literal["healthy", "degraded", "absent", "unknown"]
+    observed_image_ref: str | None = Field(default=None, max_length=1200)
+    observed_image_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    summary: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("summary")
+    @classmethod
+    def bound_summary(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(__import__("json").dumps(value, default=str)) > 8000:
+            raise ValueError("Reconciliation summary exceeds the allowed size")
+        return value
+
+
 class ApprovalInput(BaseModel):
     plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 

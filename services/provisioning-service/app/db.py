@@ -106,6 +106,14 @@ class ProvisioningJob(Base):
         UniqueConstraint("organization_id", "idempotency_key", name="uq_provisioning_job_org_idempotency"),
         UniqueConstraint("plan_id", name="uq_provisioning_job_plan"),
         Index("ix_provisioning_job_status_created", "status", "created_at"),
+        # A stack has one durable execution lane. The partial index allows
+        # completed/failed jobs to remain queryable while preventing two live
+        # Terraform operations from racing against the same remote state key.
+        Index(
+            "uq_provisioning_job_active_stack", "stack_id", unique=True,
+            postgresql_where=text("stack_id IS NOT NULL AND status IN ('queued', 'running')"),
+            sqlite_where=text("stack_id IS NOT NULL AND status IN ('queued', 'running')"),
+        ),
     )
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     organization_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
@@ -118,6 +126,8 @@ class ProvisioningJob(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     lease_token_hash: Mapped[str | None] = mapped_column(String(64))
+    lease_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    lease_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_summary: Mapped[str | None] = mapped_column(String(1000))
@@ -201,6 +211,25 @@ def apply_migrations(engine) -> None:
 
                 if "context_json" not in job_columns:
                     connection.execute(text("ALTER TABLE provisioning_jobs ADD COLUMN context_json JSON NOT NULL DEFAULT '{}'"))
+                if "lease_generation" not in job_columns:
+                    connection.execute(text("ALTER TABLE provisioning_jobs ADD COLUMN lease_generation BIGINT NOT NULL DEFAULT 0"))
+                if "lease_heartbeat_at" not in job_columns:
+                    connection.execute(text("ALTER TABLE provisioning_jobs ADD COLUMN lease_heartbeat_at DATETIME NULL"))
+                duplicate_stack = connection.execute(text(
+                    "SELECT stack_id, COUNT(*) AS active_count FROM provisioning_jobs "
+                    "WHERE stack_id IS NOT NULL AND status IN ('queued', 'running') "
+                    "GROUP BY stack_id HAVING COUNT(*) > 1 LIMIT 1"
+                )).first()
+                if duplicate_stack:
+                    raise RuntimeError(
+                        "Provisioning migration 0009 is blocked: multiple active jobs exist for stack "
+                        f"{duplicate_stack[0]}; inspect and reconcile these jobs before retrying."
+                    )
+                connection.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_provisioning_job_active_stack "
+                    "ON provisioning_jobs (stack_id) "
+                    "WHERE stack_id IS NOT NULL AND status IN ('queued', 'running')"
+                ))
                 target_columns = {column["name"] for column in inspect(engine).get_columns("provisioning_targets")}
                 for name, ddl in {
                     "tenant_id": "VARCHAR(64) NULL", "resource_group_name": "VARCHAR(90) NULL",
@@ -218,6 +247,23 @@ def apply_migrations(engine) -> None:
                 connection.execute(text("ALTER TABLE provisioning_targets ALTER COLUMN account_id TYPE VARCHAR(64)"))
                 connection.execute(text("ALTER TABLE provisioning_targets ALTER COLUMN state_bucket TYPE VARCHAR(222)"))
                 connection.execute(text("ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS context_json JSON NOT NULL DEFAULT '{}'"))
+                connection.execute(text("ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS lease_generation BIGINT NOT NULL DEFAULT 0"))
+                connection.execute(text("ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS lease_heartbeat_at TIMESTAMPTZ NULL"))
+                duplicate_stack = connection.execute(text(
+                    "SELECT stack_id, COUNT(*) AS active_count FROM provisioning_jobs "
+                    "WHERE stack_id IS NOT NULL AND status IN ('queued', 'running') "
+                    "GROUP BY stack_id HAVING COUNT(*) > 1 LIMIT 1"
+                )).first()
+                if duplicate_stack:
+                    raise RuntimeError(
+                        "Provisioning migration 0009 is blocked: multiple active jobs exist for stack "
+                        f"{duplicate_stack[0]}; inspect and reconcile these jobs before retrying."
+                    )
+                connection.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_provisioning_job_active_stack "
+                    "ON provisioning_jobs (stack_id) "
+                    "WHERE stack_id IS NOT NULL AND status IN ('queued', 'running')"
+                ))
                 for name, ddl in {
                     "tenant_id": "VARCHAR(64) NULL", "resource_group_name": "VARCHAR(90) NULL",
                     "state_resource_group": "VARCHAR(90) NULL", "state_container": "VARCHAR(63) NULL",
@@ -239,8 +285,16 @@ def apply_migrations(engine) -> None:
     if missing_columns:
         raise RuntimeError("Provisioning schema migration 0002 is required; missing provisioning_stacks columns: " + ", ".join(sorted(missing_columns)))
     job_columns = {column["name"] for column in inspect(engine).get_columns("provisioning_jobs")}
-    if "context_json" not in job_columns:
-        raise RuntimeError("Provisioning schema migration 0006 is required; missing provisioning_jobs.context_json")
+    required_job_columns = {"context_json", "lease_generation", "lease_heartbeat_at"}
+    missing_job_columns = sorted(required_job_columns - job_columns)
+    if missing_job_columns:
+        raise RuntimeError(
+            "Provisioning schema migration 0009 is required; missing provisioning_jobs columns: "
+            + ", ".join(missing_job_columns)
+        )
+    job_indexes = {item["name"] for item in inspect(engine).get_indexes("provisioning_jobs")}
+    if "uq_provisioning_job_active_stack" not in job_indexes:
+        raise RuntimeError("Provisioning schema migration 0009 is required; missing uq_provisioning_job_active_stack")
     target_columns = {column["name"] for column in inspect(engine).get_columns("provisioning_targets")}
     required_target_columns = {"tenant_id", "resource_group_name", "state_resource_group", "state_container", "state_tenant_id", "state_subscription_id", "state_client_id", "gcp_service_account_email", "gcp_state_project_id", "gcp_state_service_account_email"}
     missing_target_columns = sorted(required_target_columns - target_columns)

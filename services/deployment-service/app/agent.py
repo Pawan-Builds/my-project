@@ -77,7 +77,7 @@ class DeploymentAgent:
             response = client.post(
                 f"{base_url.rstrip('/')}/v1/agent/enroll",
                 json={"target_id": target_id, "enrollment_token": enrollment_token,
-                      "agent_version": "0.1.0", "capabilities": capabilities},
+                      "agent_version": "0.2.0", "capabilities": capabilities},
             )
         if response.status_code >= 400:
             raise RuntimeError(f"Enrollment failed ({response.status_code}): {response.text[:500]}")
@@ -97,7 +97,7 @@ class DeploymentAgent:
         if not self.capabilities:
             raise RuntimeError("No supported runtime tools are installed on this target")
         self.request("POST", "/v1/agent/heartbeat", json_body={
-            "agent_version": "0.1.0", "capabilities": self.capabilities
+            "agent_version": "0.2.0", "capabilities": self.capabilities
         })
 
     def _renew_lease(self, job_id: str, lease: str, stop: threading.Event, *, preview: bool = False) -> None:
@@ -129,12 +129,27 @@ class DeploymentAgent:
                 summary, output = self.executor.apply(job)
                 payload = {"succeeded": True, "summary": summary, "output": output}
                 self.request("POST", f"/v1/agent/jobs/{job_id}/deploy-result", lease=lease, json_body=payload)
+            elif phase == "reconcile":
+                summary, output = self.executor.reconcile(job)
+                payload = {
+                    "runtime_state": summary.get("runtime_state", "unknown"),
+                    "observed_image_ref": summary.get("observed_image_ref"),
+                    "observed_image_digest": summary.get("observed_image_digest"),
+                    "summary": summary,
+                }
+                self.request("POST", f"/v1/agent/jobs/{job_id}/reconcile", lease=lease, json_body=payload)
             else:
                 raise RuntimeError("Unknown deployment job phase")
         except RuntimeCommandError as exc:
             result = {"succeeded": False, "failure_code": exc.code, "output": exc.output,
                       "summary": {"message": str(exc)[:500]}}
-            endpoint = f"/v1/agent/previews/{job_id}/cleanup-result" if phase == "cleanup_preview" else f"/v1/agent/jobs/{job_id}/{'plan' if phase == 'plan' else 'deploy-result'}"
+            endpoint = (
+                f"/v1/agent/previews/{job_id}/cleanup-result" if phase == "cleanup_preview" else
+                f"/v1/agent/jobs/{job_id}/reconcile" if phase == "reconcile" else
+                f"/v1/agent/jobs/{job_id}/{'plan' if phase == 'plan' else 'deploy-result'}"
+            )
+            if phase == "reconcile":
+                result = {"runtime_state": "unknown", "summary": {"inspection_error": "agent_execution_error"}}
             try:
                 self.request("POST", endpoint, lease=lease, json_body=result)
             except Exception:
@@ -142,7 +157,13 @@ class DeploymentAgent:
         except Exception as exc:
             result = {"succeeded": False, "failure_code": "agent_execution_error",
                       "output": str(exc)[:4000], "summary": {"message": "Agent execution failed"}}
-            endpoint = f"/v1/agent/previews/{job_id}/cleanup-result" if phase == "cleanup_preview" else f"/v1/agent/jobs/{job_id}/{'plan' if phase == 'plan' else 'deploy-result'}"
+            endpoint = (
+                f"/v1/agent/previews/{job_id}/cleanup-result" if phase == "cleanup_preview" else
+                f"/v1/agent/jobs/{job_id}/reconcile" if phase == "reconcile" else
+                f"/v1/agent/jobs/{job_id}/{'plan' if phase == 'plan' else 'deploy-result'}"
+            )
+            if phase == "reconcile":
+                result = {"runtime_state": "unknown", "summary": {"inspection_error": "agent_execution_error"}}
             try:
                 self.request("POST", endpoint, lease=lease, json_body=result)
             except Exception:

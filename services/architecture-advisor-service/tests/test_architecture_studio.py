@@ -115,7 +115,7 @@ def test_cost_estimate_uses_imported_rate_snapshot_and_discloses_source(monkeypa
             json={
                 "provider": "aws", "region": "ap-south-1", "currency": "USD", "source_name": "AWS official price export",
                 "source_url": "https://pricing.example.test/aws/ap-south-1.json",
-                "effective_at": "2026-12-01T00:00:00Z",
+                "effective_at": datetime.now(timezone.utc).isoformat(),
                 "rates": [
                     {"service_code": "compute.vcpu_hour", "unit": "vCPU-hour", "amount": 0.05},
                     {"service_code": "compute.memory_gb_hour", "unit": "GB-hour", "amount": 0.01},
@@ -250,7 +250,7 @@ def test_new_pricing_snapshot_replaces_previous_active_snapshot(monkeypatch):
             "rates": [{"service_code": "compute.vcpu_hour", "unit": "vCPU-hour", "amount": 0.05}],
         }
         first = client.post("/v1/internal/pricing/snapshots", headers=headers, json={
-            **base, "source_name": "First reviewed rate sheet", "effective_at": "2026-12-01T00:00:00Z",
+            **base, "source_name": "First reviewed rate sheet", "effective_at": datetime.now(timezone.utc).isoformat(),
         })
         second = client.post("/v1/internal/pricing/snapshots", headers=headers, json={
             **base, "source_name": "Second reviewed rate sheet", "effective_at": "2026-12-02T00:00:00Z",

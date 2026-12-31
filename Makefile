@@ -248,7 +248,7 @@ test-release-v023: test test-volume-persistence test-customer-acceptance-unit te
 
 # v0.24 full-platform release validation. These targets intentionally run the
 # complete supported test surface instead of relying on per-service path filters.
-.PHONY: lint-release-v024 compile-release-v024 test-scripts-v024 test-backend-v024 validate-terraform-v024 validate-compose-v024 build-containers-v024 test-release-v024
+.PHONY: lint-release-v024 compile-release-v024 test-scripts-v024 test-backend-v024 validate-terraform-v024 validate-compose-v024 build-containers-v024 test-release-v024 test-aws-staging-v027 validate-aws-bootstrap-v027 test-release-v027
 
 lint-release-v024:
 	ruff check services packages scripts
@@ -293,3 +293,83 @@ validate-worker-sandbox-v026:
 	python scripts/provisioning_worker_sandbox_check.py
 
 test-release-v026: test-release-v024 validate-worker-sandbox-v026
+
+
+# v0.27.0: verify exact AWS target role identity and a customer-owned,
+# account-bound, private, versioned, encrypted and TLS-only S3 state backend.
+.PHONY: test-aws-staging-v027 validate-aws-bootstrap-v027 test-release-v027
+
+test-aws-staging-v027:
+	cd services/provisioning-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_aws_staging_assurance_v027.py tests/test_provisioning_service.py
+	python -m pytest -q scripts/tests/test_aws_staging_preflight_v027.py
+
+validate-aws-bootstrap-v027:
+	python -m json.tool infra/aws/byoc-provisioning-sandbox-v0.10.json >/dev/null
+
+test-release-v027: test-release-v026 test-aws-staging-v027 validate-aws-bootstrap-v027
+
+
+# v0.28.0: durable provisioning execution. PostgreSQL enforces one active
+# Terraform/governance operation per stack, and workers renew fenced leases.
+.PHONY: test-provisioning-execution-v028 test-provisioning-postgres-v028 test-release-v028 validate-provisioning-migration-v028
+
+test-provisioning-execution-v028:
+	cd services/provisioning-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_execution_safety_v028.py tests/test_compliance_monitoring.py tests/test_provisioning_service.py
+
+validate-provisioning-migration-v028:
+	python scripts/validate_provisioning_migration_v028.py
+	python -m pytest -q scripts/tests/test_provisioning_migration_v028.py
+
+test-provisioning-postgres-v028:
+	@test -n "$$BYOC_PROVISIONING_TEST_DATABASE_URL" || (echo "ERROR: set BYOC_PROVISIONING_TEST_DATABASE_URL to a disposable, migrated PostgreSQL database; the release gate must not silently skip the real database test." >&2; exit 2)
+	PYTHONPATH=services/provisioning-service:packages/platform-common python -m pytest -q services/provisioning-service/tests/test_postgres_execution_safety_v028.py
+
+test-release-v028: test-release-v027 test-provisioning-execution-v028 validate-provisioning-migration-v028 test-provisioning-postgres-v028
+
+# v0.29.0: constrain Terraform and provider-plugin child processes and keep
+# transient plans/credentials in private ephemeral workspaces.
+.PHONY: test-provisioning-sandbox-v029 test-release-v029
+
+test-provisioning-sandbox-v029:
+	cd services/provisioning-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_execution_sandbox_v029.py tests/test_governance.py tests/test_provisioning_service.py
+
+# The full PostgreSQL-backed v0.28 gate remains mandatory; v0.29 adds process
+# sandbox regression tests without bypassing any existing release checks.
+test-release-v029: test-release-v028 test-provisioning-sandbox-v029
+
+
+# v0.30.0: per-command isolated Kubernetes execution, one-shot cloud credential
+# handoff, private workspace mounts and a tokenless constrained runtime identity.
+.PHONY: test-provisioning-isolated-runtime-v030 test-release-v030
+
+test-provisioning-isolated-runtime-v030:
+	cd services/provisioning-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_kubernetes_execution_v030.py tests/test_credential_handoff_v030.py
+
+test-release-v030: test-release-v029 test-provisioning-isolated-runtime-v030
+
+# v0.31.0: enforce the reviewed Cilium FQDN allow-list, reject additive network
+# policies, and safely clean abandoned workspace directories without Secret RBAC.
+.PHONY: test-execution-security-v031 validate-execution-manifests-v031 test-release-v031
+
+test-execution-security-v031:
+	cd services/provisioning-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_execution_security_v031.py
+
+validate-execution-manifests-v031:
+	PYTHONPATH=services/provisioning-service:packages/platform-common python scripts/validate_execution_manifests_v031.py
+
+test-release-v031: test-release-v030 test-execution-security-v031 validate-execution-manifests-v031
+
+.PHONY: test-deployment-recovery-v032 test-backup-restore-v033 validate-cilium-egress-v033 test-release-v033
+
+test-deployment-recovery-v032:
+	cd services/deployment-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_deployment_service.py tests/test_recovery_sweeper.py tests/test_runtime_reconciliation_v032.py
+
+test-backup-restore-v033:
+	python -m pytest -q scripts/tests/test_backup_restore_v033.py
+
+validate-cilium-egress-v033:
+	bash -n scripts/apply_execution_egress_v033.sh
+	python scripts/validate_execution_manifests_v031.py
+
+test-release-v033: test-release-v031 test-deployment-recovery-v032 test-backup-restore-v033 validate-cilium-egress-v033
+	python -m py_compile services/deployment-service/app/main.py services/deployment-service/app/db.py services/deployment-service/app/schemas.py services/deployment-service/app/agent.py services/deployment-service/app/adapters.py services/deployment-service/app/preview_sweeper.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py

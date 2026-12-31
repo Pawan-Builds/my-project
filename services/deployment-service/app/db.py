@@ -150,6 +150,32 @@ class DeploymentEvent(Base):
     deployment: Mapped[Deployment] = relationship(back_populates="events")
 
 
+class DeploymentReconciliationEvidence(Base):
+    __tablename__ = "deployment_reconciliation_evidence"
+    __table_args__ = (
+        Index("ix_deployment_reconcile_org_created", "organization_id", "created_at"),
+        Index("ix_deployment_reconcile_deployment_created", "deployment_id", "created_at"),
+        UniqueConstraint("deployment_id", "attempt", name="uq_deployment_reconcile_attempt"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    deployment_id: Mapped[str] = mapped_column(
+        ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    agent_version: Mapped[str | None] = mapped_column(String(64))
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    runtime_state: Mapped[str] = mapped_column(String(24), nullable=False)
+    observed_image_ref: Mapped[str | None] = mapped_column(String(1200))
+    observed_image_digest: Mapped[str | None] = mapped_column(String(255))
+    desired_image_digest: Mapped[str] = mapped_column(String(255), nullable=False)
+    summary_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    report_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 def build_engine(database_url: str | None = None):
     url = database_url or os.getenv("DATABASE_URL", "sqlite:///./deployments-local.db")
     kwargs: dict = {"pool_pre_ping": True}

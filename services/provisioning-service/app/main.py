@@ -95,7 +95,9 @@ def _job_payload(row: ProvisioningJob, reused: bool = False) -> dict[str, Any]:
         "id": row.id, "kind": row.kind, "status": row.status,
         "target_id": row.target_id, "stack_id": row.stack_id, "plan_id": row.plan_id,
         "attempts": row.attempts, "error_code": row.error_code,
-        "error_summary": row.error_summary, "created_at": row.created_at.isoformat(),
+        "error_summary": row.error_summary,
+        "lease_heartbeat_at": row.lease_heartbeat_at.isoformat() if row.lease_heartbeat_at else None,
+        "created_at": row.created_at.isoformat(),
         "completed_at": row.completed_at.isoformat() if row.completed_at else None,
         "reused": reused,
     }
@@ -306,7 +308,7 @@ def create_app(
 
     def create_job(db: Session, *, org_id: str, actor: str, kind: str, key: str, fingerprint: str,
                    target_id: str | None = None, stack_id: str | None = None, plan_id: str | None = None,
-                   context_json: dict | None = None) -> tuple[ProvisioningJob, bool]:
+                   context_json: dict | None = None, related_rows: list[Any] | None = None) -> tuple[ProvisioningJob, bool]:
         existing = db.scalar(select(ProvisioningJob).where(
             ProvisioningJob.organization_id == org_id,
             ProvisioningJob.idempotency_key == key,
@@ -322,6 +324,13 @@ def create_app(
             status="queued", attempts=0, created_by_sub=actor, created_at=utc_now(), context_json=context_json or {},
         )
         db.add(row)
+        # Assessment and queue row must commit atomically. In particular, never
+        # leave a queued drift/compliance assessment without its durable job if
+        # the API process exits immediately after enqueue.
+        for related_row in related_rows or []:
+            if hasattr(related_row, "job_id"):
+                related_row.job_id = row.id
+            db.add(related_row)
         try:
             db.commit()
         except IntegrityError:
@@ -332,6 +341,23 @@ def create_app(
             ))
             if existing and hmac.compare_digest(existing.request_fingerprint, fingerprint):
                 return existing, True
+            if stack_id is not None:
+                active = db.scalar(select(ProvisioningJob).where(
+                    ProvisioningJob.stack_id == stack_id,
+                    ProvisioningJob.status.in_(["queued", "running"]),
+                ).limit(1))
+                if active is not None and active.organization_id == org_id:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "Another provisioning operation is already queued or running for this stack "
+                            f"(job {active.id}, kind {active.kind}, status {active.status}). Wait for it to finish before retrying."
+                        ),
+                    )
+                raise HTTPException(
+                    status_code=409,
+                    detail="Another provisioning operation is already queued or running for this stack.",
+                )
             raise HTTPException(status_code=409, detail="Idempotency-Key conflicts with another request")
         db.refresh(row)
         return row, False
@@ -1038,16 +1064,18 @@ def create_app(
             drift_count=0, summary_json={"read_only": True}, policy_version=policy_version,
             created_by_sub=user["sub"], created_at=utc_now(),
         )
-        db.add(assessment)
-        db.commit()
         job, reused = create_job(
             db, org_id=org_id, actor=user["sub"], kind="drift_scan", key=key, fingerprint=fingerprint,
             target_id=target.id, stack_id=stack.id, context_json={"assessment_id": assessment.id},
+            related_rows=[assessment],
         )
-        assessment.job_id = job.id
+        if reused:
+            existing_assessment_id = (job.context_json or {}).get("assessment_id")
+            existing_assessment = db.get(DriftAssessment, existing_assessment_id) if existing_assessment_id else None
+            return {"job": _job_payload(job, True), "assessment": _assessment_payload(existing_assessment) if existing_assessment else None}
         _audit(db, org_id, user["sub"], "governance.drift_scan_requested", "Read-only Terraform refresh-only drift assessment queued", assessment.id, {"stack_id": stack.id, "provider": target.provider, "policy_version": policy_version})
         db.commit()
-        return {"job": _job_payload(job, reused), "assessment": _assessment_payload(assessment), "execution_mode": "terraform_refresh_only_read_only"}
+        return {"job": _job_payload(job, False), "assessment": _assessment_payload(assessment), "execution_mode": "terraform_refresh_only_read_only"}
 
     @app.get("/v1/organizations/{org_id}/governance/assessments")
     def list_drift_assessments(org_id: str, limit: int = Query(default=50, ge=1, le=200), user: dict = Depends(get_current_user), db: Session = Depends(get_db)):

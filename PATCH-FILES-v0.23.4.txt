@@ -1,0 +1,13 @@
+BYOC v0.23.4 patch files
+
+.github/workflows/architecture-advisor-service.yml
+.github/workflows/entitlements-service.yml
+services/architecture-advisor-service/requirements-dev.txt
+CHANGELOG.md
+CHANGELOG-v0.23.4.md
+BUILD_STATUS.md
+BUILD_STATUS-v0.23.4.md
+PATCH-INSTRUCTIONS.md
+PATCH-INSTRUCTIONS-v0.23.4.md
+PATCH-FILES-v0.23.4.txt
+PATCH-MANIFEST-v0.23.4.txt

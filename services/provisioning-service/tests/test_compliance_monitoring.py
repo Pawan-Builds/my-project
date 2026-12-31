@@ -116,3 +116,75 @@ def test_on_demand_assessment_is_idempotent_and_developer_can_run_it(tmp_path):
         assert replay.status_code == 202, replay.text
         assert replay.json()["assessment"]["id"] == first.json()["assessment"]["id"]
         assert replay.json()["job"]["reused"] is True
+
+
+def test_active_stack_job_serializes_compliance_request_and_rolls_back_assessment(tmp_path):
+    from app.db import ComplianceAssessment, ProvisioningJob
+
+    client, settings, cipher, db_url = _client(tmp_path)
+    with client:
+        stack = _prepare_deployed_stack(client, settings, cipher, db_url)
+        engine = build_engine(db_url)
+        with Session(engine) as db:
+            db.add(ProvisioningJob(
+                id="pjob-active-plan-v028", organization_id="org-governance",
+                kind="plan", target_id=None, stack_id=stack["id"], plan_id=None,
+                idempotency_key="active-plan-v028", request_fingerprint="b" * 64,
+                status="queued", attempts=0, lease_token_hash=None,
+                lease_generation=0, lease_heartbeat_at=None, lease_expires_at=None,
+                error_code=None, error_summary=None, created_by_sub="unit-user",
+                created_at=utc_now(), started_at=None, completed_at=None, context_json={},
+            ))
+            db.commit()
+
+        response = client.post(
+            "/v1/organizations/org-governance/governance/compliance/assessments",
+            headers={"Idempotency-Key": "compliance-active-stack-01"},
+            json={"stack_id": stack["id"]},
+        )
+        assert response.status_code == 409, response.text
+        assert "already queued or running" in response.text
+        with Session(engine) as db:
+            assessment = db.scalar(select(ComplianceAssessment).where(
+                ComplianceAssessment.organization_id == "org-governance",
+                ComplianceAssessment.stack_id == stack["id"],
+            ))
+            assert assessment is None
+        engine.dispose()
+
+
+def test_due_monitor_waits_until_existing_stack_job_finishes(tmp_path):
+    from app.db import ProvisioningJob
+
+    client, settings, cipher, db_url = _client(tmp_path)
+    with client:
+        stack = _prepare_deployed_stack(client, settings, cipher, db_url)
+        created = client.post(
+            "/v1/organizations/org-governance/governance/compliance/monitors",
+            json={"stack_id": stack["id"], "interval_minutes": 30, "enabled": True},
+        )
+        assert created.status_code == 201, created.text
+        engine = build_engine(db_url)
+        with Session(engine) as db:
+            monitor = db.scalar(select(ComplianceMonitor).where(ComplianceMonitor.stack_id == stack["id"]))
+            monitor.next_run_at = utc_now() - timedelta(minutes=1)
+            db.add(ProvisioningJob(
+                id="pjob-active-stack-v028", organization_id="org-governance",
+                kind="plan", target_id=None, stack_id=stack["id"], plan_id=None,
+                idempotency_key="active-plan-scheduler-v028", request_fingerprint="c" * 64,
+                status="running", attempts=1, lease_token_hash=None,
+                lease_generation=1, lease_heartbeat_at=utc_now(),
+                lease_expires_at=utc_now() + timedelta(minutes=10),
+                error_code=None, error_summary=None, created_by_sub="unit-user",
+                created_at=utc_now(), started_at=utc_now(), completed_at=None, context_json={},
+            ))
+            db.commit()
+            queued = enqueue_due_compliance_scans(db)
+            assert queued == 0
+            db.refresh(monitor)
+            assert as_utc(monitor.next_run_at) > utc_now()
+            assert db.scalar(select(ProvisioningJob).where(
+                ProvisioningJob.stack_id == stack["id"],
+                ProvisioningJob.kind == "compliance_scan",
+            )) is None
+        engine.dispose()

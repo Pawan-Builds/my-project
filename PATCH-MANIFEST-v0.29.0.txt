@@ -1,0 +1,5 @@
+BYOC v0.29.0 Terraform child-process containment overlay
+Base: v0.28.0 durable-execution release
+Files: 20 total (18 implementation/configuration/test/release-documentation files plus 2 package-manifest files)
+No database migration.
+No secret material, credentials, Terraform state, customer records or cloud state is included.

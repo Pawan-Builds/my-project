@@ -1,0 +1,548 @@
+{
+  "release": "0.25.0",
+  "mode": "customer",
+  "counts": {
+    "PASS": 52,
+    "GATED": 15,
+    "FAIL": 0
+  },
+  "passed": true,
+  "checks": [
+    {
+      "name": "catalog browser CORS",
+      "target": "http://127.0.0.1:8001/v1/catalog",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; GET and required request headers allowed",
+      "elapsed_ms": 52
+    },
+    {
+      "name": "advisor browser CORS",
+      "target": "http://127.0.0.1:8002/v1/recommendations",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "entitlements browser CORS",
+      "target": "http://127.0.0.1:8003/v1/organizations/org_cors_probe/billing/checkout",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "organizations browser CORS",
+      "target": "http://127.0.0.1:8004/v1/organizations",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "github browser CORS",
+      "target": "http://127.0.0.1:8005/v1/organizations/org_cors_probe/github/install-url",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "pipelines browser CORS",
+      "target": "http://127.0.0.1:8006/v1/organizations/org_cors_probe/registries",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "deployments browser CORS",
+      "target": "http://127.0.0.1:8007/v1/organizations/org_cors_probe/deployment-targets",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "infrastructure browser CORS",
+      "target": "http://127.0.0.1:8008/v1/organizations/org_cors_probe/infrastructure/connections",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "provisioning browser CORS",
+      "target": "http://127.0.0.1:8009/v1/organizations/org_cors_probe/provisioning/targets",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Exact origin http://localhost:3000; POST and required request headers allowed",
+      "elapsed_ms": 5
+    },
+    {
+      "name": "catalog health",
+      "target": "http://127.0.0.1:8001/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "catalog OpenAPI",
+      "target": "http://127.0.0.1:8001/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "catalog route contract",
+      "target": "http://127.0.0.1:8001/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "2 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "advisor health",
+      "target": "http://127.0.0.1:8002/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 5
+    },
+    {
+      "name": "advisor OpenAPI",
+      "target": "http://127.0.0.1:8002/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "advisor route contract",
+      "target": "http://127.0.0.1:8002/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "4 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "entitlements health",
+      "target": "http://127.0.0.1:8003/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 5
+    },
+    {
+      "name": "entitlements OpenAPI",
+      "target": "http://127.0.0.1:8003/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "entitlements route contract",
+      "target": "http://127.0.0.1:8003/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "9 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "organizations health",
+      "target": "http://127.0.0.1:8004/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "organizations OpenAPI",
+      "target": "http://127.0.0.1:8004/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 3
+    },
+    {
+      "name": "organizations route contract",
+      "target": "http://127.0.0.1:8004/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "5 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "github health",
+      "target": "http://127.0.0.1:8005/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "github OpenAPI",
+      "target": "http://127.0.0.1:8005/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "github route contract",
+      "target": "http://127.0.0.1:8005/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "2 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "pipelines health",
+      "target": "http://127.0.0.1:8006/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "pipelines OpenAPI",
+      "target": "http://127.0.0.1:8006/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "pipelines route contract",
+      "target": "http://127.0.0.1:8006/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "2 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "deployments health",
+      "target": "http://127.0.0.1:8007/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "deployments OpenAPI",
+      "target": "http://127.0.0.1:8007/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "deployments route contract",
+      "target": "http://127.0.0.1:8007/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "3 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "infrastructure health",
+      "target": "http://127.0.0.1:8008/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "infrastructure OpenAPI",
+      "target": "http://127.0.0.1:8008/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "infrastructure route contract",
+      "target": "http://127.0.0.1:8008/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "4 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "provisioning health",
+      "target": "http://127.0.0.1:8009/health",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "provisioning OpenAPI",
+      "target": "http://127.0.0.1:8009/openapi.json",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 5
+    },
+    {
+      "name": "provisioning route contract",
+      "target": "http://127.0.0.1:8009/openapi.json",
+      "outcome": "PASS",
+      "status_code": null,
+      "detail": "6 read-only/public route contracts present",
+      "elapsed_ms": null
+    },
+    {
+      "name": "public architecture catalogue",
+      "target": "http://127.0.0.1:8001/v1/catalog",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 6
+    },
+    {
+      "name": "catalogue maturity contract",
+      "target": "http://127.0.0.1:8001/v1/catalog",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "All catalogue entries have explicit reference/limited maturity and capability notes",
+      "elapsed_ms": null
+    },
+    {
+      "name": "public four-plan INR pricing catalogue",
+      "target": "http://127.0.0.1:8003/v1/plans",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 4
+    },
+    {
+      "name": "four-plan pricing contract",
+      "target": "http://127.0.0.1:8003/v1/plans",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Four INR plans, 18% GST, yearly default and monthly uplift verified",
+      "elapsed_ms": null
+    },
+    {
+      "name": "public dashboard /",
+      "target": "http://localhost:3000/",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 8
+    },
+    {
+      "name": "public dashboard /pricing",
+      "target": "http://localhost:3000/pricing",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 8
+    },
+    {
+      "name": "public dashboard /capabilities",
+      "target": "http://localhost:3000/capabilities",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 10
+    },
+    {
+      "name": "customer workspace profile",
+      "target": "http://127.0.0.1:8004/v1/me",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 6
+    },
+    {
+      "name": "customer workspace organizations",
+      "target": "http://127.0.0.1:8004/v1/organizations",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 15
+    },
+    {
+      "name": "customer workspace preference",
+      "target": "http://127.0.0.1:8004/v1/me/workspace",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 13
+    },
+    {
+      "name": "customer workspace membership",
+      "target": "http://127.0.0.1:8004/v1/organizations/org_05cca75661144172aca1e69838dad6b8/membership",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 10
+    },
+    {
+      "name": "customer workspace projects",
+      "target": "http://127.0.0.1:8004/v1/organizations/org_05cca75661144172aca1e69838dad6b8/projects",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 13
+    },
+    {
+      "name": "customer workspace restoration contract",
+      "target": "http://127.0.0.1:8004/v1/me/workspace",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "OIDC subject, membership, selected workspace and projects are consistent",
+      "elapsed_ms": null
+    },
+    {
+      "name": "customer core entitlements /v1/organizations/org_05cca75661144172aca1e69838dad6b8/usage",
+      "target": "http://127.0.0.1:8003/v1/organizations/org_05cca75661144172aca1e69838dad6b8/usage",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 50
+    },
+    {
+      "name": "customer core entitlements /v1/organizations/org_05cca75661144172aca1e69838dad6b8/billing",
+      "target": "http://127.0.0.1:8003/v1/organizations/org_05cca75661144172aca1e69838dad6b8/billing",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "HTTP response accepted",
+      "elapsed_ms": 51
+    },
+    {
+      "name": "customer feature advisor /v1/architectures?org_id=org_05cca75661144172aca1e69838dad6b8",
+      "target": "http://127.0.0.1:8002/v1/architectures?org_id=org_05cca75661144172aca1e69838dad6b8",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 325
+    },
+    {
+      "name": "customer feature github /v1/organizations/org_05cca75661144172aca1e69838dad6b8/github/installations",
+      "target": "http://127.0.0.1:8005/v1/organizations/org_05cca75661144172aca1e69838dad6b8/github/installations",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 62
+    },
+    {
+      "name": "customer feature github /v1/organizations/org_05cca75661144172aca1e69838dad6b8/github/repositories",
+      "target": "http://127.0.0.1:8005/v1/organizations/org_05cca75661144172aca1e69838dad6b8/github/repositories",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 56
+    },
+    {
+      "name": "customer feature pipelines /v1/organizations/org_05cca75661144172aca1e69838dad6b8/pipelines/configs",
+      "target": "http://127.0.0.1:8006/v1/organizations/org_05cca75661144172aca1e69838dad6b8/pipelines/configs",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 65
+    },
+    {
+      "name": "customer feature pipelines /v1/organizations/org_05cca75661144172aca1e69838dad6b8/pipeline-runs",
+      "target": "http://127.0.0.1:8006/v1/organizations/org_05cca75661144172aca1e69838dad6b8/pipeline-runs",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 60
+    },
+    {
+      "name": "customer feature deployments /v1/organizations/org_05cca75661144172aca1e69838dad6b8/deployment-targets",
+      "target": "http://127.0.0.1:8007/v1/organizations/org_05cca75661144172aca1e69838dad6b8/deployment-targets",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 60
+    },
+    {
+      "name": "customer feature deployments /v1/organizations/org_05cca75661144172aca1e69838dad6b8/deployments",
+      "target": "http://127.0.0.1:8007/v1/organizations/org_05cca75661144172aca1e69838dad6b8/deployments",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 58
+    },
+    {
+      "name": "customer feature infrastructure /v1/organizations/org_05cca75661144172aca1e69838dad6b8/infrastructure/connections",
+      "target": "http://127.0.0.1:8008/v1/organizations/org_05cca75661144172aca1e69838dad6b8/infrastructure/connections",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 58
+    },
+    {
+      "name": "customer feature infrastructure /v1/organizations/org_05cca75661144172aca1e69838dad6b8/infrastructure/inventory",
+      "target": "http://127.0.0.1:8008/v1/organizations/org_05cca75661144172aca1e69838dad6b8/infrastructure/inventory",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 87
+    },
+    {
+      "name": "customer feature infrastructure /v1/organizations/org_05cca75661144172aca1e69838dad6b8/infrastructure/adoption/capabilities",
+      "target": "http://127.0.0.1:8008/v1/organizations/org_05cca75661144172aca1e69838dad6b8/infrastructure/adoption/capabilities",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 51
+    },
+    {
+      "name": "customer feature provisioning /v1/organizations/org_05cca75661144172aca1e69838dad6b8/provisioning/targets",
+      "target": "http://127.0.0.1:8009/v1/organizations/org_05cca75661144172aca1e69838dad6b8/provisioning/targets",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 63
+    },
+    {
+      "name": "customer feature provisioning /v1/organizations/org_05cca75661144172aca1e69838dad6b8/provisioning/stacks",
+      "target": "http://127.0.0.1:8009/v1/organizations/org_05cca75661144172aca1e69838dad6b8/provisioning/stacks",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 53
+    },
+    {
+      "name": "customer feature provisioning /v1/organizations/org_05cca75661144172aca1e69838dad6b8/governance/policies",
+      "target": "http://127.0.0.1:8009/v1/organizations/org_05cca75661144172aca1e69838dad6b8/governance/policies",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 58
+    },
+    {
+      "name": "customer feature provisioning /v1/organizations/org_05cca75661144172aca1e69838dad6b8/governance/compliance/posture",
+      "target": "http://127.0.0.1:8009/v1/organizations/org_05cca75661144172aca1e69838dad6b8/governance/compliance/posture",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 58
+    },
+    {
+      "name": "customer feature provisioning /v1/organizations/org_05cca75661144172aca1e69838dad6b8/provisioning/audit/integrity",
+      "target": "http://127.0.0.1:8009/v1/organizations/org_05cca75661144172aca1e69838dad6b8/provisioning/audit/integrity",
+      "outcome": "GATED",
+      "status_code": 402,
+      "detail": "Paid feature correctly returned an access-denied response for a non-paid acceptance run",
+      "elapsed_ms": 67
+    },
+    {
+      "name": "customer subscription state",
+      "target": "http://127.0.0.1:8003/v1/organizations/org_05cca75661144172aca1e69838dad6b8/billing",
+      "outcome": "PASS",
+      "status_code": 200,
+      "detail": "Plan=Professional; subscription_status=free",
+      "elapsed_ms": 65
+    }
+  ]
+}

@@ -116,6 +116,23 @@ def validate_compose_worker(service_name: str, service: dict[str, Any]) -> list[
     if limits is None:
         return [f"{prefix}: no explicit worker resource policy is defined"]
 
+    if service_name == "provisioning-worker":
+        environment = service.get("environment") or {}
+        process_limits = {
+            "PROVISIONING_TERRAFORM_CPU_LIMIT_SECONDS": (30, 1800),
+            "PROVISIONING_TERRAFORM_FILE_LIMIT_MB": (16, 512),
+            "PROVISIONING_TERRAFORM_NOFILE_LIMIT": (64, 1024),
+            "PROVISIONING_TERRAFORM_NPROC_LIMIT": (16, 128),
+            "PROVISIONING_TERRAFORM_MAX_OUTPUT_BYTES": (64 * 1024, 16 * 1024 * 1024),
+        }
+        for variable, (minimum, maximum) in process_limits.items():
+            try:
+                value = int(environment.get(variable))
+            except (TypeError, ValueError):
+                value = 0
+            if value < minimum or value > maximum:
+                errors.append(f"{prefix}: {variable} must be explicitly set between {minimum} and {maximum}")
+
     user = str(service.get("user") or "")
     uid = user.split(":", 1)[0]
     if user != EXPECTED_USER or not uid.isdigit() or int(uid) == 0:

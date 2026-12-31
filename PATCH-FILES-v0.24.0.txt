@@ -1,0 +1,14 @@
+BYOC v0.24.0 incremental patch files
+
+.github/workflows/full-platform-release-validation.yml
+Makefile
+scripts/ci/smoke-compose-stack.sh
+scripts/tests/test_compose_stack_smoke.py
+CHANGELOG.md
+CHANGELOG-v0.24.0.md
+BUILD_STATUS.md
+BUILD_STATUS-v0.24.0.md
+PATCH-INSTRUCTIONS.md
+PATCH-INSTRUCTIONS-v0.24.0.md
+PATCH-FILES-v0.24.0.txt
+PATCH-MANIFEST-v0.24.0.txt

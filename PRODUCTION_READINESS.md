@@ -81,3 +81,11 @@ Use `PRODUCTION_READINESS-v0.25.0.md` and `docs/releases/product-capability-matr
 ## v0.26.0 worker hardening status
 
 The four Compose background workers have a defense-in-depth baseline: non-root identity, read-only root filesystem, no Linux capabilities, no-new-privileges, PID/CPU/memory limits, ephemeral secure tmpfs and read-only runtime secret/certificate mounts. The Compose smoke checks the actual running container settings. This does not constitute hostile-code isolation or a production certification. Per-job VM/microVM or reviewed equivalent isolation, network egress controls, workload identity, restore testing and independent security review remain launch gates. See `PRODUCTION_READINESS-v0.26.0.md`.
+
+## v0.27.0 AWS target and state-backend assurance
+
+The latest release hardens the AWS cross-account target verification and S3 state backend checks. See `PRODUCTION_READINESS-v0.27.0.md` and `docs/provisioning/aws-staging-acceptance-v0.27.0.md`. This remains a staging-assurance release, not a production certification; a live disposable-account AssumeRole/plan/approval/apply/lock/revocation/cleanup exercise is required before enabling a customer pilot.
+
+## v0.28.0 durable provisioning execution
+
+v0.28.0 adds PostgreSQL per-stack operation serialization and worker lease fencing. It is suitable for controlled staging only after migration 0009 has been applied and the hosted PostgreSQL 16 integration gate has passed. It does not provide hostile-code VM isolation, exactly-once provider side effects, or disaster-recovery certification. Review `PRODUCTION_READINESS-v0.28.0.md` and `docs/provisioning/durable-execution-v0.28.0.md` before enabling provisioning for a pilot.

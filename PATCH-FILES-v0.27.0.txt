@@ -1,0 +1,20 @@
+BYOC v0.27.0 changed/new files
+
+- Makefile
+- infra/aws/byoc-provisioning-sandbox-v0.10.json
+- services/provisioning-service/app/executor.py
+- services/provisioning-service/tests/test_provisioning_service.py
+- services/provisioning-service/tests/test_aws_staging_assurance_v027.py
+- scripts/aws_staging_preflight_v027.py
+- scripts/tests/test_aws_staging_preflight_v027.py
+- docs/provisioning/aws-staging-acceptance-v0.27.0.md
+- CHANGELOG.md
+- CHANGELOG-v0.27.0.md
+- BUILD_STATUS.md
+- BUILD_STATUS-v0.27.0.md
+- PRODUCTION_READINESS.md
+- PRODUCTION_READINESS-v0.27.0.md
+- PATCH-INSTRUCTIONS.md
+- PATCH-INSTRUCTIONS-v0.27.0.md
+- PATCH-MANIFEST-v0.27.0.txt
+- PATCH-FILES-v0.27.0.txt

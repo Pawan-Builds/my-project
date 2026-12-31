@@ -1,0 +1,143 @@
+# Strategic-merge patch example for the existing provisioning-worker Deployment.
+# Adapt Deployment/container names to the actual production workload and pin the
+# image to the same digest supplied in PROVISIONING_EXECUTION_IMAGE.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: provisioning-worker
+  namespace: byoc-execution
+spec:
+  template:
+    spec:
+      serviceAccountName: byoc-provisioning-worker
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provisioning-worker
+          image: REPLACE_WITH_BYOC_WORKER_IMAGE_AT_SHA256_DIGEST
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          env:
+            - name: APP_ENV
+              value: staging # v0.30 is staging-only; production is blocked until v0.31.
+            - name: PROVISIONING_EXECUTION_BACKEND
+              value: kubernetes
+            - name: PROVISIONING_EXECUTION_NAMESPACE
+              value: byoc-execution
+            - name: PROVISIONING_EXECUTION_RUNTIME_CLASS
+              value: gvisor
+            - name: PROVISIONING_EXECUTION_IMAGE
+              value: REPLACE_WITH_SAME_IMAGE_DIGEST_AS_WORKER
+            - name: PROVISIONING_EXECUTION_WORKSPACE_PVC
+              value: byoc-execution-workspaces
+            - name: PROVISIONING_EXECUTION_WORKSPACE_MOUNT_PATH
+              value: /var/lib/byoc-execution
+            - name: PROVISIONING_EXECUTION_SERVICE_ACCOUNT
+              value: byoc-execution-job
+            - name: PROVISIONING_EXECUTION_JOB_TTL_SECONDS
+              value: "300"
+            - name: PROVISIONING_EXECUTION_POLL_SECONDS
+              value: "1"
+            - name: PROVISIONING_EXECUTION_SECRET_TTL_SECONDS
+              value: "2400"
+            - name: PROVISIONING_EXECUTION_WORKSPACE_RETENTION_SECONDS
+              value: "21600"
+            - name: PROVISIONING_EXECUTION_CPU_REQUEST
+              value: 500m
+            - name: PROVISIONING_EXECUTION_CPU_LIMIT
+              value: "2"
+            - name: PROVISIONING_EXECUTION_MEMORY_REQUEST
+              value: 512Mi
+            - name: PROVISIONING_EXECUTION_MEMORY_LIMIT
+              value: 2Gi
+            - name: PROVISIONING_EXECUTION_EGRESS_POLICY
+              value: deny_all # v0.30 smoke tests are offline; v0.31 supplies reviewed cloud egress.
+            - name: PROVISIONING_WORK_ROOT
+              value: /var/lib/byoc-execution
+            - name: PROVISIONING_EXECUTION_CREDENTIAL_ROOTS
+              value: /run/secrets/azure,/run/gcp
+            - name: KUBERNETES_TOKEN_FILE
+              value: /var/run/secrets/kubernetes.io/serviceaccount/token
+            - name: KUBERNETES_CA_FILE
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            - name: PROVISIONING_EXECUTION_SECRET_ENCRYPTION_CONFIRMED
+              value: "false" # Set true only after verifying KMS-backed API-server encryption.
+            - name: PROVISIONING_EXECUTION_WORKSPACE_ENCRYPTION_CONFIRMED
+              value: "false" # Set true only after verifying PVC encryption and storage policy.
+            - name: PROVISIONING_EXECUTION_SECRET_AUDIT_REDACTION_CONFIRMED
+              value: "false" # Set true only after applying the API-server Secret audit rule.
+            - name: AZURE_AUTH_MODE
+              value: workload_identity
+            - name: AZURE_FEDERATED_TOKEN_FILE
+              value: /run/secrets/azure/azure-identity-token
+            - name: AZURE_STATE_FEDERATED_TOKEN_FILE
+              value: /run/secrets/azure/azure-identity-token
+            - name: GCP_AUTH_MODE
+              value: workload_identity
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: /run/gcp/application_default_credentials.json
+          volumeMounts:
+            - name: execution-workspaces
+              mountPath: /var/lib/byoc-execution
+            - name: azure-workload-token
+              mountPath: /run/secrets/azure
+              readOnly: true
+            - name: gcp-workload-token
+              mountPath: /run/gcp/subject-token
+              subPath: subject-token
+              readOnly: true
+            - name: gcp-wif-config
+              mountPath: /run/gcp/application_default_credentials.json
+              subPath: application_default_credentials.json
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: execution-workspaces
+          persistentVolumeClaim:
+            claimName: byoc-execution-workspaces
+        - name: azure-workload-token
+          projected:
+            defaultMode: 288
+            sources:
+              - serviceAccountToken:
+                  path: azure-identity-token
+                  audience: api://AzureADTokenExchange
+                  expirationSeconds: 3600
+        - name: gcp-workload-token
+          projected:
+            defaultMode: 288
+            sources:
+              - serviceAccountToken:
+                  path: subject-token
+                  audience: REPLACE_WITH_GOOGLE_WIF_PROVIDER_AUDIENCE
+                  expirationSeconds: 3600
+        - name: gcp-wif-config
+          configMap:
+            name: byoc-gcp-wif-config
+            defaultMode: 292
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi

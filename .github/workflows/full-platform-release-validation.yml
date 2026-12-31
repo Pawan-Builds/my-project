@@ -1,0 +1,332 @@
+name: full-platform-release-validation
+
+# Unlike the focused service workflows, this gate deliberately has no path
+# filters: every main-branch push and every PR targeting main validates the
+# complete platform, including services untouched by the current diff.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-platform-release-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-tests:
+    name: Backend test suite (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: shared-platform
+            install_command: python -m pip install -e packages/platform-common pytest
+            test_command: python -m pytest -q packages/platform-common/tests
+          - suite: catalog
+            install_command: python -m pip install -r services/catalog-service/requirements.txt -r services/catalog-service/requirements-dev.txt
+            test_command: cd services/catalog-service && python -m pytest -q
+          - suite: entitlements
+            install_command: python -m pip install -r services/entitlements-service/requirements.txt -r services/entitlements-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/entitlements-service && python -m pytest -q
+          - suite: organization
+            install_command: python -m pip install -r services/organization-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/organization-service && python -m pytest -q
+          - suite: architecture-advisor
+            install_command: python -m pip install -r services/architecture-advisor-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/architecture-advisor-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+          - suite: github-integration
+            install_command: python -m pip install -r services/github-integration-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/github-integration-service && python -m pytest -q
+          - suite: pipeline
+            install_command: python -m pip install -r services/pipeline-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/pipeline-service && python -m pytest -q
+          - suite: deployment
+            install_command: python -m pip install -r services/deployment-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/deployment-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+          - suite: infrastructure
+            install_command: python -m pip install -r services/infrastructure-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/infrastructure-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+          - suite: provisioning
+            install_command: python -m pip install -r services/provisioning-service/requirements-dev.txt packages/platform-common
+            test_command: cd services/provisioning-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+          - suite: scripts
+            install_command: python -m pip install -r requirements-dev.txt
+            test_command: python -m pytest -q scripts/tests
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            services/**/requirements.txt
+            services/**/requirements-dev.txt
+            packages/platform-common/pyproject.toml
+
+      - name: Install suite dependencies
+        run: ${{ matrix.install_command }}
+
+      - name: Run isolated test suite
+        shell: bash
+        run: |
+          set +e
+          ${{ matrix.test_command }} 2>&1 | tee "$RUNNER_TEMP/${{ matrix.suite }}-tests.log"
+          test_status=${PIPESTATUS[0]}
+          summary_line="$(grep -E '[0-9]+ (passed|failed|skipped|error)' "$RUNNER_TEMP/${{ matrix.suite }}-tests.log" | tail -n 1 || true)"
+          {
+            echo "## ${{ matrix.suite }} test result"
+            echo "${summary_line:-No pytest summary found; inspect the job log.}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$test_status"
+
+  backend-quality:
+    name: Backend Ruff and Python compilation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install repository development dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Lint all backend, shared and script Python sources
+        run: ruff check services packages scripts
+
+      - name: Compile all Python sources
+        run: python -m compileall -q services packages scripts
+
+  dashboard-validation:
+    name: Dashboard lint and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: web/dashboard
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/dashboard/package-lock.json
+
+      - name: Install locked dashboard dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript, route and product-surface validation
+        run: npm run lint
+
+      - name: Build production dashboard
+        run: npm run build
+
+  terraform-validation:
+    name: Terraform format and template validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
+
+      - name: Format and validate all provisioning templates
+        run: make validate-terraform-v024
+
+  container-builds:
+    name: Compose images and functional runtime acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate complete Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build every Compose application image
+        run: docker compose build --parallel
+
+      - name: Create isolated CI data volumes
+        env:
+          BYOC_ALLOW_EMPTY_DATA_VOLUMES: "true"
+        run: make ensure-local-volumes
+
+      - name: Start the complete Compose stack and wait for readiness
+        run: docker compose up -d --no-build --wait --wait-timeout 360
+
+      - name: Probe APIs, Keycloak, dashboard, CORS and product contracts
+        run: ./scripts/ci/smoke-compose-stack.sh
+
+      - name: Collect Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=250
+
+      - name: Stop the CI Compose stack without deleting volumes
+        if: always()
+        run: docker compose down --remove-orphans
+
+
+  provisioning-postgres-migration:
+    name: Provisioning PostgreSQL migration and execution constraint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: byoc_provisioning_test
+          POSTGRES_USER: byoc_test
+          POSTGRES_PASSWORD: byoc-test-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U byoc_test -d byoc_provisioning_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Apply every provisioning migration in order
+        env:
+          PGPASSWORD: byoc-test-only-password
+        run: |
+          set -euo pipefail
+          for migration in services/provisioning-service/migrations/*.sql; do
+            echo "Applying $migration"
+            psql -h 127.0.0.1 -p 5432 -U byoc_test -d byoc_provisioning_test -v ON_ERROR_STOP=1 -f "$migration"
+          done
+
+      - name: Verify lease-fencing schema and active-stack index
+        env:
+          PGPASSWORD: byoc-test-only-password
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -p 5432 -U byoc_test -d byoc_provisioning_test -v ON_ERROR_STOP=1 -c "SELECT column_name FROM information_schema.columns WHERE table_name='provisioning_jobs' AND column_name IN ('lease_generation','lease_heartbeat_at') ORDER BY column_name" | grep -q lease_generation
+          psql -h 127.0.0.1 -p 5432 -U byoc_test -d byoc_provisioning_test -At -c "SELECT indexname FROM pg_indexes WHERE tablename='provisioning_jobs' AND indexname='uq_provisioning_job_active_stack'" | grep -qx uq_provisioning_job_active_stack
+
+      - name: Set up Python for real PostgreSQL execution tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: services/provisioning-service/requirements-dev.txt
+
+      - name: Install provisioning dependencies
+        run: python -m pip install -r services/provisioning-service/requirements-dev.txt packages/platform-common
+
+      - name: Test real PostgreSQL active-stack constraint and lease fencing
+        env:
+          BYOC_PROVISIONING_TEST_DATABASE_URL: postgresql+psycopg://byoc_test:byoc-test-only-password@127.0.0.1:5432/byoc_provisioning_test
+          PYTHONPATH: services/provisioning-service:packages/platform-common
+        run: python -m pytest -q services/provisioning-service/tests/test_postgres_execution_safety_v028.py
+
+  isolated-execution-security:
+    name: Isolated Terraform execution and cloud credential security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: services/provisioning-service/requirements-dev.txt
+
+      - name: Install provisioning test dependencies
+        run: python -m pip install -r services/provisioning-service/requirements-dev.txt packages/platform-common
+
+      - name: Test isolated Kubernetes runner and credential handoff
+        env:
+          PYTHONPATH: services/provisioning-service:packages/platform-common
+        run: >-
+          python -m pytest -q
+          services/provisioning-service/tests/test_kubernetes_execution_v030.py
+          services/provisioning-service/tests/test_credential_handoff_v030.py
+          services/provisioning-service/tests/test_execution_security_v031.py
+
+      - name: Validate Kubernetes security manifests
+        run: make validate-execution-manifests-v031
+
+  release-gate:
+    name: Full-platform release gate
+    if: ${{ always() }}
+    needs:
+      - backend-tests
+      - backend-quality
+      - dashboard-validation
+      - terraform-validation
+      - container-builds
+      - provisioning-postgres-migration
+      - isolated-execution-security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every validation job to succeed
+        env:
+          BACKEND_TESTS_RESULT: ${{ needs.backend-tests.result }}
+          BACKEND_QUALITY_RESULT: ${{ needs.backend-quality.result }}
+          DASHBOARD_RESULT: ${{ needs.dashboard-validation.result }}
+          TERRAFORM_RESULT: ${{ needs.terraform-validation.result }}
+          CONTAINERS_RESULT: ${{ needs.container-builds.result }}
+          PROVISIONING_POSTGRES_RESULT: ${{ needs.provisioning-postgres-migration.result }}
+          ISOLATED_EXECUTION_RESULT: ${{ needs.isolated-execution-security.result }}
+        run: |
+          set -euo pipefail
+          printf 'Backend test matrix: %s\n' "$BACKEND_TESTS_RESULT"
+          printf 'Backend Ruff/compile: %s\n' "$BACKEND_QUALITY_RESULT"
+          printf 'Dashboard: %s\n' "$DASHBOARD_RESULT"
+          printf 'Terraform: %s\n' "$TERRAFORM_RESULT"
+          printf 'Container build and startup smoke: %s\n' "$CONTAINERS_RESULT"
+          printf 'Provisioning PostgreSQL migration: %s\n' "$PROVISIONING_POSTGRES_RESULT"
+          printf 'Isolated execution security: %s\n' "$ISOLATED_EXECUTION_RESULT"
+
+          for result in \
+            "$BACKEND_TESTS_RESULT" \
+            "$BACKEND_QUALITY_RESULT" \
+            "$DASHBOARD_RESULT" \
+            "$TERRAFORM_RESULT" \
+            "$CONTAINERS_RESULT" \
+            "$PROVISIONING_POSTGRES_RESULT" \
+            "$ISOLATED_EXECUTION_RESULT"; do
+            if [[ "$result" != "success" ]]; then
+              echo "Full-platform release validation is blocked."
+              exit 1
+            fi
+          done
+
+          echo "All full-platform release validations passed."

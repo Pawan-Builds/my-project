@@ -1,0 +1,12 @@
+# AWS EKS only. Attach the dedicated platform provisioning role to the
+# provisioning worker ServiceAccount. Replace the role ARN with the role whose
+# ARN is configured in PROVISIONING_PLATFORM_PRINCIPAL_ARN. Do not attach this
+# role to byoc-execution-job or the workspace janitor ServiceAccounts.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: byoc-provisioning-worker
+  namespace: byoc-execution
+  annotations:
+    eks.amazonaws.com/role-arn: REPLACE_WITH_DEDICATED_PLATFORM_PROVISIONING_ROLE_ARN
+automountServiceAccountToken: true

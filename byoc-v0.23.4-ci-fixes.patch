@@ -1,0 +1,243 @@
+diff --git a/.github/workflows/architecture-advisor-service.yml b/.github/workflows/architecture-advisor-service.yml
+index 0a9da40..526b020 100644
+--- a/.github/workflows/architecture-advisor-service.yml
++++ b/.github/workflows/architecture-advisor-service.yml
+@@ -1,10 +1,10 @@
+ name: architecture-advisor-service
+ on:
+   pull_request:
+-    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", ".github/workflows/architecture-advisor-service.yml"]
++    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", "scripts/export-aws-cost-explorer.py", ".github/workflows/architecture-advisor-service.yml"]
+   push:
+     branches: [main]
+-    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", ".github/workflows/architecture-advisor-service.yml"]
++    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", "scripts/export-aws-cost-explorer.py", ".github/workflows/architecture-advisor-service.yml"]
+ permissions:
+   contents: read
+   packages: write
+diff --git a/.github/workflows/entitlements-service.yml b/.github/workflows/entitlements-service.yml
+index aeaa831..2aa449b 100644
+--- a/.github/workflows/entitlements-service.yml
++++ b/.github/workflows/entitlements-service.yml
+@@ -55,7 +55,8 @@ jobs:
+           password: ${{ secrets.GITHUB_TOKEN }}
+       - uses: docker/build-push-action@v6
+         with:
+-          context: ./services/entitlements-service
++          context: .
++          file: services/entitlements-service/Dockerfile
+           push: true
+           tags: |
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/entitlements-service:latest
+diff --git a/BUILD_STATUS-v0.23.4.md b/BUILD_STATUS-v0.23.4.md
+new file mode 100644
+index 0000000..2fb972e
+--- /dev/null
++++ b/BUILD_STATUS-v0.23.4.md
+@@ -0,0 +1,41 @@
++# BYOC v0.23.4 build status
++
++## Scope
++
++Targeted correction for the two failures in the supplied December 17, 2026 GitHub Actions logs. This is an incremental patch on top of the v0.23.3 source state.
++
++## Changes
++
++1. The architecture-advisor test job already installs `requirements-dev.txt`; that manifest now declares `boto3>=1.35,<2`, which provides both `boto3` and its `botocore` dependency used by `scripts/export-aws-cost-explorer.py` and `tests/test_aws_cost_export.py`. The dependency remains a development/test dependency and is not copied into the production Architecture Advisor image.
++2. The architecture-advisor workflow now watches `scripts/export-aws-cost-explorer.py`, ensuring modifications to this test target trigger the corresponding job.
++3. The Entitlements Docker build now uses `context: .` and `file: services/entitlements-service/Dockerfile`. The Dockerfile's `COPY services/...` and `COPY packages/...` instructions are all relative to the repository root.
++
++## Checks performed while preparing this patch
++
++- Reviewed the two supplied CI logs and matched their failing commands and Docker build input paths against the reconstructed v0.23.3 source baseline.
++- Confirmed the Architecture Advisor workflow already installs `requirements-dev.txt`; the new dependency therefore enters the same CI environment that runs the exporter tests.
++- Confirmed each Entitlements Dockerfile `COPY` source path exists relative to the repository root in the source baseline.
++- Confirmed root `.dockerignore` excludes environment secrets, local virtual environments, databases, logs and build artifacts while retaining the source paths required by this image.
++- No test was removed, weakened, conditionally skipped or marked as allowed-to-fail.
++
++## Required validation after applying
++
++From the repository root:
++
++```bash
++python -m pip install -r services/architecture-advisor-service/requirements.txt \
++  -r services/architecture-advisor-service/requirements-dev.txt \
++  packages/platform-common
++
++PYTHONPATH="services/architecture-advisor-service:packages/platform-common" \
++  python -m pytest -q \
++  packages/platform-common/tests \
++  services/architecture-advisor-service/tests
++
++docker build \
++  -f services/entitlements-service/Dockerfile \
++  -t entitlements-service:ci \
++  .
++```
++
++Then push the patch and verify the entire GitHub Actions run. The supplied logs cover only the two failures described above; this patch does not certify unrelated workflows, all GHCR publish jobs, the production deployment, or live customer cloud operations. Docker image build/push and full hosted GitHub Actions validation must be performed in the project's environment.
+diff --git a/BUILD_STATUS.md b/BUILD_STATUS.md
+index 043dc58..cc42fff 100644
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -1,4 +1,7 @@
+-# BYOC Platform build status — v0.23.1
++# BYOC Platform build status — v0.23.4
++
++Current targeted CI corrections: see `BUILD_STATUS-v0.23.4.md`. The v0.23.4 patch addresses two failures in the December 17, 2026 logs; a complete hosted CI run and real image publication remain required.
++
+ 
+ ## Release
+ 
+diff --git a/CHANGELOG-v0.23.4.md b/CHANGELOG-v0.23.4.md
+new file mode 100644
+index 0000000..f5b618e
+--- /dev/null
++++ b/CHANGELOG-v0.23.4.md
+@@ -0,0 +1,8 @@
++# BYOC v0.23.4 — CI dependency and Entitlements image-context fix
++
++- Added the AWS SDK (`boto3`) to the architecture-advisor development/test dependencies. The dependency is not added to the production service image.
++- Added the standalone AWS Cost Explorer exporter script to the architecture-advisor workflow path filters so changes to the tested script trigger CI.
++- Corrected the Entitlements image build to use the repository root as its Docker context and the service Dockerfile as an explicit file path. This matches the Dockerfile's repository-root `COPY` sources and keeps the root `.dockerignore` protections active.
++- No tests are disabled, skipped, deleted or weakened. No application behavior, database schema, payment logic, customer data or cloud resources are changed.
++
++This patch fixes the two failure causes shown in the December 17, 2026 CI logs. A fresh hosted workflow run is still required to verify all remaining jobs and image publishing.
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 52e55fe..54fcce2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,13 @@
+ # Changelog
+ 
++## v0.23.4 — CI dependency and Entitlements image-context fix
++
++- Added the standalone AWS Cost Explorer exporter SDK dependency to architecture-advisor test requirements.
++- Included the exporter script in the architecture-advisor workflow path filters.
++- Corrected the Entitlements Docker build context to match its repository-root COPY paths.
++- Retained all test, lint and image-publishing gates.
++
++
+ ## v0.23.3 — Consolidated CI/CD reliability hotfix
+ 
+ - Corrected Python import paths for architecture-advisor, catalog, entitlements, GitHub integration and pipeline CI tests.
+diff --git a/PATCH-FILES-v0.23.4.txt b/PATCH-FILES-v0.23.4.txt
+new file mode 100644
+index 0000000..558bd60
+--- /dev/null
++++ b/PATCH-FILES-v0.23.4.txt
+@@ -0,0 +1,13 @@
++BYOC v0.23.4 patch files
++
++.github/workflows/architecture-advisor-service.yml
++.github/workflows/entitlements-service.yml
++services/architecture-advisor-service/requirements-dev.txt
++CHANGELOG.md
++CHANGELOG-v0.23.4.md
++BUILD_STATUS.md
++BUILD_STATUS-v0.23.4.md
++PATCH-INSTRUCTIONS.md
++PATCH-INSTRUCTIONS-v0.23.4.md
++PATCH-FILES-v0.23.4.txt
++PATCH-MANIFEST-v0.23.4.txt
+diff --git a/PATCH-INSTRUCTIONS-v0.23.4.md b/PATCH-INSTRUCTIONS-v0.23.4.md
+new file mode 100644
+index 0000000..5136293
+--- /dev/null
++++ b/PATCH-INSTRUCTIONS-v0.23.4.md
+@@ -0,0 +1,59 @@
++# BYOC v0.23.4 patch instructions
++
++## Baseline
++
++This is a minimal Git patch on top of the v0.23.3 state. It changes only the two affected workflows, the Architecture Advisor test dependency manifest and release-status documentation.
++
++## Apply safely
++
++From the repository root, copy the patch file from the ZIP and run:
++
++```bash
++git status --short
++git apply --check byoc-v0.23.4-ci-fixes.patch
++git apply byoc-v0.23.4-ci-fixes.patch
++git diff --check
++```
++
++If `git apply --check` reports a conflict, do not force the patch or overwrite files. The working tree differs from the v0.23.3 baseline; inspect the relevant workflow files and rebase the three source changes manually.
++
++## Expected source changes
++
++- `services/architecture-advisor-service/requirements-dev.txt`: add `boto3>=1.35,<2`.
++- `.github/workflows/architecture-advisor-service.yml`: watch the exporter script in both push and pull-request path filters. The existing `pip install -r requirements-dev.txt` step installs boto3 for these tests.
++- `.github/workflows/entitlements-service.yml`: use repository root as Docker context and explicitly select `services/entitlements-service/Dockerfile`.
++
++## Local checks
++
++```bash
++python -m pip install -r services/architecture-advisor-service/requirements.txt \
++  -r services/architecture-advisor-service/requirements-dev.txt \
++  packages/platform-common
++
++PYTHONPATH="services/architecture-advisor-service:packages/platform-common" \
++  python -m pytest -q \
++  packages/platform-common/tests \
++  services/architecture-advisor-service/tests
++
++docker build \
++  -f services/entitlements-service/Dockerfile \
++  -t entitlements-service:ci \
++  .
++```
++
++Commit and push after the checks succeed:
++
++```bash
++git add .github/workflows/architecture-advisor-service.yml \
++  .github/workflows/entitlements-service.yml \
++  services/architecture-advisor-service/requirements-dev.txt \
++  CHANGELOG.md CHANGELOG-v0.23.4.md \
++  BUILD_STATUS.md BUILD_STATUS-v0.23.4.md \
++  PATCH-INSTRUCTIONS.md PATCH-INSTRUCTIONS-v0.23.4.md \
++  PATCH-FILES-v0.23.4.txt PATCH-MANIFEST-v0.23.4.txt
++git diff --cached --check
++git commit -m "fix: resolve cost exporter dependency and entitlements image context"
++git push origin main
++```
++
++Do not mark the release ready until all required GitHub Actions test, container and publishing jobs complete successfully.
+diff --git a/PATCH-INSTRUCTIONS.md b/PATCH-INSTRUCTIONS.md
+index bd5582c..d050a43 100644
+--- a/PATCH-INSTRUCTIONS.md
++++ b/PATCH-INSTRUCTIONS.md
+@@ -1,7 +1,5 @@
+ # BYOC incremental release instructions
+ 
+-The current hotfix is **v0.23.3 — Consolidated CI/CD reliability** on top of v0.23.2.
++The latest targeted hotfix is **v0.23.4 — CI dependency and Entitlements image-context fix**, applied on top of v0.23.3.
+ 
+-Follow [`PATCH-INSTRUCTIONS-v0.23.3.md`](PATCH-INSTRUCTIONS-v0.23.3.md) to install the import-path, entitlements, Terraform-format and dashboard-route fixes. Review [`BUILD_STATUS-v0.23.3.md`](BUILD_STATUS-v0.23.3.md) for the checks actually run and remaining hosted CI gates.
+-
+-This patch has no database migration and does not replace `.env`, credentials, customer data, Docker volumes or Terraform state. Keep all lint, formatter, route and downstream publishing checks enabled.
++Follow [`PATCH-INSTRUCTIONS-v0.23.4.md`](PATCH-INSTRUCTIONS-v0.23.4.md). This patch adds the missing test SDK dependency and corrects the Entitlements Docker build context. It does not remove tests or change application behavior. Review [`BUILD_STATUS-v0.23.4.md`](BUILD_STATUS-v0.23.4.md) for the validation boundary.
+diff --git a/PATCH-MANIFEST-v0.23.4.txt b/PATCH-MANIFEST-v0.23.4.txt
+new file mode 100644
+index 0000000..1c69c94
+--- /dev/null
++++ b/PATCH-MANIFEST-v0.23.4.txt
+@@ -0,0 +1,6 @@
++BYOC v0.23.4
++Baseline: reconstructed v0.23.3 source state (v0.23.1 source + v0.23.2 + v0.23.3 overlays)
++Scope: fix boto3 test dependency and Entitlements Docker context from 2026-12-17 CI logs
++Database migrations: none
++Secrets/customer data: none included
++Test deletion/skip/xfail: none
+diff --git a/services/architecture-advisor-service/requirements-dev.txt b/services/architecture-advisor-service/requirements-dev.txt
+index 75f2fd2..c658cb7 100644
+--- a/services/architecture-advisor-service/requirements-dev.txt
++++ b/services/architecture-advisor-service/requirements-dev.txt
+@@ -2,3 +2,5 @@
+ pytest==9.0.2
+ httpx==0.28.1
+ ruff==0.14.10
++# Required by tests/test_aws_cost_export.py for the standalone AWS Cost Explorer utility.
++boto3>=1.35,<2

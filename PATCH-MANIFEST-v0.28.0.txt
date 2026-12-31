@@ -1,0 +1,10 @@
+BYOC v0.28.0 patch manifest
+Base: v0.27.0
+Patch type: additive durable-provisioning-execution hardening
+Files: 23 (see PATCH-FILES-v0.28.0.txt)
+Database migration: services/provisioning-service/migrations/0009_execution_safety.sql
+Customer data/state: not included
+Secrets/credentials: not included
+Requires: PostgreSQL migration 0009 before v0.28 application rollout in production
+Release gate: make test-release-v028 + hosted full-platform-release-validation (including PostgreSQL 16 integration)
+See: PATCH-INSTRUCTIONS-v0.28.0.md, BUILD_STATUS-v0.28.0.md, PRODUCTION_READINESS-v0.28.0.md

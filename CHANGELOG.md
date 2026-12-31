@@ -90,3 +90,61 @@ See the previous release notes and per-version installation instructions in the 
 - Added Compose configuration and live Docker-inspect checks to the full-stack smoke, with regression tests and local tuning variables.
 - No database migration, customer-data change, payment change, cloud IAM change or customer-resource mutation.
 - This is defense-in-depth; per-job VM/microVM or equivalent isolation and production egress controls remain required.
+
+## v0.27.0 — AWS staging account and Terraform state-backend assurance
+
+- Bind STS assumed-role verification to the configured AWS target account and role name.
+- Verify S3 state bucket ownership with `ExpectedBucketOwner`; require same-region bucket, versioning, all Block Public Access settings, BucketOwnerEnforced, default encryption, non-public policy and explicit TLS-only deny.
+- Extend the dedicated AWS bootstrap role with narrowly scoped state-bucket metadata read permissions.
+- Add a read-only AWS SSO/default-credential preflight and sanitized evidence report.
+- Add regression coverage for account/role mismatch and unsafe S3 state-bucket controls.
+- No database migration, new runtime environment variable or AWS resource mutation is introduced by the preflight/verification code.
+- AWS remains limited to the existing fixed create-only S3/ECR templates; see `PRODUCTION_READINESS-v0.27.0.md` for the uncompleted live AWS and production gates.
+
+## v0.28.0 — Durable provisioning execution
+
+- Added PostgreSQL-backed per-stack active-operation serialization with a partial unique index.
+- Added monotonically increasing worker lease generations, heartbeat timestamps and token/generation-fenced lease renewal and terminal writes.
+- Preserve reconciliation-required handling for jobs whose Terraform apply may have started; do not automatically requeue an uncertain apply.
+- Serialize on-demand drift and scheduled compliance jobs with other stack work; return HTTP 409 for competing active operations.
+- Added fail-closed migration 0009 and a PostgreSQL 16 CI integration job for the real database constraint and lease renewal.
+- Does not change Terraform plan/apply approval semantics, billing, pricing or customer cloud templates.
+
+## v0.29.0 — Terraform child-process containment
+
+- Added a Linux pre-exec wrapper for Terraform/provider descendants with `no_new_privs`, CPU-time, file-size, open-file, process-count and core-dump limits.
+- Bound command output capture and terminate the process group on timeout or output overflow; use the same runner for refresh-only drift scans.
+- Added worker-owned, symlink-free, owner-only workspaces and visible cleanup failures.
+- Removed inherited host PATH from Terraform child environments and made process limits configurable with bounded values.
+- No migration or customer cloud-resource change. Dedicated per-job VM/microVM isolation and restricted egress are still required before executing arbitrary tenant code.
+
+## v0.30.0 — Per-command isolated Terraform execution
+
+- Added a disposable Kubernetes Job per Terraform command with a required non-default gVisor/Kata RuntimeClass, tokenless execution ServiceAccount, private PVC subPath mount, bounded resources/output/time and read-only credentials.
+- Added strict one-shot credential handoff for temporary AWS STS, Azure OIDC and Google external-account WIF credentials; worker RBAC can create/delete but not read/list/watch Secrets.
+- Reloaded projected worker Kubernetes tokens on each API request to support kubelet token rotation.
+- Added staging namespace, RBAC, quota, RuntimeClass and PVC operator examples. No database migration.
+- Production worker startup remains fail-closed until v0.31 reviewed egress controls are installed.
+
+## v0.31.0 — Controlled execution egress and workspace hygiene
+
+- Added reviewed Cilium DNS/FQDN egress validation and rejects unsupported/additive namespace or cluster-wide Cilium policies.
+- Added a tokenless, network-denied workspace janitor with cross-pod lock awareness and no Kubernetes Secret permissions.
+- Added manifest validation and production configuration gates for Kubernetes execution, egress allow-list, KMS-backed Secret encryption, workspace encryption and Secret audit redaction.
+- No database migration. Production still requires real cluster and customer-cloud acceptance evidence.
+
+## v0.32.0 — Durable application deployment reconciliation
+
+- Added an explicit, read-only reconciliation phase for deployments whose apply lease expires or whose agent reports an apply failure; an uncertain apply is never automatically replayed.
+- Added tenant-scoped reconciliation evidence with immutable attempt records, observed/desired image digests, summary data and a SHA-256 report hash.
+- Added Docker Compose, Kubernetes and Helm runtime inspection. Helm reconciliation validates the rendered chart workloads and live release-labelled application pods; Compose repeats a configured HTTP health check.
+- Only an independently observed absence permits retry planning or cancellation. Unknown, degraded and image-mismatched observations stay blocked; owner/admin reinspection is audited and evidence records the reporting agent ID/version.
+- Added stale-lease recovery sweeping, internal deployment/agent metrics and an additive reconciliation evidence migration.
+
+## v0.33.0 — Operational evidence and Cilium egress preflight
+
+- Added PostgreSQL custom-format backup tooling with `pg_restore --list` validation, SHA-256 manifest, restrictive file permissions and optional fail-closed `age` encryption.
+- Added restore-test tooling that validates the manifest and checksum, refuses populated targets, restores in one transaction without `--clean`, checks restored table count and writes restore evidence.
+- Added an internal-key-protected Prometheus metrics endpoint without tenant/user labels.
+- Added a cluster-context-bound Cilium policy preflight/apply helper. It fails closed when the Cilium CRD/API, ready Cilium DaemonSet or L7 proxy is not confirmed; it never installs Cilium into an arbitrary existing cluster.
+- Added release and rollout documentation. Offsite replication, retention/object lock, secret-managed age identities and provider network allow/deny acceptance remain operator requirements.

@@ -1,0 +1,8 @@
+BYOC v0.27.0 incremental patch manifest
+Baseline: v0.26.0 worker-sandbox-hardening
+Patch type: AWS target and Terraform state-backend assurance
+Database migrations: none
+New runtime environment variables: none
+Cloud resource mutation in code: none added by verification/preflight
+Live AWS account validation: customer/operator staging step; not performed by patch author
+See PATCH-INSTRUCTIONS-v0.27.0.md and BUILD_STATUS-v0.27.0.md.

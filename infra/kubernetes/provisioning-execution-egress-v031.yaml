@@ -1,0 +1,66 @@
+# Requires Cilium with FQDN policy enforcement enabled. Keep the FQDN set
+# reviewed against the provider versions/endpoints deployed by BYOC.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: byoc-terraform-egress
+  namespace: byoc-execution
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: byoc-terraform-execution
+      k8s:byoc.io/role: terraform-runtime
+  egress:
+    # Permit DNS only to cluster DNS and only for the domains below.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: registry.terraform.io
+              - matchName: releases.hashicorp.com
+              - matchName: sts.amazonaws.com
+              - matchPattern: "*.amazonaws.com"
+              - matchName: management.azure.com
+              - matchName: login.microsoftonline.com
+              - matchPattern: "*.blob.core.windows.net"
+              - matchPattern: "*.azure.com"
+              - matchPattern: "*.microsoftonline.com"
+              - matchName: oauth2.googleapis.com
+              - matchName: sts.googleapis.com
+              - matchName: iamcredentials.googleapis.com
+              - matchName: storage.googleapis.com
+              - matchName: artifactregistry.googleapis.com
+              - matchName: cloudresourcemanager.googleapis.com
+              - matchName: serviceusage.googleapis.com
+              - matchPattern: "*.googleapis.com"
+    # TLS to the same FQDN allow-list. No CIDR/entity/cluster-wide egress.
+    - toFQDNs:
+        - matchName: registry.terraform.io
+        - matchName: releases.hashicorp.com
+        - matchName: sts.amazonaws.com
+        - matchPattern: "*.amazonaws.com"
+        - matchName: management.azure.com
+        - matchName: login.microsoftonline.com
+        - matchPattern: "*.blob.core.windows.net"
+        - matchPattern: "*.azure.com"
+        - matchPattern: "*.microsoftonline.com"
+        - matchName: oauth2.googleapis.com
+        - matchName: sts.googleapis.com
+        - matchName: iamcredentials.googleapis.com
+        - matchName: storage.googleapis.com
+        - matchName: artifactregistry.googleapis.com
+        - matchName: cloudresourcemanager.googleapis.com
+        - matchName: serviceusage.googleapis.com
+        - matchPattern: "*.googleapis.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

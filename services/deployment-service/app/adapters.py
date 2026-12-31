@@ -73,6 +73,15 @@ def _image_parts(image_ref: str) -> tuple[str, str]:
     return repository, digest
 
 
+def _image_repository(image_ref: str) -> str:
+    value = image_ref.split("@", 1)[0]
+    slash = value.rfind("/")
+    colon = value.rfind(":")
+    if colon > slash:
+        value = value[:colon]
+    return value
+
+
 def _compose_document(job: dict[str, Any]) -> dict[str, Any]:
     config = job["runtime_config"]
     service = {
@@ -229,6 +238,58 @@ class ComposeAdapter:
         output = _clean_output(up.stdout + "\n" + ps.stdout)
         return {"runtime": "docker_compose", "project": config["project_name"], "status": "running", "health_check": bool(config.get("health_path"))}, output
 
+    def reconcile(self, job: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        config = job["runtime_config"]
+        doc = _compose_document(job)
+        with tempfile.TemporaryDirectory(prefix="byoc-compose-reconcile-") as temp:
+            path = Path(temp) / "compose.yaml"
+            path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+            ids_result = _run([
+                "docker", "compose", "--project-name", config["project_name"],
+                "-f", str(path), "ps", "-q", config["service_name"],
+            ], timeout=30)
+            container_ids = [item.strip() for item in ids_result.stdout.splitlines() if item.strip()]
+            if not container_ids:
+                return {"runtime_state": "absent", "observed_image_ref": None,
+                        "observed_image_digest": None, "containers": 0}, "No product-managed Compose container exists."
+            inspected = _run(["docker", "inspect", *container_ids], timeout=30)
+            import json
+            containers = json.loads(inspected.stdout)
+        expected_ref = job["image_ref"]
+        states = []
+        refs = []
+        for item in containers:
+            state = item.get("State") or {}
+            image_ref = str((item.get("Config") or {}).get("Image") or "")
+            refs.append(image_ref)
+            health = (state.get("Health") or {}).get("Status")
+            states.append(state.get("Status") == "running" and (health in {None, "healthy"}))
+        exact = bool(refs) and all(ref == expected_ref for ref in refs)
+        healthy = bool(states) and all(states)
+        observed_ref = refs[0] if refs and all(ref == refs[0] for ref in refs) else None
+        digest_match = re.search(r"@(?P<digest>sha256:[0-9a-f]{64})$", observed_ref or "")
+        http_health = None
+        if config.get("health_path"):
+            # Re-run the configured application check after an interrupted apply.
+            # Product-managed Compose ports are loopback-only by construction.
+            import urllib.error
+            import urllib.request
+            try:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{int(config['host_port'])}{config['health_path']}", timeout=5
+                ) as response:
+                    http_health = 200 <= response.status < 400
+            except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+                http_health = False
+            healthy = healthy and http_health
+        return {
+            "runtime_state": "healthy" if exact and healthy else "degraded",
+            "observed_image_ref": observed_ref,
+            "observed_image_digest": digest_match.group("digest") if digest_match else None,
+            "containers": len(containers), "all_running": healthy,
+            "http_health_check": http_health, "exact_image_match": exact,
+        }, "Compose containers and configured health endpoint inspected read-only; no runtime mutation was performed."
+
 
 class KubernetesAdapter:
     def cleanup(self, job: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -271,6 +332,46 @@ class KubernetesAdapter:
             applied = _run(["kubectl", "apply", "--namespace", config["namespace"], "--server-side", "--field-manager=byoc-platform", "-f", path], timeout=180)
             rollout = _run(["kubectl", "rollout", "status", f"deployment/{config['deployment_name']}", "-n", config["namespace"], "--timeout=240s"], timeout=270)
         return {"runtime": "kubernetes", "namespace": config["namespace"], "deployment": config["deployment_name"], "status": "rolled_out"}, _clean_output(applied.stdout + "\n" + rollout.stdout)
+
+    def reconcile(self, job: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        import json
+        config = job["runtime_config"]
+        result = subprocess.run(
+            ["kubectl", "get", "deployment", config["deployment_name"], "--namespace", config["namespace"], "-o", "json"],
+            text=True, capture_output=True, timeout=45, check=False, shell=False,
+        )
+        output = _clean_output((result.stdout or "") + "\n" + (result.stderr or ""), 6000)
+        if result.returncode != 0:
+            if "notfound" in output.lower() or "not found" in output.lower():
+                return {"runtime_state": "absent", "observed_image_ref": None,
+                        "observed_image_digest": None, "deployment_found": False}, "Kubernetes Deployment is absent."
+            return {"runtime_state": "unknown", "observed_image_ref": None,
+                    "observed_image_digest": None, "inspection_error": "kubectl_get_failed"}, output
+        try:
+            body = json.loads(result.stdout)
+            spec = body.get("spec") or {}
+            status_body = body.get("status") or {}
+            containers = ((spec.get("template") or {}).get("spec") or {}).get("containers") or []
+            app_container = next((item for item in containers if item.get("name") == job["application_name"]), None)
+            observed_ref = str(app_container.get("image")) if app_container else None
+            digest_match = re.search(r"@(?P<digest>sha256:[0-9a-f]{64})$", observed_ref or "")
+            replicas = int(spec.get("replicas", 1))
+            ready = int(status_body.get("readyReplicas", 0) or 0)
+            available = int(status_body.get("availableReplicas", 0) or 0)
+            observed_generation = int(status_body.get("observedGeneration", 0) or 0)
+            generation = int((body.get("metadata") or {}).get("generation", 0) or 0)
+            exact = observed_ref == job["image_ref"]
+            healthy = exact and ready >= replicas and available >= replicas and observed_generation >= generation
+            return {
+                "runtime_state": "healthy" if healthy else "degraded",
+                "observed_image_ref": observed_ref,
+                "observed_image_digest": digest_match.group("digest") if digest_match else None,
+                "ready_replicas": ready, "desired_replicas": replicas,
+                "available_replicas": available, "generation_observed": observed_generation >= generation,
+            }, "Kubernetes Deployment status inspected read-only; no resources were changed."
+        except (ValueError, TypeError, AttributeError, StopIteration):
+            return {"runtime_state": "unknown", "observed_image_ref": None,
+                    "observed_image_digest": None, "inspection_error": "invalid_deployment_response"}, "Kubernetes returned an invalid Deployment status document."
 
 
 class HelmAdapter:
@@ -348,6 +449,111 @@ class HelmAdapter:
             ], timeout=360)
         return {"runtime": "helm", "release": config["release_name"], "namespace": config["namespace"], "status": "deployed"}, _clean_output(result.stdout)
 
+    def reconcile(self, job: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        import json
+        config = job["runtime_config"]
+        status = subprocess.run(
+            ["helm", "status", config["release_name"], "--namespace", config["namespace"], "--output", "json"],
+            text=True, capture_output=True, timeout=45, check=False, shell=False,
+        )
+        status_output = _clean_output((status.stdout or "") + "\n" + (status.stderr or ""), 5000)
+        if status.returncode != 0:
+            if "not found" in status_output.lower() or "release: not found" in status_output.lower():
+                return {"runtime_state": "absent", "observed_image_ref": None,
+                        "observed_image_digest": None, "release_found": False}, "Helm release is absent."
+            return {"runtime_state": "unknown", "observed_image_ref": None,
+                    "observed_image_digest": None, "inspection_error": "helm_status_failed"}, status_output
+
+        manifest = subprocess.run(
+            ["helm", "get", "manifest", config["release_name"], "--namespace", config["namespace"]],
+            text=True, capture_output=True, timeout=60, check=False, shell=False,
+        )
+        if manifest.returncode != 0:
+            return {"runtime_state": "unknown", "observed_image_ref": None,
+                    "observed_image_digest": None, "inspection_error": "helm_manifest_failed"}, _clean_output(manifest.stderr or "Helm release manifest could not be inspected.")
+        try:
+            status_body = json.loads(status.stdout)
+            info = status_body.get("info") if isinstance(status_body.get("info"), dict) else {}
+            release_status = str(info.get("status") or "").lower()
+            expected_ref = job["image_ref"]
+            _image_parts(expected_ref)
+            expected_repository_name = _image_repository(expected_ref)
+            rendered_refs: list[str] = []
+            for resource in yaml.safe_load_all(manifest.stdout):
+                if not isinstance(resource, dict):
+                    continue
+                kind = str(resource.get("kind") or "")
+                spec = resource.get("spec") if isinstance(resource.get("spec"), dict) else {}
+                if kind in {"Deployment", "StatefulSet", "DaemonSet", "Job"}:
+                    pod_spec = ((spec.get("template") or {}).get("spec") or {})
+                elif kind == "CronJob":
+                    pod_spec = (((spec.get("jobTemplate") or {}).get("spec") or {}).get("template") or {}).get("spec") or {}
+                else:
+                    continue
+                if not isinstance(pod_spec, dict):
+                    continue
+                for container in pod_spec.get("containers") or []:
+                    image = str(container.get("image") or "") if isinstance(container, dict) else ""
+                    if image and _image_repository(image) == expected_repository_name:
+                        rendered_refs.append(image)
+            if not rendered_refs:
+                return {"runtime_state": "degraded", "observed_image_ref": None,
+                        "observed_image_digest": None, "release_status": release_status,
+                        "expected_image_in_rendered_workloads": False}, "Helm release has no rendered workload using the approved image repository."
+
+            pods = subprocess.run(
+                ["kubectl", "get", "pods", "--namespace", config["namespace"],
+                 "--selector", f"app.kubernetes.io/instance={config['release_name']}", "--output", "json"],
+                text=True, capture_output=True, timeout=45, check=False, shell=False,
+            )
+            if pods.returncode != 0:
+                return {"runtime_state": "unknown", "observed_image_ref": None,
+                        "observed_image_digest": None, "inspection_error": "helm_pod_inspection_failed"}, _clean_output(pods.stderr or "Helm release pods could not be inspected.")
+            pod_body = json.loads(pods.stdout)
+            items = pod_body.get("items") if isinstance(pod_body.get("items"), list) else []
+            matching_pods = []
+            observed_refs: list[str] = []
+            for pod in items:
+                pod_spec = pod.get("spec") if isinstance(pod.get("spec"), dict) else {}
+                pod_status = pod.get("status") if isinstance(pod.get("status"), dict) else {}
+                candidates = [container for container in (pod_spec.get("containers") or [])
+                              if isinstance(container, dict)
+                              and _image_repository(str(container.get("image") or "")) == expected_repository_name]
+                if not candidates:
+                    continue
+                statuses = pod_status.get("containerStatuses") if isinstance(pod_status.get("containerStatuses"), list) else []
+                ready_by_name = {
+                    str(item.get("name") or ""): bool(item.get("ready"))
+                    for item in statuses if isinstance(item, dict)
+                }
+                candidate_refs = [str(container.get("image") or "") for container in candidates]
+                pod_ready = (
+                    str(pod_status.get("phase") or "") == "Running"
+                    and any(condition.get("type") == "Ready" and condition.get("status") == "True"
+                            for condition in (pod_status.get("conditions") or []) if isinstance(condition, dict))
+                    and all(str(container.get("image") or "") == expected_ref
+                            and ready_by_name.get(str(container.get("name") or ""), False)
+                            for container in candidates)
+                )
+                matching_pods.append(pod_ready)
+                observed_refs.extend(candidate_refs)
+            observed_ref = observed_refs[0] if observed_refs and all(item == observed_refs[0] for item in observed_refs) else None
+            digest_match = re.search(r"@(?P<digest>sha256:[0-9a-f]{64})$", observed_ref or "")
+            exact = bool(observed_refs) and all(item == expected_ref for item in observed_refs) and all(rendered == expected_ref for rendered in rendered_refs)
+            healthy = release_status == "deployed" and exact and bool(matching_pods) and all(matching_pods)
+            return {
+                "runtime_state": "healthy" if healthy else "degraded",
+                "observed_image_ref": observed_ref,
+                "observed_image_digest": digest_match.group("digest") if digest_match else None,
+                "release_status": release_status, "exact_image_match": exact,
+                "rendered_workload_count": len(rendered_refs), "ready_application_pod_count": sum(matching_pods),
+                "application_pods_found": len(matching_pods),
+            }, "Helm release manifest and live release-labeled application pods inspected read-only."
+        except (ValueError, TypeError, AttributeError, yaml.YAMLError):
+            return {"runtime_state": "unknown", "observed_image_ref": None,
+                    "observed_image_digest": None, "inspection_error": "invalid_helm_response"}, "Helm returned an invalid status, manifest, or pod document."
+
+
 
 class RuntimeExecutor:
     def __init__(self):
@@ -374,3 +580,14 @@ class RuntimeExecutor:
         if adapter is None:
             raise RuntimeCommandError("unsupported_runtime", "Runtime is not supported by this agent")
         return adapter.apply(job)
+
+    def reconcile(self, job: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        adapter = self.adapters.get(job["runtime_type"])
+        if adapter is None:
+            return {"runtime_state": "unknown", "observed_image_ref": None,
+                    "observed_image_digest": None, "inspection_error": "unsupported_runtime"}, "Runtime is not supported by this agent."
+        try:
+            return adapter.reconcile(job)
+        except RuntimeCommandError as exc:
+            return {"runtime_state": "unknown", "observed_image_ref": None,
+                    "observed_image_digest": None, "inspection_error": exc.code}, _clean_output(exc.output, 2000)

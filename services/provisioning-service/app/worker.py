@@ -6,6 +6,7 @@ import secrets
 import time
 import uuid
 import os
+import threading
 from datetime import timedelta
 
 from sqlalchemy import select, text, update
@@ -61,6 +62,7 @@ def _audit(db, job: ProvisioningJob, event_type: str, summary: str, resource_id:
 def _set_terminal_job_state(
     db, job: ProvisioningJob, settings: Settings, lease_token: str | None,
     *, status: str, error_code: str | None = None, error_summary: str | None = None,
+    lease_generation: int | None = None,
 ) -> bool:
     now = utc_now()
     query = update(ProvisioningJob).where(
@@ -68,14 +70,19 @@ def _set_terminal_job_state(
         ProvisioningJob.status == "running",
     ).execution_options(synchronize_session=False)
     if lease_token is not None:
+        # A token without its fencing generation is insufficient: after a
+        # reclaim, the old process must not commit a terminal transition.
+        if lease_generation is None:
+            return False
         query = query.where(
             ProvisioningJob.lease_token_hash == hash_lease(lease_token, settings.external_id_secret),
+            ProvisioningJob.lease_generation == int(lease_generation),
             ProvisioningJob.lease_expires_at.is_not(None),
             ProvisioningJob.lease_expires_at > now,
         )
     result = db.execute(query.values(
         status=status, completed_at=now, lease_token_hash=None, lease_expires_at=None,
-        error_code=error_code, error_summary=error_summary,
+        lease_heartbeat_at=None, error_code=error_code, error_summary=error_summary,
     ))
     return result.rowcount == 1
 
@@ -83,8 +90,10 @@ def _set_terminal_job_state(
 def recover_expired_jobs(db, settings: Settings) -> int:
     now = utc_now()
     rows = db.scalars(select(ProvisioningJob).where(
-        ProvisioningJob.status == "running", ProvisioningJob.lease_expires_at < now
-    )).all()
+        ProvisioningJob.status == "running",
+        ProvisioningJob.lease_expires_at.is_not(None),
+        ProvisioningJob.lease_expires_at <= now,
+    ).with_for_update(skip_locked=True)).all()
     recovered = 0
     for job in rows:
         plan = db.get(ProvisioningPlan, job.plan_id) if job.plan_id else None
@@ -103,6 +112,7 @@ def recover_expired_jobs(db, settings: Settings) -> int:
             job.status = "queued"
             job.lease_token_hash = None
             job.lease_expires_at = None
+            job.lease_heartbeat_at = None
             job.error_code = "WORKER_LEASE_EXPIRED_REQUEUED"
             job.error_summary = "Worker lease expired before a cloud apply started; job was returned to the queue."
         else:
@@ -138,6 +148,7 @@ def recover_expired_jobs(db, settings: Settings) -> int:
         if job.status in {"failed", "reconciliation_required"}:
             job.lease_token_hash = None
             job.lease_expires_at = None
+            job.lease_heartbeat_at = None
         job.completed_at = now if job.status in {"failed", "reconciliation_required"} else None
         recovered += 1
     if recovered:
@@ -157,12 +168,130 @@ def claim_job(db, settings: Settings) -> tuple[ProvisioningJob | None, str | Non
     lease = secrets.token_urlsafe(32)
     row.status = "running"
     row.attempts += 1
+    row.lease_generation = int(row.lease_generation or 0) + 1
     row.lease_token_hash = hash_lease(lease, settings.external_id_secret)
+    row.lease_heartbeat_at = now
     row.lease_expires_at = now + timedelta(seconds=settings.worker_lease_seconds)
     row.started_at = row.started_at or now
     db.commit()
     db.refresh(row)
     return row, lease
+
+
+def renew_provisioning_job_lease(
+    engine, settings: Settings, job_id: str, lease_token: str, lease_generation: int,
+    *, now=None,
+) -> bool:
+    """Renew only the currently owned, unexpired lease (never resurrect an expired worker).
+
+    The monotonically increasing generation is a fencing token. A process that
+    retained an old random token after a queue recovery cannot renew a newer
+    worker's lease, even if it still knows the job ID.
+    """
+    now = now or utc_now()
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    with SessionLocal() as db:
+        result = db.execute(update(ProvisioningJob).where(
+            ProvisioningJob.id == job_id,
+            ProvisioningJob.status == "running",
+            ProvisioningJob.lease_generation == int(lease_generation),
+            ProvisioningJob.lease_token_hash == hash_lease(lease_token, settings.external_id_secret),
+            ProvisioningJob.lease_expires_at.is_not(None),
+            ProvisioningJob.lease_expires_at > now,
+        ).values(
+            lease_heartbeat_at=now,
+            lease_expires_at=now + timedelta(seconds=settings.worker_lease_seconds),
+        ).execution_options(synchronize_session=False))
+        db.commit()
+        return result.rowcount == 1
+
+
+class ProvisioningLeaseHeartbeat:
+    """Continuously renew a worker lease and fail closed when ownership is uncertain."""
+
+    def __init__(
+        self, engine, settings: Settings, job_id: str, lease_token: str,
+        lease_generation: int, *, interval_seconds: float | None = None,
+    ):
+        self.engine = engine
+        self.settings = settings
+        self.job_id = job_id
+        self.lease_token = lease_token
+        self.lease_generation = int(lease_generation)
+        default_interval = min(30.0, max(5.0, settings.worker_lease_seconds / 3.0))
+        self.interval_seconds = max(0.05, float(interval_seconds or default_interval))
+        # SQLite is supported only for local/test operation and cannot safely
+        # host the independent heartbeat writer while a worker transaction is
+        # open. Production Settings.validate rejects SQLite; PostgreSQL always
+        # runs the real heartbeat thread.
+        self._sqlite_test_mode = getattr(getattr(engine, "dialect", None), "name", None) == "sqlite"
+        self.lost = threading.Event()
+        self._stop = threading.Event()
+        self._last_success = time.monotonic()
+        self._thread = threading.Thread(
+            target=self._run, name=f"byoc-lease-{job_id[-12:]}", daemon=True,
+        )
+
+    def start(self) -> None:
+        if not self._sqlite_test_mode:
+            self._thread.start()
+
+    def _renew_once(self) -> bool:
+        renewed = renew_provisioning_job_lease(
+            self.engine, self.settings, self.job_id, self.lease_token,
+            self.lease_generation,
+        )
+        if renewed:
+            self._last_success = time.monotonic()
+            self.lost.clear()
+            return True
+        self.lost.set()
+        return False
+
+    def ensure_owned(self) -> bool:
+        """Perform a synchronous DB fencing check before/after important work."""
+        if self._sqlite_test_mode:
+            return True
+        if self.lost.is_set():
+            # A transient heartbeat DB failure may recover, but the DB predicate
+            # still refuses any expired, replaced or terminal lease.
+            try:
+                return self._renew_once()
+            except Exception:
+                self.lost.set()
+                return False
+        try:
+            return self._renew_once()
+        except Exception as exc:
+            logger.warning(
+                "Provisioning lease ownership check failed for job %s: %s",
+                self.job_id, safe_error(str(exc)) or "database unavailable",
+            )
+            self.lost.set()
+            return False
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval_seconds):
+            try:
+                if not self._renew_once():
+                    logger.warning("Provisioning worker lost lease for job %s", self.job_id)
+                    return
+            except Exception as exc:
+                logger.warning(
+                    "Provisioning lease heartbeat failed for job %s: %s",
+                    self.job_id, safe_error(str(exc)) or "database unavailable",
+                )
+                # Stop doing new work while there is still a safety margin before
+                # expiry. In-flight apply is never automatically requeued; lease
+                # recovery routes it to reconciliation_required.
+                if time.monotonic() - self._last_success >= self.settings.worker_lease_seconds * 0.70:
+                    self.lost.set()
+                    return
+
+    def stop(self) -> None:
+        self._stop.set()
+        if not self._sqlite_test_mode and self._thread.is_alive():
+            self._thread.join(timeout=max(1.0, self.interval_seconds + 1.0))
 
 
 def enqueue_due_compliance_scans(db, *, now=None, max_per_tick: int = 20) -> int:
@@ -201,7 +330,11 @@ def enqueue_due_compliance_scans(db, *, now=None, max_per_tick: int = 20) -> int
             ProvisioningJob.organization_id == monitor.organization_id,
             ProvisioningJob.idempotency_key == key,
         ))
-        if existing is None:
+        active_stack_job = db.scalar(select(ProvisioningJob).where(
+            ProvisioningJob.stack_id == stack.id,
+            ProvisioningJob.status.in_(["queued", "running"]),
+        ).limit(1))
+        if existing is None and active_stack_job is None:
             assessment = ComplianceAssessment(
                 id=f"cpa_{uuid.uuid4().hex}", organization_id=monitor.organization_id,
                 target_id=target.id, stack_id=stack.id, monitor_id=monitor.id,
@@ -231,12 +364,17 @@ def enqueue_due_compliance_scans(db, *, now=None, max_per_tick: int = 20) -> int
     return queued
 
 
-def process_job(job_id: str, settings: Settings, *, lease_token: str | None = None, role_provider=None, executor=None, cipher=None, database_url: str | None = None) -> dict:
+def process_job(
+    job_id: str, settings: Settings, *, lease_token: str | None = None,
+    lease_generation: int | None = None, role_provider=None, executor=None,
+    cipher=None, database_url: str | None = None,
+) -> dict:
     engine = build_engine(database_url or settings.database_url)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     cipher = cipher or ArtifactCipher(settings)
     role_provider = role_provider or MultiCloudRoleProvider(settings, cipher)
     executor = executor or TerraformExecutor(settings)
+    heartbeat: ProvisioningLeaseHeartbeat | None = None
     try:
         with SessionLocal() as db:
             job = db.get(ProvisioningJob, job_id)
@@ -246,6 +384,14 @@ def process_job(job_id: str, settings: Settings, *, lease_token: str | None = No
                 expected_lease = hash_lease(lease_token, settings.external_id_secret)
                 if not job.lease_token_hash or not secrets.compare_digest(job.lease_token_hash, expected_lease):
                     return {"status": "ignored"}
+                if lease_generation is None:
+                    lease_generation = int(job.lease_generation or 0)
+                if int(job.lease_generation or 0) != int(lease_generation):
+                    return {"status": "ignored"}
+                heartbeat = ProvisioningLeaseHeartbeat(
+                    engine, settings, job_id, lease_token, int(lease_generation),
+                )
+                heartbeat.start()
             target = db.get(CloudTarget, job.target_id) if job.target_id else None
             stack = db.get(ProvisioningStack, job.stack_id) if job.stack_id else None
             plan = db.get(ProvisioningPlan, job.plan_id) if job.plan_id else None
@@ -488,6 +634,9 @@ def process_job(job_id: str, settings: Settings, *, lease_token: str | None = No
                         expected_lease = hash_lease(lease_token, settings.external_id_secret)
                         if job.status != "running" or not job.lease_token_hash or not job.lease_expires_at or as_utc(job.lease_expires_at) <= utc_now() or not secrets.compare_digest(job.lease_token_hash, expected_lease):
                             return {"status": "lease_lost_before_apply"}
+                    if heartbeat is not None and not heartbeat.ensure_owned():
+                        db.rollback()
+                        return {"status": "lease_lost_before_apply"}
                     plan.apply_started_at = now
                     plan.status = "applying"
                     stack.status = "applying"
@@ -507,14 +656,23 @@ def process_job(job_id: str, settings: Settings, *, lease_token: str | None = No
                         if not _set_terminal_job_state(
                             db, job, settings, lease_token, status="reconciliation_required",
                             error_code=error_code, error_summary=error_summary,
+                            lease_generation=lease_generation,
                         ):
                             db.rollback()
                             return {"status": "lease_lost_during_apply"}
                         _audit(db, job, "provisioning.apply_reconciliation_required", error_summary, stack.id)
                         db.commit()
                         return {"status": "reconciliation_required"}
+                    if heartbeat is not None and not heartbeat.ensure_owned():
+                        db.rollback()
+                        return {"status": "lease_lost_during_apply"}
                     db.refresh(job)
-                    if job.status != "running" or (lease_token is not None and (not job.lease_token_hash or not job.lease_expires_at or as_utc(job.lease_expires_at) <= utc_now() or not secrets.compare_digest(job.lease_token_hash, hash_lease(lease_token, settings.external_id_secret)))):
+                    if job.status != "running" or (lease_token is not None and (
+                        not job.lease_token_hash or not job.lease_expires_at
+                        or as_utc(job.lease_expires_at) <= utc_now()
+                        or int(job.lease_generation or 0) != int(lease_generation or 0)
+                        or not secrets.compare_digest(job.lease_token_hash, hash_lease(lease_token, settings.external_id_secret))
+                    )):
                         plan.status = "reconciliation_required"
                         stack.status = "reconciliation_required"
                         job.status = "reconciliation_required"
@@ -523,6 +681,7 @@ def process_job(job_id: str, settings: Settings, *, lease_token: str | None = No
                         job.completed_at = utc_now()
                         job.lease_token_hash = None
                         job.lease_expires_at = None
+                        job.lease_heartbeat_at = None
                         _audit(db, job, "provisioning.apply_reconciliation_required", job.error_summary, stack.id)
                         db.commit()
                         return {"status": job.status}
@@ -534,7 +693,13 @@ def process_job(job_id: str, settings: Settings, *, lease_token: str | None = No
                     _audit(db, job, "provisioning.apply_succeeded", "Approved Terraform plan applied successfully", stack.id)
                 else:
                     raise TerraformError("UNKNOWN_JOB_KIND", "Provisioning job type is not supported")
-                if not _set_terminal_job_state(db, job, settings, lease_token, status="succeeded"):
+                if heartbeat is not None and not heartbeat.ensure_owned():
+                    db.rollback()
+                    return {"status": "lease_lost_before_completion"}
+                if not _set_terminal_job_state(
+                    db, job, settings, lease_token, status="succeeded",
+                    lease_generation=lease_generation,
+                ):
                     db.rollback()
                     return {"status": "lease_lost_before_completion"}
                 db.commit()
@@ -574,6 +739,7 @@ def process_job(job_id: str, settings: Settings, *, lease_token: str | None = No
                 if not _set_terminal_job_state(
                     db, job, settings, lease_token, status="failed",
                     error_code=error_code, error_summary=error_summary,
+                    lease_generation=lease_generation,
                 ):
                     db.rollback()
                     return {"status": "lease_lost_during_failure"}
@@ -590,6 +756,8 @@ def process_job(job_id: str, settings: Settings, *, lease_token: str | None = No
                     except Exception:
                         logger.exception("Failed to close provider credentials for provisioning job %s", job_id)
     finally:
+        if heartbeat is not None:
+            heartbeat.stop()
         engine.dispose()
 
 
@@ -604,7 +772,12 @@ def run_once(settings: Settings, *, database_url: str | None = None, role_provid
             if job is None:
                 return False
             job_id = job.id
-        process_job(job_id, settings, lease_token=lease, role_provider=role_provider, executor=executor, cipher=cipher, database_url=database_url)
+            lease_generation = int(job.lease_generation or 0)
+        process_job(
+            job_id, settings, lease_token=lease, lease_generation=lease_generation,
+            role_provider=role_provider, executor=executor, cipher=cipher,
+            database_url=database_url,
+        )
         return True
     finally:
         engine.dispose()

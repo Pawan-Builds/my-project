@@ -1,0 +1,6 @@
+BYOC v0.23.4
+Baseline: reconstructed v0.23.3 source state (v0.23.1 source + v0.23.2 + v0.23.3 overlays)
+Scope: fix boto3 test dependency and Entitlements Docker context from 2026-12-17 CI logs
+Database migrations: none
+Secrets/customer data: none included
+Test deletion/skip/xfail: none

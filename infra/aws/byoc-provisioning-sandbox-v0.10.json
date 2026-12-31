@@ -200,7 +200,10 @@
                     "s3:ListBucket",
                     "s3:GetBucketVersioning",
                     "s3:GetPublicAccessBlock",
-                    "s3:GetEncryptionConfiguration"
+                    "s3:GetEncryptionConfiguration",
+                    "s3:GetBucketOwnershipControls",
+                    "s3:GetBucketPolicy",
+                    "s3:GetBucketPolicyStatus"
                   ],
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:s3:::${StateBucketName}"

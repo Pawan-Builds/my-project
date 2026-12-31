@@ -213,9 +213,70 @@ def test_lease_expiry_during_apply_requires_reconciliation_not_automatic_replay(
         db.commit()
         db.close()
         next_poll = agent_post(client, token, "/v1/agent/jobs/claim").json()
-        assert next_poll["job"] is None
+        assert next_poll["job"]["phase"] == "reconcile"
+        report = agent_post(client, token, f"/v1/agent/jobs/{job['id']}/reconcile",
+                            lease=next_poll["job"]["lease_token"], body={
+                                "runtime_state": "absent",
+                                "summary": {"deployment_found": False, "read_only": True},
+                            })
+        assert report.status_code == 200, report.text
         detail = client.get(f"/v1/organizations/org_acme/deployments/{job['id']}").json()
         assert detail["status"] == "needs_reconciliation"
+        assert detail["reconciliation_evidence"][-1]["runtime_state"] == "absent"
+        assert detail["reconciliation_evidence"][-1]["agent_id"]
+        assert detail["reconciliation_evidence"][-1]["agent_version"] == "test"
+        # No hot-loop: a completed report must not be reclaimed until an owner asks again.
+        assert agent_post(client, token, "/v1/agent/jobs/claim").json()["job"] is None
+        retry = client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/retry")
+        assert retry.status_code == 202
+        assert retry.json()["status"] == "planning_queued"
+    finally:
+        client.close()
+
+
+def test_failed_apply_requires_target_reconciliation_before_retry():
+    client, app = build_client()
+    try:
+        target_id, token = create_and_enroll(client)
+        job = create_deployment(client, target_id, "docker_compose")
+        plan_claim = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        plan = agent_post(
+            client, token, f"/v1/agent/jobs/{job['id']}/plan",
+            lease=plan_claim["lease_token"], body={"succeeded": True, "output": "plan ready"},
+        ).json()
+        approved = client.post(
+            f"/v1/organizations/org_acme/deployments/{job['id']}/approve",
+            json={"plan_hash": plan["plan_hash"]},
+        )
+        assert approved.status_code == 200
+        deploy_claim = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        failed = agent_post(
+            client, token, f"/v1/agent/jobs/{job['id']}/deploy-result",
+            lease=deploy_claim["lease_token"],
+            body={"succeeded": False, "failure_code": "runtime_apply_failed", "output": "partial apply"},
+        )
+        assert failed.status_code == 200
+        assert failed.json()["status"] == "needs_reconciliation"
+        assert failed.json()["completed_at"] is None
+
+        blocked_retry = client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/retry")
+        assert blocked_retry.status_code == 409
+        blocked_cancel = client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/cancel")
+        assert blocked_cancel.status_code == 409
+        reconcile_claim = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        assert reconcile_claim["phase"] == "reconcile"
+        absent = agent_post(
+            client, token, f"/v1/agent/jobs/{job['id']}/reconcile",
+            lease=reconcile_claim["lease_token"],
+            body={"runtime_state": "absent", "summary": {"read_only": True, "resource_found": False}},
+        )
+        assert absent.status_code == 200
+        evidence = absent.json()["reconciliation"]
+        assert evidence["agent_id"]
+        assert evidence["agent_version"] == "test"
+        retry = client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/retry")
+        assert retry.status_code == 202
+        assert retry.json()["status"] == "planning_queued"
     finally:
         client.close()
 
@@ -538,3 +599,85 @@ def test_free_workspace_cannot_read_deployment_targets():
     with client:
         response = client.get("/v1/organizations/org_acme/deployment-targets")
         assert response.status_code == 402, response.text
+
+
+def test_reconciliation_does_not_mark_success_when_agent_claims_healthy_but_digest_differs():
+    client, app = build_client()
+    try:
+        target_id, token = create_and_enroll(client)
+        job = create_deployment(client, target_id, "docker_compose")
+        plan_claim = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        plan = agent_post(client, token, f"/v1/agent/jobs/{job['id']}/plan", lease=plan_claim["lease_token"],
+                          body={"succeeded": True}).json()
+        client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/approve", json={"plan_hash": plan["plan_hash"]})
+        agent_post(client, token, "/v1/agent/jobs/claim")
+        db = app.state.session_local()
+        row = db.get(Deployment, job["id"])
+        row.lease_expires_at = utc_now() - timedelta(seconds=5)
+        db.commit()
+        db.close()
+        reconcile = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        assert reconcile["phase"] == "reconcile"
+        mismatch = agent_post(client, token, f"/v1/agent/jobs/{job['id']}/reconcile",
+                              lease=reconcile["lease_token"], body={
+                                  "runtime_state": "healthy",
+                                  "observed_image_ref": "registry.example.test/acme/web@sha256:" + "c" * 64,
+                                  "observed_image_digest": "sha256:" + "c" * 64,
+                                  "summary": {"read_only": True},
+                              })
+        assert mismatch.status_code == 200
+        assert mismatch.json()["deployment"]["status"] == "needs_reconciliation"
+        retry = client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/retry")
+        assert retry.status_code == 409
+        detail = client.get(f"/v1/organizations/org_acme/deployments/{job['id']}").json()
+        assert detail["reconciliation_evidence"][-1]["runtime_state"] == "degraded"
+    finally:
+        client.close()
+
+
+def test_reconciliation_requires_owner_to_requeue_after_unknown_report_and_can_prove_convergence():
+    client, app = build_client()
+    try:
+        target_id, token = create_and_enroll(client)
+        job = create_deployment(client, target_id, "docker_compose")
+        plan_claim = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        plan = agent_post(client, token, f"/v1/agent/jobs/{job['id']}/plan", lease=plan_claim["lease_token"],
+                          body={"succeeded": True}).json()
+        client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/approve", json={"plan_hash": plan["plan_hash"]})
+        agent_post(client, token, "/v1/agent/jobs/claim")
+        db = app.state.session_local()
+        row = db.get(Deployment, job["id"])
+        row.lease_expires_at = utc_now() - timedelta(seconds=5)
+        db.commit()
+        db.close()
+        first = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        agent_post(client, token, f"/v1/agent/jobs/{job['id']}/reconcile", lease=first["lease_token"],
+                   body={"runtime_state": "unknown", "summary": {"inspection_error": "api_unavailable"}})
+        assert agent_post(client, token, "/v1/agent/jobs/claim").json()["job"] is None
+        requested = client.post(f"/v1/organizations/org_acme/deployments/{job['id']}/reconcile")
+        assert requested.status_code == 202
+        second = agent_post(client, token, "/v1/agent/jobs/claim").json()["job"]
+        assert second["phase"] == "reconcile"
+        exact_ref = "registry.example.test/acme/web:commit-123@sha256:" + "a" * 64
+        exact_digest = "sha256:" + "a" * 64
+        complete = agent_post(client, token, f"/v1/agent/jobs/{job['id']}/reconcile", lease=second["lease_token"],
+                              body={"runtime_state": "healthy", "observed_image_ref": exact_ref,
+                                    "observed_image_digest": exact_digest, "summary": {"ready": True}})
+        assert complete.status_code == 200
+        assert complete.json()["deployment"]["status"] == "succeeded"
+        assert len(complete.json()["reconciliation"]["report_hash"]) == 64
+    finally:
+        client.close()
+
+
+def test_internal_metrics_require_service_key_and_report_queue_and_target_gauges():
+    client, app = build_client()
+    try:
+        denied = client.get("/internal/metrics")
+        assert denied.status_code == 401
+        allowed = client.get("/internal/metrics", headers={"X-Internal-Service-Key": "test-internal-key"})
+        assert allowed.status_code == 200
+        assert "byoc_deployments{state=\"succeeded\"}" in allowed.text
+        assert "byoc_connected_agents" in allowed.text
+    finally:
+        client.close()

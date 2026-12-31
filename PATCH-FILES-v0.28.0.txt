@@ -1,0 +1,25 @@
+BYOC v0.28.0 changed/new files (23)
+
+.github/workflows/full-platform-release-validation.yml
+BUILD_STATUS.md
+BUILD_STATUS-v0.28.0.md
+CHANGELOG.md
+CHANGELOG-v0.28.0.md
+Makefile
+PATCH-FILES-v0.28.0.txt
+PATCH-INSTRUCTIONS.md
+PATCH-INSTRUCTIONS-v0.28.0.md
+PATCH-MANIFEST-v0.28.0.txt
+PRODUCTION_READINESS.md
+PRODUCTION_READINESS-v0.28.0.md
+docs/provisioning/durable-execution-v0.28.0.md
+scripts/tests/test_provisioning_migration_v028.py
+scripts/validate_provisioning_migration_v028.py
+services/provisioning-service/app/db.py
+services/provisioning-service/app/main.py
+services/provisioning-service/app/worker.py
+services/provisioning-service/migrations/0009_execution_safety.sql
+services/provisioning-service/tests/test_compliance_monitoring.py
+services/provisioning-service/tests/test_execution_safety_v028.py
+services/provisioning-service/tests/test_governance.py
+services/provisioning-service/tests/test_postgres_execution_safety_v028.py

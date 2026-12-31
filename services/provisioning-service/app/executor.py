@@ -7,17 +7,24 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
+import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.config import Config as BotoConfig
 
 from app.config import Settings
 from app.crypto import ArtifactCipher
 from app.db import CloudTarget, ProvisioningStack
+
+
+TERRAFORM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 class TerraformError(RuntimeError):
@@ -134,10 +141,16 @@ class AwsRoleProvider:
             # development, workload role in hosted deployments) to assume the
             # customer target role. No customer access keys are stored by BYOC.
             platform_session = boto3.Session()
-            sts = platform_session.client("sts", region_name=target.region)
+            request_config = BotoConfig(
+                connect_timeout=5,
+                read_timeout=20,
+                retries={"max_attempts": 4, "mode": "standard"},
+            )
+            session_name = f"byoc-prov-{target.id[:12]}"
+            sts = platform_session.client("sts", region_name=target.region, config=request_config)
             response = sts.assume_role(
                 RoleArn=target.role_arn,
-                RoleSessionName=f"byoc-prov-{target.id[:12]}",
+                RoleSessionName=session_name,
                 ExternalId=external_id,
                 DurationSeconds=3600,
             )
@@ -148,10 +161,20 @@ class AwsRoleProvider:
                 aws_session_token=credentials["SessionToken"],
                 region_name=target.region,
             )
-            identity = assumed_session.client("sts").get_caller_identity()
-            account_id = identity.get("Account", "")
+            identity = assumed_session.client("sts", region_name=target.region, config=request_config).get_caller_identity()
+            account_id = str(identity.get("Account", ""))
             if account_id != target.account_id:
                 raise TerraformError("ACCOUNT_MISMATCH", "Assumed AWS role account does not match the registered target")
+            # STS identity must be the exact configured target role, not merely
+            # another role in the same customer account. IAM role paths are not
+            # represented in the assumed-role ARN, so compare the role basename.
+            role_name = str(target.role_arn).rsplit("/", 1)[-1]
+            caller_arn = str(identity.get("Arn", ""))
+            expected_arn = re.compile(
+                rf":assumed-role/(?:.*/)?{re.escape(role_name)}/{re.escape(session_name)}$"
+            )
+            if not expected_arn.search(caller_arn):
+                raise TerraformError("AWS_ROLE_MISMATCH", "Assumed AWS identity does not match the registered target role")
             self._verify_state_backend(assumed_session, target)
             return AssumedCredentials(
                 credentials["AccessKeyId"], credentials["SecretAccessKey"],
@@ -164,38 +187,136 @@ class AwsRoleProvider:
 
 
     @staticmethod
-    def _verify_state_backend(session: boto3.Session, target: CloudTarget) -> None:
-        """Require a usable, versioned, private, encrypted customer S3 state bucket."""
+    def _has_secure_transport_deny(policy: dict[str, Any], bucket_arn: str) -> bool:
+        """Return true only for a bucket-scoped explicit deny on insecure S3 transport."""
+        statements = policy.get("Statement", [])
+        if isinstance(statements, dict):
+            statements = [statements]
+        if not isinstance(statements, list):
+            return False
+
+        required_resources = {bucket_arn, f"{bucket_arn}/*"}
+        for statement in statements:
+            if not isinstance(statement, dict) or str(statement.get("Effect", "")).lower() != "deny":
+                continue
+            actions = statement.get("Action", statement.get("NotAction", []))
+            if isinstance(actions, str):
+                actions = [actions]
+            if not isinstance(actions, list) or not any(str(item).lower() in {"s3:*", "*"} for item in actions):
+                continue
+            resources = statement.get("Resource", [])
+            if isinstance(resources, str):
+                resources = [resources]
+            if not isinstance(resources, list):
+                continue
+            resource_set = {str(item) for item in resources}
+            if "*" not in resource_set and not required_resources.issubset(resource_set):
+                continue
+            conditions = statement.get("Condition", {})
+            if not isinstance(conditions, dict):
+                continue
+            for operator in ("Bool", "BoolIfExists"):
+                values = conditions.get(operator, {})
+                if not isinstance(values, dict):
+                    continue
+                for key, value in values.items():
+                    if str(key).lower() == "aws:securetransport" and str(value).lower() == "false":
+                        return True
+        return False
+
+    @staticmethod
+    def _verify_state_backend(session: boto3.Session, target: CloudTarget) -> list[str]:
+        """Require an account-owned, private, versioned, encrypted, TLS-only S3 state bucket.
+
+        Every bucket read uses ExpectedBucketOwner. This prevents a bucket-name
+        collision or stale configuration from silently binding Terraform state
+        to a bucket owned by a different AWS account.
+        """
+        account_id = str(getattr(target, "account_id", ""))
+        if not re.fullmatch(r"\d{12}", account_id):
+            raise TerraformError("INVALID_TARGET_ACCOUNT", "Registered AWS target account ID is invalid")
+        role_arn = str(getattr(target, "role_arn", "arn:aws:iam::" + account_id + ":role/byoc-preflight"))
+        partition_match = re.match(r"^arn:(aws(?:-[a-z0-9-]+)?):iam::\d{12}:role/", role_arn)
+        partition = partition_match.group(1) if partition_match else "aws"
+        bucket_name = str(target.state_bucket)
+        bucket_arn = f"arn:{partition}:s3:::{bucket_name}"
+        request_config = BotoConfig(
+            connect_timeout=5,
+            read_timeout=20,
+            retries={"max_attempts": 4, "mode": "standard"},
+        )
+        checks: list[str] = []
         try:
-            s3 = session.client("s3", region_name=target.region)
-            s3.head_bucket(Bucket=target.state_bucket)
-            location = s3.get_bucket_location(Bucket=target.state_bucket).get("LocationConstraint")
+            s3 = session.client("s3", region_name=target.region, config=request_config)
+            expected_owner = account_id
+            s3.head_bucket(Bucket=bucket_name, ExpectedBucketOwner=expected_owner)
+            checks.append("bucket_owner")
+
+            location = s3.get_bucket_location(
+                Bucket=bucket_name, ExpectedBucketOwner=expected_owner,
+            ).get("LocationConstraint")
             actual_region = location or "us-east-1"
             if actual_region != target.region:
                 raise TerraformError("STATE_BUCKET_REGION_MISMATCH", "The Terraform state bucket must be in the registered target region")
+            checks.append("bucket_region")
 
-            versioning = s3.get_bucket_versioning(Bucket=target.state_bucket)
+            versioning = s3.get_bucket_versioning(
+                Bucket=bucket_name, ExpectedBucketOwner=expected_owner,
+            )
             if versioning.get("Status") != "Enabled":
                 raise TerraformError("STATE_BUCKET_VERSIONING_REQUIRED", "Enable versioning on the customer-owned Terraform state bucket")
+            checks.append("versioning")
 
-            public_access = s3.get_public_access_block(Bucket=target.state_bucket).get("PublicAccessBlockConfiguration", {})
+            public_access = s3.get_public_access_block(
+                Bucket=bucket_name, ExpectedBucketOwner=expected_owner,
+            ).get("PublicAccessBlockConfiguration", {})
             required = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
             if not all(public_access.get(key) is True for key in required):
                 raise TerraformError("STATE_BUCKET_PUBLIC_ACCESS", "Enable all four S3 Block Public Access settings on the Terraform state bucket")
+            checks.append("block_public_access")
 
-            encryption = s3.get_bucket_encryption(Bucket=target.state_bucket).get("ServerSideEncryptionConfiguration", {}).get("Rules", [])
+            ownership = s3.get_bucket_ownership_controls(
+                Bucket=bucket_name, ExpectedBucketOwner=expected_owner,
+            ).get("OwnershipControls", {}).get("Rules", [])
+            if not any(rule.get("ObjectOwnership") == "BucketOwnerEnforced" for rule in ownership if isinstance(rule, dict)):
+                raise TerraformError("STATE_BUCKET_OWNERSHIP_REQUIRED", "Set S3 Object Ownership to Bucket owner enforced on the Terraform state bucket")
+            checks.append("bucket_owner_enforced")
+
+            encryption = s3.get_bucket_encryption(
+                Bucket=bucket_name, ExpectedBucketOwner=expected_owner,
+            ).get("ServerSideEncryptionConfiguration", {}).get("Rules", [])
             algorithms = {
                 rule.get("ApplyServerSideEncryptionByDefault", {}).get("SSEAlgorithm")
-                for rule in encryption
+                for rule in encryption if isinstance(rule, dict)
             }
             if not algorithms.intersection({"AES256", "aws:kms"}):
                 raise TerraformError("STATE_BUCKET_ENCRYPTION_REQUIRED", "Enable default SSE-S3 or SSE-KMS encryption on the Terraform state bucket")
+            checks.append("default_encryption")
+
+            policy_status = s3.get_bucket_policy_status(
+                Bucket=bucket_name, ExpectedBucketOwner=expected_owner,
+            ).get("PolicyStatus", {})
+            if policy_status.get("IsPublic") is not False:
+                raise TerraformError("STATE_BUCKET_PUBLIC_POLICY", "The Terraform state bucket policy must not grant public access")
+            checks.append("non_public_bucket_policy")
+
+            policy_response = s3.get_bucket_policy(
+                Bucket=bucket_name, ExpectedBucketOwner=expected_owner,
+            )
+            try:
+                policy = json.loads(policy_response.get("Policy", "{}"))
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise TerraformError("STATE_BUCKET_POLICY_INVALID", "The Terraform state bucket policy is not valid JSON") from exc
+            if not AwsRoleProvider._has_secure_transport_deny(policy, bucket_arn):
+                raise TerraformError("STATE_BUCKET_TLS_REQUIRED", "Add a bucket policy that explicitly denies all S3 actions when aws:SecureTransport is false")
+            checks.append("deny_insecure_transport")
+            return checks
         except TerraformError:
             raise
         except Exception as exc:
             raise TerraformError(
                 "STATE_BUCKET_PREFLIGHT_FAILED",
-                "The assumed AWS role cannot verify the state bucket; check its region, versioning, Block Public Access, encryption and IAM permissions",
+                "The assumed AWS role could not verify the expected-owner state bucket controls; check account ownership and S3 read permissions",
             ) from exc
 
 
@@ -542,6 +663,79 @@ class TerraformExecutor:
     def __init__(self, settings: Settings):
         self.settings = settings
 
+    def _new_workdir(self) -> Path:
+        """Create an owner-only workspace beneath a non-symlink, worker-owned root."""
+        root = Path(self.settings.terraform_work_root).expanduser()
+        try:
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            absolute_root = Path(os.path.abspath(root))
+            resolved_root = root.resolve(strict=True)
+            if resolved_root != absolute_root or root.is_symlink():
+                raise TerraformError("UNSAFE_WORK_ROOT", "Terraform work root must not contain symlinks")
+            root_stat = root.stat(follow_symlinks=False)
+            if not root.is_dir() or root_stat.st_uid != os.geteuid():
+                raise TerraformError("UNSAFE_WORK_ROOT", "Terraform work root must be a directory owned by the provisioning worker")
+            os.chmod(root, 0o700)
+            workdir = Path(tempfile.mkdtemp(prefix="byoc-job-", dir=str(root)))
+            os.chmod(workdir, 0o700)
+            return workdir
+        except TerraformError:
+            raise
+        except OSError as exc:
+            raise TerraformError("WORKSPACE_CREATE_FAILED", "Secure Terraform workspace could not be created") from exc
+
+    @staticmethod
+    def _cleanup_workdir(workdir: Path) -> None:
+        """Remove the private workspace; surface cleanup failures instead of hiding secrets on disk."""
+        try:
+            shutil.rmtree(workdir)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise TerraformError("WORKSPACE_CLEANUP_FAILED", "Temporary Terraform workspace could not be securely removed") from exc
+
+    def _resolve_terraform_binary(self) -> str:
+        configured = str(self.settings.terraform_bin)
+        binary = shutil.which(configured, path=TERRAFORM_PATH)
+        if not binary:
+            raise TerraformError("TERRAFORM_NOT_INSTALLED", "Terraform CLI is not installed in the provisioning worker")
+        try:
+            resolved = Path(binary).resolve(strict=True)
+            metadata = resolved.stat()
+        except OSError as exc:
+            raise TerraformError("UNTRUSTED_TERRAFORM_BINARY", "Terraform executable could not be safely resolved") from exc
+        if not stat.S_ISREG(metadata.st_mode) or not os.access(resolved, os.X_OK):
+            raise TerraformError("UNTRUSTED_TERRAFORM_BINARY", "Terraform executable must be a regular executable file")
+        if metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise TerraformError("UNTRUSTED_TERRAFORM_BINARY", "Terraform executable must not be group- or world-writable")
+        if getattr(self.settings, "app_env", "development") == "production" and metadata.st_uid != 0:
+            raise TerraformError("UNTRUSTED_TERRAFORM_BINARY", "Production Terraform executable must be owned by root in the immutable worker image")
+        return str(resolved)
+
+    def _sandbox_command(self, binary: str, args: list[str]) -> list[str]:
+        if not sys.platform.startswith("linux"):
+            if getattr(self.settings, "app_env", "development") == "production":
+                raise TerraformError("EXECUTION_SANDBOX_UNAVAILABLE", "Production Terraform execution requires Linux process sandbox controls")
+            return [binary, *args]
+        runner = Path(__file__).with_name("terraform_exec_sandbox.py")
+        if not runner.is_file():
+            raise TerraformError("EXECUTION_SANDBOX_UNAVAILABLE", "Terraform process sandbox runner is missing")
+        cpu_seconds = int(getattr(self.settings, "terraform_cpu_limit_seconds", 900))
+        file_limit_mb = int(getattr(self.settings, "terraform_file_limit_mb", 256))
+        nofile_limit = int(getattr(self.settings, "terraform_nofile_limit", 256))
+        nproc_limit = int(getattr(self.settings, "terraform_nproc_limit", 64))
+        if not (30 <= cpu_seconds <= 1800 and 16 <= file_limit_mb <= 512
+                and 64 <= nofile_limit <= 1024 and 16 <= nproc_limit <= 128):
+            raise TerraformError("INVALID_EXECUTION_POLICY", "Terraform child-process limits are outside the supported safe range")
+        return [
+            sys.executable, str(runner),
+            "--cpu-seconds", str(cpu_seconds),
+            "--file-size-bytes", str(file_limit_mb * 1024 * 1024),
+            "--nofile", str(nofile_limit),
+            "--nproc", str(nproc_limit),
+            "--", binary, *args,
+        ]
+
     def _azure_environment(self, target: CloudTarget, credentials: AzureWorkloadCredentials, workdir: Path) -> dict[str, str]:
         home = workdir / ".home"
         tmp = workdir / ".tmp"
@@ -551,7 +745,7 @@ class TerraformExecutor:
         # identity jobs keep an isolated HOME and only read the projected token file.
         effective_home = os.path.expanduser("~") if self.settings.azure_auth_mode == "azure_cli" else str(home)
         env = {
-            "PATH": os.getenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+            "PATH": TERRAFORM_PATH,
             "HOME": effective_home, "TMPDIR": str(tmp), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
             "ARM_TENANT_ID": credentials.tenant_id,
             "ARM_SUBSCRIPTION_ID": target.account_id,
@@ -570,9 +764,7 @@ class TerraformExecutor:
         return env
 
     def _prepare_azure(self, target: CloudTarget, stack: ProvisioningStack, credentials: AzureWorkloadCredentials) -> tuple[Path, dict[str, str]]:
-        root = Path(self.settings.terraform_work_root)
-        root.mkdir(parents=True, exist_ok=True)
-        workdir = Path(tempfile.mkdtemp(prefix=f"{stack.id}-", dir=str(root)))
+        workdir = self._new_workdir()
         spec = TEMPLATES[stack.template_key]
         template_text = (Path(__file__).parent / "templates" / spec["file"]).read_text(encoding="utf-8")
         if self.settings.azure_auth_mode == "azure_cli":
@@ -646,7 +838,7 @@ class TerraformExecutor:
         except json.JSONDecodeError as exc:
             raise TerraformError("INVALID_TERRAFORM_PLAN", "Terraform returned an unreadable Azure plan summary") from exc
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            self._cleanup_workdir(workdir)
 
     def _azure_safe_outputs(self, workdir: Path, env: dict[str, str], stack: ProvisioningStack, timeout: int) -> dict[str, str]:
         try:
@@ -724,7 +916,7 @@ class TerraformExecutor:
             self._verify_azure_resource(target, stack, credentials, outputs)
             return {"verified": True, "outputs": outputs}
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            self._cleanup_workdir(workdir)
 
     def _gcp_environment(self, target: CloudTarget, credentials: GCPWorkloadCredentials, workdir: Path) -> dict[str, str]:
         home = workdir / ".home"
@@ -732,7 +924,7 @@ class TerraformExecutor:
         home.mkdir(mode=0o700)
         tmp.mkdir(mode=0o700)
         env = {
-            "PATH": os.getenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+            "PATH": TERRAFORM_PATH,
             "HOME": str(home), "TMPDIR": str(tmp), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
             "GOOGLE_APPLICATION_CREDENTIALS": self.settings.gcp_credentials_file,
             "TF_IN_AUTOMATION": "1", "TF_INPUT": "0", "TF_CLI_ARGS": "", "TF_LOG": "off", "CHECKPOINT_DISABLE": "1",
@@ -740,9 +932,7 @@ class TerraformExecutor:
         return env
 
     def _prepare_gcp(self, target: CloudTarget, stack: ProvisioningStack, credentials: GCPWorkloadCredentials) -> tuple[Path, dict[str, str]]:
-        root = Path(self.settings.terraform_work_root)
-        root.mkdir(parents=True, exist_ok=True)
-        workdir = Path(tempfile.mkdtemp(prefix=f"{stack.id}-", dir=str(root)))
+        workdir = self._new_workdir()
         spec = TEMPLATES[stack.template_key]
         template_text = (Path(__file__).parent / "templates" / spec["file"]).read_text(encoding="utf-8")
         (workdir / "main.tf").write_text(template_text, encoding="utf-8")
@@ -804,7 +994,7 @@ class TerraformExecutor:
         except json.JSONDecodeError as exc:
             raise TerraformError("INVALID_TERRAFORM_PLAN", "Terraform returned an unreadable GCP plan summary") from exc
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            self._cleanup_workdir(workdir)
 
     def _gcp_safe_outputs(self, workdir: Path, env: dict[str, str], stack: ProvisioningStack, timeout: int) -> dict[str, str]:
         try:
@@ -876,40 +1066,86 @@ class TerraformExecutor:
             self._verify_gcp_resource(target, stack, credentials, outputs)
             return {"verified": True, "outputs": outputs}
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            self._cleanup_workdir(workdir)
 
-    def _run(self, args: list[str], cwd: Path, env: dict[str, str], timeout: int) -> str:
-        binary = shutil.which(self.settings.terraform_bin)
-        if not binary:
-            raise TerraformError("TERRAFORM_NOT_INSTALLED", "Terraform CLI is not installed in the provisioning worker")
+    def _run(
+        self, args: list[str], cwd: Path, env: dict[str, str], timeout: int,
+        *, allowed_exit_codes: tuple[int, ...] = (0,),
+    ) -> str:
+        binary = self._resolve_terraform_binary()
+        backend = str(getattr(self.settings, "execution_backend", "local")).strip().lower()
+        if backend == "kubernetes":
+            from app.kubernetes_execution import KubernetesTerraformRunner
+            output_limit = int(getattr(self.settings, "terraform_max_output_bytes", 4 * 1024 * 1024))
+            limits = {
+                "cpu_seconds": int(getattr(self.settings, "terraform_cpu_limit_seconds", 900)),
+                "file_size_bytes": int(getattr(self.settings, "terraform_file_limit_mb", 256)) * 1024 * 1024,
+                "nofile": int(getattr(self.settings, "terraform_nofile_limit", 256)),
+                "nproc": int(getattr(self.settings, "terraform_nproc_limit", 64)),
+            }
+            runner = KubernetesTerraformRunner(self.settings)
+            try:
+                return runner.run(
+                    binary=binary, args=args, cwd=cwd, env=env, timeout=timeout,
+                    allowed_exit_codes=allowed_exit_codes, limits=limits,
+                )
+            finally:
+                runner.close()
+        if backend != "local":
+            raise TerraformError("EXECUTION_BACKEND_INVALID", "Unsupported Terraform execution backend")
+        if getattr(self.settings, "app_env", "development") == "production":
+            raise TerraformError("EXECUTION_SANDBOX_UNAVAILABLE", "Production provisioning cannot execute Terraform in the provisioning worker process")
+        command = self._sandbox_command(binary, args)
+        output_limit = int(getattr(self.settings, "terraform_max_output_bytes", 4 * 1024 * 1024))
+        if output_limit < 64 * 1024 or output_limit > 16 * 1024 * 1024:
+            raise TerraformError("INVALID_EXECUTION_POLICY", "Terraform command output limit is outside the supported safe range")
         process = None
         try:
-            process = subprocess.Popen(
-                [binary, *args], cwd=str(cwd), env=env, text=True,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                start_new_session=(os.name == "posix"),
-            )
-            try:
-                output, _ = process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired as exc:
-                # Terraform may start provider-plugin child processes. Kill the
-                # whole job process group so timed-out plugins cannot outlive it.
-                try:
-                    if os.name == "posix":
-                        os.killpg(process.pid, signal.SIGKILL)
-                    else:
-                        process.kill()
-                except ProcessLookupError:
-                    pass
-                process.communicate()
-                raise TerraformError("TERRAFORM_TIMEOUT", "Terraform operation exceeded its configured time limit") from exc
+            # A private temporary file bounds Python memory use and is removed
+            # immediately after the process exits. It is never copied to the DB.
+            with tempfile.TemporaryFile(mode="w+b", dir=str(cwd)) as output_file:
+                process = subprocess.Popen(
+                    command, cwd=str(cwd), env=env, stdout=output_file, stderr=subprocess.STDOUT,
+                    start_new_session=(os.name == "posix"), close_fds=True,
+                )
+                deadline = time.monotonic() + max(1, int(timeout))
+                while process.poll() is None:
+                    current_size = os.fstat(output_file.fileno()).st_size
+                    if current_size > output_limit:
+                        self._kill_process_tree(process)
+                        raise TerraformError("TERRAFORM_OUTPUT_LIMIT", "Terraform command exceeded its bounded diagnostic output limit")
+                    if time.monotonic() >= deadline:
+                        self._kill_process_tree(process)
+                        raise TerraformError("TERRAFORM_TIMEOUT", "Terraform operation exceeded its configured time limit")
+                    time.sleep(0.05)
+                output_file.flush()
+                output_size = os.fstat(output_file.fileno()).st_size
+                if output_size > output_limit:
+                    raise TerraformError("TERRAFORM_OUTPUT_LIMIT", "Terraform command exceeded its bounded diagnostic output limit")
+                output_file.seek(max(0, output_size - output_limit))
+                output = output_file.read(output_limit).decode("utf-8", errors="replace")
         except TerraformError:
             raise
         except OSError as exc:
-            raise TerraformError("TERRAFORM_EXECUTION_FAILED", "Terraform could not be started") from exc
-        if process.returncode != 0:
+            raise TerraformError("TERRAFORM_EXECUTION_FAILED", "Terraform could not be started or its output could not be bounded") from exc
+        if process.returncode not in set(allowed_exit_codes):
             raise TerraformError("TERRAFORM_COMMAND_FAILED", _redact(output or "Terraform command failed"))
         return output or ""
+
+    @staticmethod
+    def _kill_process_tree(process) -> None:
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except ProcessLookupError:
+            pass
+        finally:
+            try:
+                process.wait(timeout=5)
+            except Exception:
+                pass
 
     def _environment(self, target: CloudTarget, credentials: AssumedCredentials, workdir: Path) -> dict[str, str]:
         # Do not inherit platform environment variables (DATABASE_URL, internal
@@ -919,7 +1155,7 @@ class TerraformExecutor:
         home.mkdir(mode=0o700)
         tmp.mkdir(mode=0o700)
         return {
-            "PATH": os.getenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+            "PATH": TERRAFORM_PATH,
             "HOME": str(home),
             "TMPDIR": str(tmp),
             "LANG": "C.UTF-8",
@@ -938,9 +1174,7 @@ class TerraformExecutor:
         }
 
     def _prepare(self, target: CloudTarget, stack: ProvisioningStack, credentials: AssumedCredentials) -> tuple[Path, dict[str, str]]:
-        root = Path(self.settings.terraform_work_root)
-        root.mkdir(parents=True, exist_ok=True)
-        workdir = Path(tempfile.mkdtemp(prefix=f"{stack.id}-", dir=str(root)))
+        workdir = self._new_workdir()
         template = TEMPLATES[stack.template_key]
         source = Path(__file__).parent / "templates" / template["file"]
         shutil.copyfile(source, workdir / "main.tf")
@@ -1011,7 +1245,7 @@ class TerraformExecutor:
                 raise TerraformError("EMPTY_PLAN", "The generated plan contains no new resources to create")
             return plan_bytes, summary
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            self._cleanup_workdir(workdir)
 
     def drift_scan(self, target: CloudTarget, stack: ProvisioningStack, credentials, timeout: int) -> dict[str, Any]:
         """Run a Terraform refresh-only plan. This reads provider state and does not apply or persist remote state."""
@@ -1023,39 +1257,17 @@ class TerraformExecutor:
             workdir, env = self._prepare(target, stack, credentials)
         else:
             raise TerraformError("PROVIDER_NOT_SUPPORTED", "Drift assessment is not enabled for this cloud provider")
-        binary = shutil.which(self.settings.terraform_bin)
-        if not binary:
-            shutil.rmtree(workdir, ignore_errors=True)
-            raise TerraformError("TERRAFORM_NOT_INSTALLED", "Terraform CLI is not installed in the provisioning worker")
         try:
             self._init(workdir, env, timeout)
-            command = [binary, "plan", "-refresh-only", "-detailed-exitcode", "-input=false", "-no-color", "-lock-timeout=5m", "-out=drift.tfplan"]
-            process = None
+            command_args = ["plan", "-refresh-only", "-detailed-exitcode", "-input=false", "-no-color", "-lock-timeout=5m", "-out=drift.tfplan"]
             try:
-                process = subprocess.Popen(
-                    command, cwd=str(workdir), env=env, text=True,
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    start_new_session=(os.name == "posix"),
-                )
-                try:
-                    output, _ = process.communicate(timeout=timeout)
-                except subprocess.TimeoutExpired as exc:
-                    try:
-                        if os.name == "posix":
-                            os.killpg(process.pid, signal.SIGKILL)
-                        else:
-                            process.kill()
-                    except ProcessLookupError:
-                        pass
-                    process.communicate()
+                self._run(command_args, workdir, env, timeout, allowed_exit_codes=(0, 2))
+            except TerraformError as exc:
+                if exc.code == "TERRAFORM_TIMEOUT":
                     raise TerraformError("DRIFT_SCAN_TIMEOUT", "Terraform drift assessment exceeded its configured time limit") from exc
-            except TerraformError:
+                if exc.code == "TERRAFORM_COMMAND_FAILED":
+                    raise TerraformError("DRIFT_SCAN_FAILED", str(exc)) from exc
                 raise
-            except OSError as exc:
-                raise TerraformError("TERRAFORM_EXECUTION_FAILED", "Terraform drift assessment could not be started") from exc
-            # detailed-exitcode: 0=no diff, 2=diff, 1=error. Other codes are failures.
-            if process.returncode not in {0, 2}:
-                raise TerraformError("DRIFT_SCAN_FAILED", _redact(output or "Terraform refresh-only plan failed"))
             shown = self._run(["show", "-json", "drift.tfplan"], workdir, env, timeout)
             try:
                 parsed = json.loads(shown)
@@ -1073,7 +1285,7 @@ class TerraformExecutor:
                 "read_only": True,
             }
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            self._cleanup_workdir(workdir)
 
     def _read_safe_outputs(self, workdir: Path, env: dict[str, str], stack: ProvisioningStack, timeout: int) -> dict[str, str]:
         raw = self._run(["output", "-json"], workdir, env, timeout)
@@ -1166,4 +1378,4 @@ class TerraformExecutor:
             self._verify_created_resource(target, stack, credentials, outputs)
             return {"verified": True, "outputs": outputs}
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            self._cleanup_workdir(workdir)

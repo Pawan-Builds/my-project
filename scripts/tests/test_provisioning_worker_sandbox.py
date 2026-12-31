@@ -21,6 +21,13 @@ def compose_worker() -> dict:
         "mem_limit": "2g",
         "cpus": "2.0",
         "tmpfs": ["/tmp:rw,nosuid,nodev,size=1g,mode=1777"],
+        "environment": {
+            "PROVISIONING_TERRAFORM_CPU_LIMIT_SECONDS": "900",
+            "PROVISIONING_TERRAFORM_FILE_LIMIT_MB": "256",
+            "PROVISIONING_TERRAFORM_NOFILE_LIMIT": "256",
+            "PROVISIONING_TERRAFORM_NPROC_LIMIT": "64",
+            "PROVISIONING_TERRAFORM_MAX_OUTPUT_BYTES": "4194304",
+        },
         "volumes": [
             {"type": "bind", "source": "./secrets/azure", "target": "/run/secrets/azure", "read_only": True},
             {"type": "bind", "source": "./secrets/gcp", "target": "/run/gcp", "read_only": True},
@@ -231,3 +238,11 @@ def test_runtime_worker_enforces_resource_ceilings_and_host_namespace_isolation(
     assert any("host IPC namespace" in error for error in errors)
     assert any("host UTS namespace" in error for error in errors)
     assert any("device passthrough" in error for error in errors)
+
+def test_compose_provisioning_worker_requires_explicit_bounded_terraform_process_limits():
+    service = compose_worker()
+    service["environment"]["PROVISIONING_TERRAFORM_NPROC_LIMIT"] = "1024"
+    service["environment"].pop("PROVISIONING_TERRAFORM_MAX_OUTPUT_BYTES")
+    errors = validate_compose_worker("provisioning-worker", service)
+    assert any("PROVISIONING_TERRAFORM_NPROC_LIMIT" in error for error in errors)
+    assert any("PROVISIONING_TERRAFORM_MAX_OUTPUT_BYTES" in error for error in errors)

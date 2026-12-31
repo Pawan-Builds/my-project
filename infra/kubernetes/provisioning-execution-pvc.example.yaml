@@ -1,0 +1,15 @@
+# Example only. Replace storageClassName with an RWX-capable storage class
+# (for example, EFS CSI on AWS) before applying. Do not use a shared general
+# application PVC: the execution runner mounts each workspace with subPath.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: byoc-execution-workspaces
+  namespace: byoc-execution
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: REPLACE_WITH_RWX_STORAGE_CLASS
+  resources:
+    requests:
+      storage: 100Gi

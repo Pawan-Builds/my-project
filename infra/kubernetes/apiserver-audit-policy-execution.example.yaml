@@ -1,0 +1,10 @@
+# Integrate this rule into the cluster's existing audit policy. Do not replace
+# the full cluster audit policy with this excerpt. Metadata-level audit records
+# preserve who/when/which Secret metadata without recording Secret request bodies.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["secrets"]

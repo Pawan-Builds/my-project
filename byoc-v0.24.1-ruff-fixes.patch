@@ -1,0 +1,30 @@
+diff --git a/scripts/rotate-pipeline-fernet-key.py b/scripts/rotate-pipeline-fernet-key.py
+--- a/scripts/rotate-pipeline-fernet-key.py
++++ b/scripts/rotate-pipeline-fernet-key.py
+@@ -69,7 +69,9 @@
+         fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+         with os.fdopen(fd, "wb") as handle:
+-            handle.write(new_key + b"\n"); handle.flush(); os.fsync(handle.fileno())
++            handle.write(new_key + b"\n")
++            handle.flush()
++            os.fsync(handle.fileno())
+         if input("Type ROTATE to commit: ").strip() != "ROTATE":
+             key_path.unlink(missing_ok=True)
+diff --git a/scripts/run-provisioning-worker-azure-cli.py b/scripts/run-provisioning-worker-azure-cli.py
+--- a/scripts/run-provisioning-worker-azure-cli.py
++++ b/scripts/run-provisioning-worker-azure-cli.py
+@@ -9,7 +9,6 @@
+ import os
+ from pathlib import Path
+-import re
+ import shutil
+ import subprocess
+diff --git a/scripts/validate-env-v015.py b/scripts/validate-env-v015.py
+--- a/scripts/validate-env-v015.py
++++ b/scripts/validate-env-v015.py
+@@ -6,7 +6,6 @@
+ import argparse
+ import re
+-import sys
+
+ ROOT = Path(__file__).resolve().parents[1]

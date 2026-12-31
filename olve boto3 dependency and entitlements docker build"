@@ -1,0 +1,41 @@
+[1mdiff --git a/.github/workflows/architecture-advisor-service.yml b/.github/workflows/architecture-advisor-service.yml[m
+[1mindex 0a9da40..526b020 100644[m
+[1m--- a/.github/workflows/architecture-advisor-service.yml[m
+[1m+++ b/.github/workflows/architecture-advisor-service.yml[m
+[36m@@ -1,10 +1,10 @@[m
+ name: architecture-advisor-service[m
+ on:[m
+   pull_request:[m
+[31m-    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", ".github/workflows/architecture-advisor-service.yml"][m
+[32m+[m[32m    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", "scripts/export-aws-cost-explorer.py", ".github/workflows/architecture-advisor-service.yml"][m
+   push:[m
+     branches: [main][m
+[31m-    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", ".github/workflows/architecture-advisor-service.yml"][m
+[32m+[m[32m    paths: ["services/architecture-advisor-service/**", "packages/platform-common/**", "scripts/export-aws-cost-explorer.py", ".github/workflows/architecture-advisor-service.yml"][m
+ permissions:[m
+   contents: read[m
+   packages: write[m
+[1mdiff --git a/.github/workflows/entitlements-service.yml b/.github/workflows/entitlements-service.yml[m
+[1mindex aeaa831..2aa449b 100644[m
+[1m--- a/.github/workflows/entitlements-service.yml[m
+[1m+++ b/.github/workflows/entitlements-service.yml[m
+[36m@@ -55,7 +55,8 @@[m [mjobs:[m
+           password: ${{ secrets.GITHUB_TOKEN }}[m
+       - uses: docker/build-push-action@v6[m
+         with:[m
+[31m-          context: ./services/entitlements-service[m
+[32m+[m[32m          context: .[m
+[32m+[m[32m          file: services/entitlements-service/Dockerfile[m
+           push: true[m
+           tags: |[m
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/entitlements-service:latest[m
+[1mdiff --git a/services/architecture-advisor-service/requirements-dev.txt b/services/architecture-advisor-service/requirements-dev.txt[m
+[1mindex 75f2fd2..8120f3e 100644[m
+[1m--- a/services/architecture-advisor-service/requirements-dev.txt[m
+[1m+++ b/services/architecture-advisor-service/requirements-dev.txt[m
+[36m@@ -2,3 +2,5 @@[m
+ pytest==9.0.2[m
+ httpx==0.28.1[m
+ ruff==0.14.10[m
+[32m+[m[32m# AWS SDK used by tests for the standalone Cost Explorer exporter.[m
+[32m+[m[32mboto3>=1.35,<2[m

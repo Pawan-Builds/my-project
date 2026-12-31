@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only BYOC staging/customer acceptance probe (v0.23.0).
+"""Read-only BYOC staging/customer acceptance probe (v0.25.0).
 
 This tool never creates, updates, deletes, provisions, deploys, or charges anything.
 It checks service health, public routes, API contracts, and (when supplied) one
@@ -17,9 +17,10 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-USER_AGENT = "BYOC-Customer-Acceptance/0.23.0"
+USER_AGENT = "BYOC-Customer-Acceptance/0.25.0"
 
 SERVICE_DEFAULTS: dict[str, str] = {
     "catalog": "http://127.0.0.1:8001",
@@ -104,18 +105,8 @@ EXPECTED_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
 
 # Customer-specific checks split into core account/workspace views and optional
 # feature surfaces. A Free plan may correctly receive 402/403 on paid surfaces.
-CORE_CUSTOMER_GETS: tuple[tuple[str, str], ...] = (
-    ("organizations", "/v1/me"),
-    ("organizations", "/v1/organizations"),
-    ("organizations", "/v1/me/workspace"),
-    ("organizations", "/v1/organizations/{org_id}/membership"),
-    ("organizations", "/v1/organizations/{org_id}/projects"),
-    ("entitlements", "/v1/organizations/{org_id}/usage"),
-    ("entitlements", "/v1/organizations/{org_id}/billing"),
-)
-
 FEATURE_CUSTOMER_GETS: tuple[tuple[str, str], ...] = (
-    ("advisor", "/v1/architectures"),
+    ("advisor", "/v1/architectures?org_id={org_id}"),
     ("github", "/v1/organizations/{org_id}/github/installations"),
     ("github", "/v1/organizations/{org_id}/github/repositories"),
     ("pipelines", "/v1/organizations/{org_id}/pipelines/configs"),
@@ -132,6 +123,133 @@ FEATURE_CUSTOMER_GETS: tuple[tuple[str, str], ...] = (
     ("provisioning", "/v1/organizations/{org_id}/provisioning/audit/integrity"),
 )
 
+# Browser CORS probes use real read-only routes. Authorization is included on
+# authenticated APIs to exercise the preflight path used by the dashboard.
+CORS_PROBES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "catalog": ("/v1/catalog", "GET", ("content-type",)),
+    "advisor": ("/v1/recommendations", "POST", ("authorization", "content-type")),
+    "entitlements": (
+        "/v1/organizations/org_cors_probe/billing/checkout",
+        "POST",
+        ("authorization", "content-type"),
+    ),
+    "organizations": ("/v1/organizations", "POST", ("authorization", "content-type")),
+    "github": (
+        "/v1/organizations/org_cors_probe/github/install-url",
+        "POST",
+        ("authorization", "content-type"),
+    ),
+    "pipelines": (
+        "/v1/organizations/org_cors_probe/registries",
+        "POST",
+        ("authorization", "content-type"),
+    ),
+    "deployments": (
+        "/v1/organizations/org_cors_probe/deployment-targets",
+        "POST",
+        ("authorization", "content-type"),
+    ),
+    "infrastructure": (
+        "/v1/organizations/org_cors_probe/infrastructure/connections",
+        "POST",
+        ("authorization", "content-type"),
+    ),
+    "provisioning": (
+        "/v1/organizations/org_cors_probe/provisioning/targets",
+        "POST",
+        ("authorization", "content-type"),
+    ),
+}
+
+
+def cors_preflight_errors(
+    status: int,
+    headers: dict[str, str],
+    *,
+    browser_origin: str,
+    requested_method: str,
+    requested_headers: tuple[str, ...],
+) -> list[str]:
+    """Return contract violations for an exact-origin browser CORS preflight."""
+    normalized = {key.lower(): value.strip() for key, value in headers.items()}
+    errors: list[str] = []
+    if status not in {200, 204}:
+        errors.append(f"preflight returned HTTP {status}")
+    allowed_origin = normalized.get("access-control-allow-origin")
+    if allowed_origin != browser_origin:
+        errors.append("Access-Control-Allow-Origin does not exactly match the dashboard origin")
+    allowed_methods = {
+        method.strip().upper()
+        for method in normalized.get("access-control-allow-methods", "").split(",")
+        if method.strip()
+    }
+    if requested_method.upper() not in allowed_methods:
+        errors.append(f"Access-Control-Allow-Methods does not include {requested_method.upper()}")
+    allowed_headers = {
+        header.strip().lower()
+        for header in normalized.get("access-control-allow-headers", "").split(",")
+        if header.strip()
+    }
+    missing_headers = sorted(set(requested_headers) - allowed_headers)
+    if missing_headers:
+        errors.append("Access-Control-Allow-Headers is missing: " + ", ".join(missing_headers))
+    return errors
+
+
+def workspace_payload_errors(
+    me_payload: Any,
+    organizations_payload: Any,
+    preference_payload: Any,
+    membership_payload: Any,
+    projects_payload: Any,
+    expected_organization_id: str,
+) -> list[str]:
+    """Verify that a signed-in subject still owns the selected workspace membership."""
+    errors: list[str] = []
+    subject = me_payload.get("subject") if isinstance(me_payload, dict) else None
+    if not isinstance(subject, str) or not subject.strip():
+        errors.append("authenticated profile did not return an OIDC subject")
+
+    org_items = organizations_payload.get("items") if isinstance(organizations_payload, dict) else None
+    if not isinstance(org_items, list):
+        errors.append("organization list must contain an items array")
+    elif not any(
+        isinstance(item, dict) and item.get("id") == expected_organization_id
+        for item in org_items
+    ):
+        errors.append("requested workspace is not a membership of the authenticated account")
+
+    listed_default = (
+        organizations_payload.get("default_organization_id")
+        if isinstance(organizations_payload, dict)
+        else None
+    )
+    if listed_default != expected_organization_id:
+        errors.append("organization list did not restore the expected preferred workspace")
+
+    preferred = (
+        preference_payload.get("default_organization_id")
+        if isinstance(preference_payload, dict)
+        else None
+    )
+    if preferred != expected_organization_id:
+        errors.append("workspace preference endpoint did not restore the expected workspace")
+
+    if not isinstance(membership_payload, dict):
+        errors.append("workspace membership response must be an object")
+    else:
+        if membership_payload.get("organization_id") != expected_organization_id:
+            errors.append("workspace membership belongs to a different organization")
+        if subject and membership_payload.get("subject") != subject:
+            errors.append("workspace membership subject does not match the authenticated account")
+        role = membership_payload.get("role")
+        if not isinstance(role, str) or not role.strip():
+            errors.append("workspace membership did not return a role")
+
+    if not isinstance(projects_payload, dict) or not isinstance(projects_payload.get("items"), list):
+        errors.append("workspace projects response must contain an items array")
+    return errors
+
 
 @dataclass
 class CheckResult:
@@ -144,7 +262,13 @@ class CheckResult:
 
 
 class AcceptanceRunner:
-    def __init__(self, *, timeout: float = 8.0, require_paid: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        timeout: float = 8.0,
+        require_paid: bool = False,
+        browser_origin: str | None = None,
+    ) -> None:
         self.timeout = timeout
         self.require_paid = require_paid
         self.results: list[CheckResult] = []
@@ -152,7 +276,21 @@ class AcceptanceRunner:
             name: os.getenv(SERVICE_ENV[name], default).rstrip("/")
             for name, default in SERVICE_DEFAULTS.items()
         }
-        self.dashboard_url = os.getenv("BYOC_DASHBOARD_URL", "http://127.0.0.1:3000").rstrip("/")
+        self.dashboard_url = os.getenv("BYOC_DASHBOARD_URL", "http://localhost:3000").rstrip("/")
+        configured_origin = browser_origin or os.getenv("BYOC_BROWSER_ORIGIN", "").strip()
+        if not configured_origin:
+            parsed = urlsplit(self.dashboard_url)
+            configured_origin = f"{parsed.scheme}://{parsed.netloc}"
+        parsed_origin = urlsplit(configured_origin)
+        if (
+            parsed_origin.scheme not in {"http", "https"}
+            or not parsed_origin.netloc
+            or parsed_origin.path not in {"", "/"}
+            or parsed_origin.query
+            or parsed_origin.fragment
+        ):
+            raise ValueError("Browser origin must be an exact HTTP(S) origin without a path, query or fragment")
+        self.browser_origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}"
 
     def request(self, url: str, token: str | None = None) -> tuple[int, Any, int]:
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
@@ -182,6 +320,73 @@ class AcceptanceRunner:
         else:
             body = raw.decode("utf-8", errors="replace")
         return status, body, elapsed
+
+    def preflight(
+        self,
+        url: str,
+        *,
+        origin: str,
+        requested_method: str,
+        requested_headers: tuple[str, ...],
+    ) -> tuple[int, dict[str, str], int]:
+        headers = {
+            "Origin": origin,
+            "Access-Control-Request-Method": requested_method.upper(),
+            "User-Agent": USER_AGENT,
+        }
+        if requested_headers:
+            headers["Access-Control-Request-Headers"] = ", ".join(requested_headers)
+        request = Request(url, headers=headers, method="OPTIONS")
+        started = time.monotonic()
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                status = int(response.status)
+                response_headers = {key.lower(): value for key, value in response.headers.items()}
+        except HTTPError as exc:
+            status = int(exc.code)
+            response_headers = {key.lower(): value for key, value in exc.headers.items()}
+        except (URLError, TimeoutError, OSError) as exc:
+            raise ConnectionError(type(exc).__name__) from None
+        elapsed = int((time.monotonic() - started) * 1000)
+        return status, response_headers, elapsed
+
+    def check_cors_preflight(self) -> None:
+        for service, (path, requested_method, requested_headers) in CORS_PROBES.items():
+            url = f"{self.service_urls[service]}{path}"
+            try:
+                status, headers, elapsed = self.preflight(
+                    url,
+                    origin=self.browser_origin,
+                    requested_method=requested_method,
+                    requested_headers=requested_headers,
+                )
+            except ConnectionError as exc:
+                self.results.append(
+                    CheckResult(f"{service} browser CORS", url, "FAIL", detail=f"Preflight connection failed ({exc})")
+                )
+                continue
+            errors = cors_preflight_errors(
+                status,
+                headers,
+                browser_origin=self.browser_origin,
+                requested_method=requested_method,
+                requested_headers=requested_headers,
+            )
+            if errors:
+                self.results.append(
+                    CheckResult(f"{service} browser CORS", url, "FAIL", status, "; ".join(errors), elapsed)
+                )
+            else:
+                self.results.append(
+                    CheckResult(
+                        f"{service} browser CORS",
+                        url,
+                        "PASS",
+                        status,
+                        f"Exact origin {self.browser_origin}; {requested_method} and required request headers allowed",
+                        elapsed,
+                    )
+                )
 
     def add_http_check(
         self,
@@ -308,10 +513,51 @@ class AcceptanceRunner:
             )
 
     def check_customer(self, token: str, organization_id: str) -> None:
-        for service, path_template in CORE_CUSTOMER_GETS:
-            path = path_template.replace("{org_id}", organization_id)
+        core_payloads: dict[str, Any] = {}
+        workspace_paths = {
+            "profile": ("organizations", "/v1/me"),
+            "organizations": ("organizations", "/v1/organizations"),
+            "preference": ("organizations", "/v1/me/workspace"),
+            "membership": ("organizations", f"/v1/organizations/{organization_id}/membership"),
+            "projects": ("organizations", f"/v1/organizations/{organization_id}/projects"),
+        }
+        for check_name, (service, path) in workspace_paths.items():
             url = f"{self.service_urls[service]}{path}"
-            self.add_http_check(f"customer core {service} {path}", url, token=token)
+            status, payload = self.add_http_check(
+                f"customer workspace {check_name}", url, token=token
+            )
+            if status == 200:
+                core_payloads[check_name] = payload
+
+        required_workspace_payloads = {"profile", "organizations", "preference", "membership", "projects"}
+        if required_workspace_payloads.issubset(core_payloads):
+            errors = workspace_payload_errors(
+                core_payloads["profile"],
+                core_payloads["organizations"],
+                core_payloads["preference"],
+                core_payloads["membership"],
+                core_payloads["projects"],
+                organization_id,
+            )
+            self.results.append(
+                CheckResult(
+                    "customer workspace restoration contract",
+                    f"{self.service_urls['organizations']}/v1/me/workspace",
+                    "FAIL" if errors else "PASS",
+                    200,
+                    "; ".join(errors) if errors else "OIDC subject, membership, selected workspace and projects are consistent",
+                )
+            )
+
+        for service, path in (
+            ("entitlements", f"/v1/organizations/{organization_id}/usage"),
+            ("entitlements", f"/v1/organizations/{organization_id}/billing"),
+        ):
+            self.add_http_check(
+                f"customer core {service} {path}",
+                f"{self.service_urls[service]}{path}",
+                token=token,
+            )
 
         # In a Free-plan run, 402/403 are valid outcomes for premium read surfaces.
         # With --require-paid, every listed surface must be available to the paid member.
@@ -364,7 +610,7 @@ class AcceptanceRunner:
         counts = {key: sum(1 for result in self.results if result.outcome == key) for key in ("PASS", "GATED", "FAIL")}
         mode_label = "preflight" if requested_mode == "preflight" else ("paid-customer" if self.require_paid else "customer")
         return {
-            "release": "0.23.0",
+            "release": "0.25.0",
             "mode": mode_label,
             "counts": counts,
             "passed": counts["FAIL"] == 0,
@@ -406,6 +652,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=("preflight", "customer"), default="preflight")
     parser.add_argument("--require-paid", action="store_true", help="Require premium read surfaces and active paid status")
     parser.add_argument("--timeout", type=float, default=8.0)
+    parser.add_argument("--browser-origin", help="Exact browser origin allowed by the APIs (defaults to BYOC_DASHBOARD_URL origin)")
     parser.add_argument("--skip-dashboard", action="store_true")
     parser.add_argument("--skip-openapi", action="store_true", help="Skip OpenAPI route contract checks when docs are disabled by policy")
     parser.add_argument("--json-report", help="Write a redacted JSON report to this path")
@@ -418,7 +665,12 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: --timeout must be greater than zero", file=sys.stderr)
         return 2
 
-    runner = AcceptanceRunner(timeout=args.timeout, require_paid=args.require_paid)
+    runner = AcceptanceRunner(
+        timeout=args.timeout,
+        require_paid=args.require_paid,
+        browser_origin=args.browser_origin,
+    )
+    runner.check_cors_preflight()
     runner.check_service_health_and_contracts(check_openapi=not args.skip_openapi)
     runner.check_catalog_payload()
     runner.check_pricing_catalogue()

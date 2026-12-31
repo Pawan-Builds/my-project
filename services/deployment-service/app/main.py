@@ -10,19 +10,19 @@ from contextlib import asynccontextmanager
 from datetime import timedelta, timezone
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from platform_common.auth import get_current_user
 from app.config import Settings
-from app.db import Deployment, DeploymentEvent, DeploymentTarget, DeploymentTargetEvent, PreviewEnvironment, apply_migrations, build_engine, utc_iso, utc_now
+from app.db import Deployment, DeploymentEvent, DeploymentReconciliationEvidence, DeploymentTarget, DeploymentTargetEvent, PreviewEnvironment, apply_migrations, build_engine, utc_iso, utc_now
 from app.schemas import (
     AgentEnroll, ApprovalInput, DeployResult, DeploymentCreate, HeartbeatInput,
-    PlanResult, PreviewCloseInput, RuntimeConfigValidator, TargetCreate,
+    PlanResult, PreviewCloseInput, ReconciliationResult, RuntimeConfigValidator, TargetCreate,
 )
 from app.security import (
     hash_agent_token, remote_entitlement_checker, remote_membership_checker,
@@ -142,7 +142,7 @@ def create_app(
         engine.dispose()
 
     app = FastAPI(
-        title="BYOC Deployment Service", version="0.12.0",
+        title="BYOC Deployment Service", version="0.14.0",
         description="Organization-scoped deployment orchestration, approval workflow and customer-side agent protocol.",
         lifespan=lifespan,
     )
@@ -203,14 +203,16 @@ def create_app(
             raise HTTPException(status_code=409, detail="Deployment job lease is invalid or has been superseded")
         if row.lease_expires_at is None or _as_utc(row.lease_expires_at) < now:
             raise HTTPException(status_code=409, detail="Deployment job lease has expired; request a fresh job plan")
-        expected_status = "planning" if phase == "plan" else "deploying"
+        expected_status = {"plan": "planning", "deploy": "deploying", "reconcile": "reconciling"}.get(phase)
+        if expected_status is None:
+            raise HTTPException(status_code=409, detail="Deployment job lease phase is invalid")
         if row.status != expected_status:
             raise HTTPException(status_code=409, detail="Deployment job is no longer in the expected state")
         return row
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "service": "deployment-service", "version": "0.12.0"}
+        return {"status": "ok", "service": "deployment-service", "version": "0.14.0"}
 
     @app.get("/ready")
     def ready() -> dict[str, str]:
@@ -218,9 +220,11 @@ def create_app(
         try:
             with engine.connect() as connection:
                 connection.execute(sql_text("SELECT 1"))
+            if "deployment_reconciliation_evidence" not in __import__("sqlalchemy").inspect(engine).get_table_names():
+                raise RuntimeError("Required reconciliation evidence schema is missing")
         except Exception as exc:
-            raise HTTPException(status_code=503, detail="Deployment database is not ready") from exc
-        return {"status": "ready", "service": "deployment-service", "version": "0.12.0"}
+            raise HTTPException(status_code=503, detail="Deployment database or required schema is not ready") from exc
+        return {"status": "ready", "service": "deployment-service", "version": "0.14.0"}
 
     # Customer-facing target management. Every record is organization-scoped and attributed to the authenticated subject.
     @app.post("/v1/organizations/{org_id}/deployment-targets", status_code=status.HTTP_201_CREATED)
@@ -524,6 +528,11 @@ def create_app(
         ).order_by(DeploymentEvent.created_at.asc())).all()
         result = deployment_payload(row, include_output=True)
         result["events"] = [event_payload(item) for item in events]
+        evidence = db.scalars(select(DeploymentReconciliationEvidence).where(
+            DeploymentReconciliationEvidence.organization_id == org_id,
+            DeploymentReconciliationEvidence.deployment_id == deployment_id,
+        ).order_by(DeploymentReconciliationEvidence.created_at.asc())).all()
+        result["reconciliation_evidence"] = [reconciliation_payload(item) for item in evidence]
         return result
 
     @app.post("/v1/organizations/{org_id}/deployments/{deployment_id}/approve")
@@ -560,6 +569,16 @@ def create_app(
             raise HTTPException(status_code=404, detail="Deployment not found")
         if row.status not in {"failed", "needs_reconciliation"}:
             raise HTTPException(status_code=409, detail="Only failed or reconciliation-required deployments can be replanned")
+        if row.status == "needs_reconciliation":
+            latest_evidence = db.scalar(select(DeploymentReconciliationEvidence).where(
+                DeploymentReconciliationEvidence.deployment_id == row.id,
+                DeploymentReconciliationEvidence.organization_id == org_id,
+            ).order_by(DeploymentReconciliationEvidence.created_at.desc()).limit(1))
+            if latest_evidence is None or latest_evidence.runtime_state != "absent":
+                raise HTTPException(
+                    status_code=409,
+                    detail="A target-side reconciliation must verify that the deployment is absent before a new plan can be queued",
+                )
         row.status = "planning_queued"
         row.plan_hash = None
         row.plan_summary_json = None
@@ -573,6 +592,34 @@ def create_app(
         row.completed_at = None
         row.updated_at = utc_now()
         _event(db, row, "deployment_replanned", "user", "Deployment reset for a fresh plan; previous approval cleared", actor_sub=user["sub"])
+        db.commit()
+        db.refresh(row)
+        return deployment_payload(row)
+
+    @app.post("/v1/organizations/{org_id}/deployments/{deployment_id}/reconcile", status_code=status.HTTP_202_ACCEPTED)
+    def request_reconciliation(
+        org_id: str, deployment_id: str,
+        user: dict = Depends(get_current_user), db: Session = Depends(get_session),
+    ) -> dict[str, Any]:
+        role = require_access(org_id, user, mutate=True)
+        if role not in {"owner", "admin"}:
+            raise HTTPException(status_code=403, detail="Only an organization owner or admin can request runtime reconciliation")
+        row = db.get(Deployment, deployment_id)
+        if row is None or row.organization_id != org_id:
+            raise HTTPException(status_code=404, detail="Deployment not found")
+        if row.status != "needs_reconciliation":
+            raise HTTPException(status_code=409, detail="Only deployments awaiting reconciliation can be inspected")
+        if row.lease_expires_at is not None and _as_utc(row.lease_expires_at) > utc_now():
+            raise HTTPException(status_code=409, detail="A reconciliation lease is already active")
+        latest = db.scalar(select(DeploymentReconciliationEvidence).where(
+            DeploymentReconciliationEvidence.deployment_id == row.id,
+            DeploymentReconciliationEvidence.organization_id == org_id,
+        ).order_by(DeploymentReconciliationEvidence.created_at.desc()).limit(1))
+        row.attempts = max(row.attempts, latest.attempt if latest else 0) + 1
+        row.updated_at = utc_now()
+        _event(db, row, "reconciliation_requested", "user",
+               "Organization owner requested another read-only runtime inspection",
+               actor_sub=user["sub"], details={"previous_evidence_id": latest.id if latest else None})
         db.commit()
         db.refresh(row)
         return deployment_payload(row)
@@ -634,6 +681,16 @@ def create_app(
             raise HTTPException(status_code=404, detail="Deployment not found")
         if row.status not in {"planning_queued", "awaiting_approval", "deployment_queued", "failed", "needs_reconciliation"}:
             raise HTTPException(status_code=409, detail="An executing or completed deployment cannot be cancelled through this endpoint")
+        if row.status == "needs_reconciliation":
+            latest_evidence = db.scalar(select(DeploymentReconciliationEvidence).where(
+                DeploymentReconciliationEvidence.deployment_id == row.id,
+                DeploymentReconciliationEvidence.organization_id == org_id,
+            ).order_by(DeploymentReconciliationEvidence.created_at.desc()).limit(1))
+            if latest_evidence is None or latest_evidence.runtime_state != "absent":
+                raise HTTPException(
+                    status_code=409,
+                    detail="A deployment with an uncertain target state cannot be cancelled until reconciliation proves it is absent",
+                )
         row.status = "cancelled"
         row.lease_token_hash = None
         row.lease_expires_at = None
@@ -699,10 +756,13 @@ def create_app(
         entitlement(target.organization_id)
         now = utc_now()
         # Expired deploy leases are not replayed: an interrupted apply may have changed the target.
-        stale_deploys = db.scalars(select(Deployment).where(
+        stale_statement = select(Deployment).where(
             Deployment.target_id == target.id, Deployment.status == "deploying",
             Deployment.lease_expires_at < now,
-        )).all()
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            stale_statement = stale_statement.with_for_update(skip_locked=True)
+        stale_deploys = db.scalars(stale_statement).all()
         for stale in stale_deploys:
             stale.status = "needs_reconciliation"
             stale.lease_token_hash = None
@@ -711,6 +771,22 @@ def create_app(
             stale.last_error = "Agent lease expired during deployment; target state must be reconciled before retry."
             stale.updated_at = now
             _event(db, stale, "lease_expired", "agent", "Deployment lease expired during apply; automatic replay blocked")
+
+        stale_reconcile_stmt = select(Deployment).where(
+            Deployment.target_id == target.id, Deployment.status == "reconciling",
+            Deployment.lease_expires_at < now,
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            stale_reconcile_stmt = stale_reconcile_stmt.with_for_update(skip_locked=True)
+        for stale in db.scalars(stale_reconcile_stmt).all():
+            stale.status = "needs_reconciliation"
+            stale.lease_token_hash = None
+            stale.lease_expires_at = None
+            stale.lease_phase = None
+            stale.last_error = "Read-only reconciliation lease expired without evidence; another inspection is safe."
+            stale.updated_at = now
+            _event(db, stale, "reconciliation_lease_expired", "agent",
+                   "Read-only reconciliation lease expired; inspection was requeued without replaying the apply")
 
         # Preview cleanup is a separate idempotent agent phase and is prioritized
         # so expired resources are not left running behind normal release traffic.
@@ -755,6 +831,43 @@ def create_app(
                     "runtime_config": deployment.runtime_config_json, "preview_key": preview_job.preview_key,
                     "pull_request_number": preview_job.pull_request_number,
                 }, "server_time": utc_iso(now)}
+
+        # A possibly interrupted apply is never replayed. It is handed back to the
+        # same customer-side agent for a read-only target inspection under a fresh lease.
+        db.flush()
+        prior_evidence_for_attempt = exists(select(DeploymentReconciliationEvidence.id).where(
+            DeploymentReconciliationEvidence.deployment_id == Deployment.id,
+            DeploymentReconciliationEvidence.attempt == Deployment.attempts,
+        ))
+        reconcile_stmt = select(Deployment).where(
+            Deployment.target_id == target.id,
+            Deployment.status == "needs_reconciliation",
+            or_(Deployment.lease_expires_at.is_(None), Deployment.lease_expires_at < now),
+            ~prior_evidence_for_attempt,
+        ).order_by(Deployment.updated_at.asc()).limit(1)
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            reconcile_stmt = reconcile_stmt.with_for_update(skip_locked=True)
+        reconcile_job = db.scalar(reconcile_stmt)
+        if reconcile_job is not None:
+            lease_token = "byoc_lease_" + secrets.token_urlsafe(36)
+            reconcile_job.status = "reconciling"
+            reconcile_job.lease_phase = "reconcile"
+            reconcile_job.lease_token_hash = hash_agent_token(lease_token, configured.agent_token_pepper)
+            reconcile_job.lease_expires_at = now + timedelta(seconds=configured.agent_lease_seconds)
+            reconcile_job.attempts += 1
+            reconcile_job.updated_at = now
+            _event(db, reconcile_job, "reconciliation_claimed", "agent", "Agent claimed read-only runtime reconciliation", details={
+                "agent_id": target.agent_id, "attempt": reconcile_job.attempts,
+                "desired_image_digest": reconcile_job.image_digest,
+            })
+            db.commit()
+            return {"job": {
+                "id": reconcile_job.id, "phase": "reconcile", "lease_token": lease_token,
+                "lease_expires_at": utc_iso(reconcile_job.lease_expires_at),
+                "runtime_type": reconcile_job.runtime_type, "application_name": reconcile_job.application_name,
+                "image_ref": reconcile_job.immutable_image_ref, "image_digest": reconcile_job.image_digest,
+                "runtime_config": reconcile_job.runtime_config_json,
+            }, "server_time": utc_iso(now)}
 
         statement = select(Deployment).where(
             Deployment.target_id == target.id,
@@ -806,7 +919,7 @@ def create_app(
         if row is None or row.target_id != target.id:
             raise HTTPException(status_code=404, detail="Deployment job not found")
         phase = row.lease_phase or ""
-        if phase not in {"plan", "deploy"}:
+        if phase not in {"plan", "deploy", "reconcile"}:
             raise HTTPException(status_code=409, detail="Deployment job has no active lease")
         active_lease(db, target, deployment_id, x_deployment_lease, phase)
         row.lease_expires_at = utc_now() + timedelta(seconds=configured.agent_lease_seconds)
@@ -895,18 +1008,94 @@ def create_app(
                 preview.last_error = None
             _event(db, job, "deployment_succeeded", "agent", "Deployment completed and runtime health checks passed", details=payload.summary)
         else:
-            job.status = "failed"
+            # A failed apply can still have partially changed customer resources.
+            # It must be inspected before a new plan/apply can be queued.
+            job.status = "needs_reconciliation"
             job.last_error = _safe_text(payload.failure_code or "deployment_failed", 200)
-            job.completed_at = utc_now()
+            job.completed_at = None
             if preview is not None:
                 preview.status = "cleanup_queued"
                 preview.cleanup_requested_at = utc_now()
                 preview.updated_at = utc_now()
                 preview.last_error = job.last_error
-            _event(db, job, "deployment_failed", "agent", "Deployment failed; inspect target state before retry", details={"failure_code": job.last_error, "output": output[-4000:]})
+            _event(db, job, "deployment_apply_failed_reconciliation_required", "agent",
+                   "Deployment apply failed; a read-only target reconciliation is required before retry",
+                   details={"failure_code": job.last_error, "output": output[-4000:]})
         db.commit()
         db.refresh(job)
         return deployment_payload(job)
+
+    @app.post("/v1/agent/jobs/{deployment_id}/reconcile")
+    def agent_submit_reconciliation(
+        deployment_id: str, payload: ReconciliationResult,
+        x_deployment_lease: str = Header(default=""),
+        target: DeploymentTarget = Depends(agent_target), db: Session = Depends(get_session),
+    ) -> dict[str, Any]:
+        if not x_deployment_lease:
+            raise HTTPException(status_code=401, detail="Deployment lease is required")
+        job = active_lease(db, target, deployment_id, x_deployment_lease, "reconcile")
+        now = utc_now()
+        summary = payload.summary if isinstance(payload.summary, dict) else {}
+        if len(json.dumps(summary, default=str)) > 8000:
+            raise HTTPException(status_code=422, detail="Reconciliation evidence exceeds the allowed size")
+        observed_ref = payload.observed_image_ref.strip() if payload.observed_image_ref else None
+        observed_digest = payload.observed_image_digest
+        # Completion is accepted only when the agent observes the exact immutable
+        # image requested by the approved deployment. An agent-supplied state label
+        # alone can never turn an interrupted apply into a success.
+        converged = (
+            payload.runtime_state == "healthy"
+            and observed_ref == job.immutable_image_ref
+            and observed_digest == job.image_digest
+        )
+        effective_state = "healthy" if converged else payload.runtime_state
+        report_body = {
+            "deployment_id": job.id, "target_id": target.id,
+            "agent_id": target.agent_id, "agent_version": target.agent_version,
+            "attempt": job.attempts, "runtime_state": effective_state,
+            "observed_image_ref": observed_ref, "observed_image_digest": observed_digest,
+            "desired_image_digest": job.image_digest, "summary": summary,
+        }
+        report_hash = _canonical_hash(report_body)
+        evidence = DeploymentReconciliationEvidence(
+            id=f"drec_{uuid.uuid4().hex}", organization_id=job.organization_id,
+            deployment_id=job.id, target_id=target.id,
+            agent_id=target.agent_id or "unknown", agent_version=target.agent_version,
+            attempt=job.attempts,
+            runtime_state=(effective_state if converged else (
+                "degraded" if payload.runtime_state == "healthy" else payload.runtime_state
+            )),
+            observed_image_ref=observed_ref, observed_image_digest=observed_digest,
+            desired_image_digest=job.image_digest, summary_json=summary,
+            report_hash=report_hash, created_at=now,
+        )
+        db.add(evidence)
+        job.lease_token_hash = None
+        job.lease_expires_at = None
+        job.lease_phase = None
+        job.updated_at = now
+        if converged:
+            job.status = "succeeded"
+            job.completed_at = now
+            job.last_error = None
+            _event(db, job, "reconciliation_converged", "agent",
+                   "Read-only reconciliation verified the exact desired image is healthy",
+                   details={"evidence_id": evidence.id, "report_hash": report_hash,
+                            "observed_image_digest": observed_digest})
+        else:
+            job.status = "needs_reconciliation"
+            job.last_error = "Runtime state is not proven to match the approved immutable deployment. Automatic retry remains blocked."
+            _event(db, job, "reconciliation_incomplete", "agent",
+                   "Runtime reconciliation did not prove exact desired-state convergence; retry remains blocked",
+                   details={"evidence_id": evidence.id, "report_hash": report_hash,
+                            "runtime_state": evidence.runtime_state,
+                            "observed_image_digest": observed_digest})
+        target.last_seen_at = now
+        target.status = "connected"
+        target.updated_at = now
+        db.commit()
+        db.refresh(job)
+        return {"deployment": deployment_payload(job), "reconciliation": reconciliation_payload(evidence)}
 
     @app.get("/v1/organizations/{org_id}/previews")
     def list_previews(
@@ -1012,6 +1201,53 @@ def create_app(
         db.refresh(row)
         return preview_payload(row)
 
+    @app.get("/internal/metrics")
+    def operational_metrics(x_internal_service_key: str = Header(default=""), db: Session = Depends(get_session)):
+        supplied = x_internal_service_key.encode("utf-8")
+        expected = configured.internal_service_key.encode("utf-8")
+        if not expected or not hmac.compare_digest(supplied, expected):
+            raise HTTPException(status_code=401, detail="Internal service authentication is required")
+        from sqlalchemy import func
+        deployment_counts = dict(db.execute(
+            select(Deployment.status, func.count()).group_by(Deployment.status)
+        ).all())
+        target_counts = dict(db.execute(
+            select(DeploymentTarget.status, func.count()).group_by(DeploymentTarget.status)
+        ).all())
+        preview_counts = dict(db.execute(
+            select(PreviewEnvironment.status, func.count()).group_by(PreviewEnvironment.status)
+        ).all())
+        now = utc_now()
+        oldest_queued = db.scalar(select(func.min(Deployment.created_at)).where(
+            Deployment.status.in_(["planning_queued", "deployment_queued", "needs_reconciliation"])
+        ))
+        connected_agents = db.scalar(select(func.count()).select_from(DeploymentTarget).where(
+            DeploymentTarget.status == "connected",
+            DeploymentTarget.last_seen_at >= now - timedelta(minutes=2),
+        )) or 0
+        lines = [
+            "# HELP byoc_deployments Number of deployment records by current state.",
+            "# TYPE byoc_deployments gauge",
+        ]
+        for state in sorted(set(deployment_counts) | {"planning_queued", "awaiting_approval", "deployment_queued", "planning", "deploying", "reconciling", "needs_reconciliation", "succeeded", "failed", "cancelled"}):
+            lines.append(f'byoc_deployments{{state="{state}"}} {int(deployment_counts.get(state, 0))}')
+        lines.extend(["# HELP byoc_targets Number of deployment targets by current state.", "# TYPE byoc_targets gauge"])
+        for state in sorted(set(target_counts) | {"connected", "offline", "pending_enrollment", "revoked"}):
+            lines.append(f'byoc_targets{{state="{state}"}} {int(target_counts.get(state, 0))}')
+        lines.extend(["# HELP byoc_previews Number of preview environments by current state.", "# TYPE byoc_previews gauge"])
+        for state in sorted(set(preview_counts) | {"pending", "active", "cleanup_queued", "cleaning", "cleaned", "cleanup_failed"}):
+            lines.append(f'byoc_previews{{state="{state}"}} {int(preview_counts.get(state, 0))}')
+        age = max(0, int((now - _as_utc(oldest_queued)).total_seconds())) if oldest_queued else 0
+        lines.extend([
+            "# HELP byoc_connected_agents Agents with a heartbeat in the last 2 minutes.",
+            "# TYPE byoc_connected_agents gauge",
+            f"byoc_connected_agents {int(connected_agents)}",
+            "# HELP byoc_oldest_queued_operation_age_seconds Age of the oldest queued or reconciliation-required deployment.",
+            "# TYPE byoc_oldest_queued_operation_age_seconds gauge",
+            f"byoc_oldest_queued_operation_age_seconds {age}",
+        ])
+        return Response("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
+
     @app.exception_handler(IntegrityError)
     async def integrity_error_handler(_request, exc: IntegrityError):
         return __import__("fastapi").responses.JSONResponse(status_code=409, content={"detail": "A conflicting deployment record already exists"})
@@ -1061,6 +1297,19 @@ def deployment_payload(row: Deployment, *, include_output: bool = False) -> dict
     if include_output:
         payload["plan_output"] = row.plan_output
     return payload
+
+
+def reconciliation_payload(row: DeploymentReconciliationEvidence) -> dict[str, Any]:
+    return {
+        "id": row.id, "deployment_id": row.deployment_id, "target_id": row.target_id,
+        "agent_id": row.agent_id, "agent_version": row.agent_version,
+        "attempt": row.attempt, "runtime_state": row.runtime_state,
+        "observed_image_ref": row.observed_image_ref,
+        "observed_image_digest": row.observed_image_digest,
+        "desired_image_digest": row.desired_image_digest,
+        "summary": row.summary_json, "report_hash": row.report_hash,
+        "created_at": utc_iso(row.created_at),
+    }
 
 
 def preview_payload(row: PreviewEnvironment) -> dict[str, Any]:

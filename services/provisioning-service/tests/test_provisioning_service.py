@@ -232,12 +232,17 @@ def test_terraform_environment_does_not_inherit_platform_secrets(tmp_path, monke
     assert "DATABASE_URL" not in env
     assert "PROVISIONING_PLAN_ENCRYPTION_KEY" not in env
     assert "AWS_PROFILE" not in env
+    assert env["PATH"] == "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     assert (tmp_path / "isolated" / ".home").is_dir()
     assert (tmp_path / "isolated" / ".tmp").is_dir()
 
 
 class FakeStateBucketClient:
-    def __init__(self, *, versioning="Enabled", public_access=None, region="ap-south-1", encrypted=True):
+    def __init__(
+        self, *, versioning="Enabled", public_access=None, region="ap-south-1",
+        encrypted=True, ownership="BucketOwnerEnforced", public_policy=False,
+        tls_policy=True,
+    ):
         self.versioning = versioning
         self.public_access = public_access or {
             "BlockPublicAcls": True, "IgnorePublicAcls": True,
@@ -245,25 +250,63 @@ class FakeStateBucketClient:
         }
         self.region = region
         self.encrypted = encrypted
+        self.ownership = ownership
+        self.public_policy = public_policy
+        self.tls_policy = tls_policy
+        self.expected_owner = "123456789012"
+        self.calls = []
+
+    def _record(self, operation, kwargs):
+        self.calls.append((operation, kwargs))
+        assert kwargs.get("ExpectedBucketOwner") == self.expected_owner
 
     def head_bucket(self, **kwargs):
+        self._record("head_bucket", kwargs)
         return {}
 
     def get_bucket_location(self, **kwargs):
+        self._record("get_bucket_location", kwargs)
         return {"LocationConstraint": self.region}
 
     def get_bucket_versioning(self, **kwargs):
+        self._record("get_bucket_versioning", kwargs)
         return {"Status": self.versioning}
 
     def get_public_access_block(self, **kwargs):
+        self._record("get_public_access_block", kwargs)
         return {"PublicAccessBlockConfiguration": self.public_access}
 
+    def get_bucket_ownership_controls(self, **kwargs):
+        self._record("get_bucket_ownership_controls", kwargs)
+        return {"OwnershipControls": {"Rules": [{"ObjectOwnership": self.ownership}]}}
+
     def get_bucket_encryption(self, **kwargs):
+        self._record("get_bucket_encryption", kwargs)
         if not self.encrypted:
             return {"ServerSideEncryptionConfiguration": {"Rules": []}}
         return {"ServerSideEncryptionConfiguration": {"Rules": [
             {"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
         ]}}
+
+    def get_bucket_policy_status(self, **kwargs):
+        self._record("get_bucket_policy_status", kwargs)
+        return {"PolicyStatus": {"IsPublic": self.public_policy}}
+
+    def get_bucket_policy(self, **kwargs):
+        self._record("get_bucket_policy", kwargs)
+        import json
+        resources = [
+            "arn:aws:s3:::customer-state-bucket",
+            "arn:aws:s3:::customer-state-bucket/*",
+        ]
+        statement = {
+            "Effect": "Deny", "Principal": "*", "Action": "s3:*",
+            "Resource": resources,
+            "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+        }
+        if not self.tls_policy:
+            statement["Condition"] = {"Bool": {"aws:SecureTransport": "true"}}
+        return {"Policy": json.dumps({"Version": "2012-10-17", "Statement": [statement]})}
 
 
 class FakeAwsSession:
@@ -276,8 +319,19 @@ class FakeAwsSession:
 
 
 def test_state_backend_preflight_requires_private_versioned_encrypted_bucket():
-    target = type("Target", (), {"state_bucket": "customer-state-bucket", "region": "ap-south-1"})()
-    AwsRoleProvider._verify_state_backend(FakeAwsSession(FakeStateBucketClient()), target)
+    target = type("Target", (), {
+        "state_bucket": "customer-state-bucket", "region": "ap-south-1",
+        "account_id": "123456789012",
+        "role_arn": "arn:aws:iam::123456789012:role/ByocProvisioning",
+    })()
+    client = FakeStateBucketClient()
+    checks = AwsRoleProvider._verify_state_backend(FakeAwsSession(client), target)
+    assert checks == [
+        "bucket_owner", "bucket_region", "versioning", "block_public_access",
+        "bucket_owner_enforced", "default_encryption", "non_public_bucket_policy",
+        "deny_insecure_transport",
+    ]
+    assert len(client.calls) == 8
 
     try:
         AwsRoleProvider._verify_state_backend(FakeAwsSession(FakeStateBucketClient(versioning="Suspended")), target)
@@ -290,6 +344,20 @@ def test_state_backend_preflight_requires_private_versioned_encrypted_bucket():
         assert False, "unencrypted state bucket must be rejected"
     except TerraformError as exc:
         assert exc.code == "STATE_BUCKET_ENCRYPTION_REQUIRED"
+
+
+    failing_cases = [
+        (FakeStateBucketClient(ownership="BucketOwnerPreferred"), "STATE_BUCKET_OWNERSHIP_REQUIRED"),
+        (FakeStateBucketClient(public_policy=True), "STATE_BUCKET_PUBLIC_POLICY"),
+        (FakeStateBucketClient(tls_policy=False), "STATE_BUCKET_TLS_REQUIRED"),
+        (FakeStateBucketClient(region="us-west-2"), "STATE_BUCKET_REGION_MISMATCH"),
+    ]
+    for fake_client, expected_code in failing_cases:
+        try:
+            AwsRoleProvider._verify_state_backend(FakeAwsSession(fake_client), target)
+            assert False, f"unsafe state backend must be rejected: {expected_code}"
+        except TerraformError as exc:
+            assert exc.code == expected_code
 
 
 

@@ -147,6 +147,7 @@ def test_drift_scan_and_manual_remediation_proposal_full_cycle_is_tenant_scoped(
         )
         assert scan.status_code == 202, scan.text
         assessment_id = scan.json()["assessment"]["id"]
+        assert scan.json()["assessment"]["job_id"] == scan.json()["job"]["id"]
         replay = client.post(
             "/v1/organizations/org-governance/governance/drift-scans",
             headers={"Idempotency-Key": "gov-scan-000001"}, json={"stack_id": stack["id"]},
@@ -240,7 +241,6 @@ def test_terraform_drift_scan_uses_refresh_only_and_never_applies(tmp_path, monk
     credentials = SimpleNamespace(access_key="fake", secret_key="fake", session_token="fake")
     settings = SimpleNamespace(terraform_bin="terraform", terraform_work_root=str(tmp_path))
     executor = TerraformExecutor(settings)
-    monkeypatch.setattr("app.executor.shutil.which", lambda _name: "/usr/bin/terraform")
     monkeypatch.setattr(executor, "_init", lambda *args, **kwargs: None)
     terraform_json = {
         "terraform_version": "1.10.5", "format_version": "1.2",
@@ -249,25 +249,89 @@ def test_terraform_drift_scan_uses_refresh_only_and_never_applies(tmp_path, monk
             "change": {"actions": ["update"], "before": {"secret": "never-store-this"}, "after": {"secret": "also-never-store"}},
         }],
     }
-    monkeypatch.setattr(executor, "_run", lambda args, *rest: json.dumps(terraform_json) if args[:2] == ["show", "-json"] else "")
-    process_calls = []
+    command_calls = []
+    # The shared bounded runner allows Terraform's documented detailed exit code 2.
+    def fake_run(args, *rest, **kwargs):
+        command_calls.append((list(args), dict(kwargs)))
+        return json.dumps(terraform_json) if args[:2] == ["show", "-json"] else ""
 
-    class FakeProcess:
-        returncode = 2
-        def communicate(self, timeout=None):
-            return ("Terraform has detected drift", None)
-
-    def fake_popen(command, **kwargs):
-        process_calls.append(command)
-        return FakeProcess()
-
-    monkeypatch.setattr("app.executor.subprocess.Popen", fake_popen)
+    monkeypatch.setattr(executor, "_run", fake_run)
     result = executor.drift_scan(target, stack, credentials, 30)
     assert result["status"] == "drift_detected"
     assert result["drift_count"] == 1
     assert result["read_only"] is True
     assert "never-store-this" not in json.dumps(result)
     assert "also-never-store" not in json.dumps(result)
-    assert "-refresh-only" in process_calls[0]
-    assert "-detailed-exitcode" in process_calls[0]
-    assert not any(item == "apply" for item in process_calls[0])
+    assert any("-refresh-only" in args and "-detailed-exitcode" in args for args, _kwargs in command_calls)
+    assert all("apply" not in args for args, _kwargs in command_calls)
+    assert any(kwargs.get("allowed_exit_codes") == (0, 2) for _args, kwargs in command_calls)
+
+
+def test_active_stack_job_rejects_drift_scan_without_orphan_assessment(tmp_path):
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from app.db import DriftAssessment, ProvisioningJob, utc_now
+
+    client, settings, cipher, db_url = _client(tmp_path)
+    with client:
+        target_response = client.post(
+            "/v1/organizations/org-governance/provisioning/targets",
+            headers={"Idempotency-Key": "gov-target-active-lane"},
+            json={
+                "name": "Governance active-lane target", "provider": "aws",
+                "account_id": "123456789012", "region": "ap-south-1",
+                "role_arn": "arn:aws:iam::123456789012:role/ByocProvisioning",
+                "state_bucket": "customer-state-bucket-12345", "state_key_prefix": "byoc/state",
+            },
+        )
+        assert target_response.status_code == 201, target_response.text
+        target = target_response.json()
+        verified = client.post(
+            f"/v1/organizations/org-governance/provisioning/targets/{target['id']}/verify",
+            headers={"Idempotency-Key": "gov-verify-active-lane"}, json={},
+        )
+        assert verified.status_code == 202, verified.text
+        assert run_once(settings, role_provider=FakeRoleProvider(), cipher=cipher, database_url=db_url)
+        stack_response = client.post(
+            "/v1/organizations/org-governance/provisioning/stacks",
+            headers={"Idempotency-Key": "gov-stack-active-lane"},
+            json={
+                "target_id": target["id"], "name": "Governance active-lane stack",
+                "template_key": "private_s3_bucket", "inputs": {"bucket_name": "byoc-governance-active-lane"},
+            },
+        )
+        assert stack_response.status_code == 201, stack_response.text
+        stack = stack_response.json()
+        engine = build_engine(db_url)
+        now = utc_now()
+        with Session(engine) as db:
+            row = db.get(ProvisioningStack, stack["id"])
+            row.status = "deployed"
+            db.add(ProvisioningJob(
+                id="pjob-governance-active-lane", organization_id="org-governance",
+                kind="plan", target_id=target["id"], stack_id=stack["id"], plan_id=None,
+                idempotency_key="gov-active-plan-0001", request_fingerprint="f" * 64,
+                status="queued", attempts=0, created_by_sub="governance-user",
+                created_at=now, context_json={},
+            ))
+            db.commit()
+
+        conflict = client.post(
+            "/v1/organizations/org-governance/governance/drift-scans",
+            headers={"Idempotency-Key": "gov-drift-active-lane"},
+            json={"stack_id": stack["id"]},
+        )
+        assert conflict.status_code == 409, conflict.text
+        with Session(engine) as db:
+            assessment = db.scalar(select(DriftAssessment).where(
+                DriftAssessment.organization_id == "org-governance",
+                DriftAssessment.stack_id == stack["id"],
+            ))
+            assert assessment is None
+            active = db.scalar(select(ProvisioningJob).where(
+                ProvisioningJob.stack_id == stack["id"],
+                ProvisioningJob.status.in_(["queued", "running"]),
+            ))
+            assert active is not None
+            assert active.id == "pjob-governance-active-lane"
+        engine.dispose()
