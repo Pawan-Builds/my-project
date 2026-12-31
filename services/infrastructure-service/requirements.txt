@@ -8,4 +8,4 @@ boto3>=1.35,<2
 azure-identity>=1.17,<2
 azure-mgmt-resourcegraph>=8,<9
 google-auth>=2.30,<3
-google-cloud-asset>=3.26,<4
+google-cloud-asset>=4.5.0,<5
