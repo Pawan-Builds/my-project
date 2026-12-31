@@ -1,6 +1,6 @@
 -r requirements.txt
 pytest==9.0.2
-httpx==0.28.1
+httpx==0.29.0
 ruff==0.14.10
 # AWS SDK used by tests for the standalone Cost Explorer exporter.
 boto3>=1.35,<2
