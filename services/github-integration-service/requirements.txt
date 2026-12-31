@@ -4,4 +4,4 @@ sqlalchemy==2.0.50
 psycopg[binary]==3.3.3
 httpx==0.28.1
 PyJWT[crypto]==2.13.0
-cryptography==46.0.4
+cryptography==51.0.1
