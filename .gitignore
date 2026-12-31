@@ -32,3 +32,4 @@ htmlcov/
 # Security scan reports, SBOMs and external assessor evidence are not source files.
 /artifacts/security/
 /security-evidence/
+.venv*/
