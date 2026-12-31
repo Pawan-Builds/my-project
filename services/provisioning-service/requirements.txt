@@ -13,4 +13,4 @@ azure-storage-blob>=12.24,<13
 
 # Google Cloud Workload Identity Federation, service-account impersonation and GCS state checks
 google-auth>=2.35,<3
-google-cloud-storage>=2.18,<4
+google-cloud-storage>=3.18.2,<4
