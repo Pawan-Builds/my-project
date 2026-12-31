@@ -1,2 +1,2 @@
-fastapi==0.128.2
+fastapi==0.169.1
 PyJWT[crypto]==2.13.0
