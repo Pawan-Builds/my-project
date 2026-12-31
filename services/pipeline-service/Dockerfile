@@ -14,7 +14,7 @@ FROM base AS api
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
-FROM moby/buildkit:v0.35.1 AS buildkit-client
+FROM moby/buildkit:v0.35.2 AS buildkit-client
 
 FROM base AS worker
 ARG TRIVY_VERSION=0.77.0
