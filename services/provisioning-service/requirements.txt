@@ -8,7 +8,7 @@ boto3>=1.35,<2
 cryptography>=43,<47
 
 # Azure Lighthouse / workload identity and customer-owned Blob state backend
-azure-identity>=1.19,<2
+azure-identity>=1.27.1,<2
 azure-storage-blob>=12.24,<13
 
 # Google Cloud Workload Identity Federation, service-account impersonation and GCS state checks
