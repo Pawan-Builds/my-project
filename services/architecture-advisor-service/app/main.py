@@ -17,6 +17,7 @@ from sqlalchemy import desc, select, text
 from sqlalchemy.exc import IntegrityError
 
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 from app.db import (
     ArchitectureDesign,
     ArchitectureVersion,
@@ -185,6 +186,7 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Pricing-Import-Token"],
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="architecture-advisor-service", version="0.36.0")
 
     @app.get("/health")
     def health() -> dict:

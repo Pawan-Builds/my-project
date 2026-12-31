@@ -27,7 +27,8 @@ class FakeS3:
         return {"ServerSideEncryptionConfiguration": {"Rules": [{"ApplyServerSideEncryptionByDefault": {
             "SSEAlgorithm": "aws:kms", "KMSMasterKeyID": "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111"}}]}}
     def get_object_lock_configuration(self, **kwargs):
-        if not self.object_lock: raise RuntimeError("Object Lock missing")
+        if not self.object_lock:
+            raise RuntimeError("Object Lock missing")
         return {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {
             "Mode": "COMPLIANCE", "Days": self.retention_days}}}}
     def upload_file(self, filename, bucket, key, ExtraArgs):

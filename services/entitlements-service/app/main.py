@@ -49,6 +49,7 @@ from app.metering import (
     sanitize_metadata,
 )
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 
 
 class TrialCreate(BaseModel):
@@ -333,6 +334,7 @@ def create_app(
         allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key", "X-Billing-Admin-Key", "Idempotency-Key"],
         allow_credentials=False,
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="entitlements-service", version="0.36.0")
 
     def get_session():
         db = SessionLocal()
@@ -362,6 +364,15 @@ def create_app(
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok", "service": "entitlements-service", "version": "0.23.0"}
+
+    @app.get("/ready")
+    def readiness() -> dict[str, str]:
+        try:
+            with engine.connect() as connection:
+                connection.exec_driver_sql("SELECT 1")
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="entitlements-service database is not ready") from exc
+        return {"status": "ready", "service": "entitlements-service"}
 
     @app.get("/v1/plans")
     def list_plans() -> dict:

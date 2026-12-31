@@ -2,6 +2,7 @@ import os
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from platform_common.observability import ObservabilityMiddleware
 from app.catalog import CATALOG_VERSION, get_catalog_item, list_catalog
 
 app = FastAPI(
@@ -15,11 +16,17 @@ app.add_middleware(
     allow_methods=["GET", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
+app.add_middleware(ObservabilityMiddleware, service_name="catalog-service", version="0.36.0")
 
 
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "catalog-service"}
+
+
+@app.get("/ready")
+def readiness() -> dict:
+    return {"status": "ready", "service": "catalog-service"}
 
 
 @app.get("/v1/catalog")

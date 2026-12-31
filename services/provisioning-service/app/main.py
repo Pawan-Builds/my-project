@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 from app.config import Settings
 from app.crypto import ArtifactCipher
 from app.audit_integrity import GENESIS_HASH, append_audit_event, verify_audit_chain
@@ -209,6 +210,7 @@ def create_app(
         allow_methods=["GET", "POST", "PUT", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="provisioning-service", version="0.36.0")
 
     def require_access(org_id: str, user: dict, *, mutate: bool = False, approve: bool = False, feature: str | None = None) -> str:
         row = membership(org_id, user["sub"])

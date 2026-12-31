@@ -1,0 +1,77 @@
+groups:
+  - name: byoc-service-slos
+    interval: 30s
+    rules:
+      - record: byoc:service_requests:rate5m
+        expr: sum by (service) (rate(byoc_http_requests_total[5m]))
+      - record: byoc:service_errors:rate5m
+        expr: sum by (service) (rate(byoc_http_requests_total{status=~"5.."}[5m]))
+      - record: byoc:service_error_ratio:rate5m
+        expr: byoc:service_errors:rate5m / clamp_min(byoc:service_requests:rate5m, 0.001)
+      - record: byoc:service_latency_p95_seconds:rate5m
+        expr: histogram_quantile(0.95, sum by (service, le) (rate(byoc_http_request_duration_seconds_bucket[5m])))
+
+      - alert: BYOCServiceMetricsMissing
+        expr: up{job="byoc-services"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "BYOC metrics endpoint unavailable for {{ $labels.instance }}"
+          description: "The authenticated metrics scrape has failed for at least two minutes. Check API availability and metrics-token rotation."
+          runbook_url: __BYOC_RUNBOOK_SERVICE_DOWN_URL_JSON__
+
+      - alert: BYOCServiceReadinessFailed
+        expr: probe_success{job="byoc-readiness"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "BYOC readiness probe failed for {{ $labels.instance }}"
+          description: "The service is not ready. Inspect /ready output, database connectivity, migrations and dependencies."
+          runbook_url: __BYOC_RUNBOOK_READINESS_URL_JSON__
+
+      - alert: BYOCServiceHighErrorRate
+        expr: byoc:service_error_ratio:rate5m > 0.05 and byoc:service_requests:rate5m > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Elevated 5xx rate in {{ $labels.service }}"
+          description: "More than 5% of requests returned 5xx for 10 minutes. Inspect recent deployment, dependency and database errors."
+          runbook_url: __BYOC_RUNBOOK_ERRORS_URL_JSON__
+
+      - alert: BYOCServiceLatencyP95High
+        expr: byoc:service_latency_p95_seconds:rate5m > 2 and byoc:service_requests:rate5m > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "p95 request latency is high for {{ $labels.service }}"
+          description: "p95 latency exceeded two seconds for ten minutes. Inspect database, cloud APIs, queue depth and worker saturation."
+          runbook_url: __BYOC_RUNBOOK_LATENCY_URL_JSON__
+
+      # Multi-window, multi-burn-rate alerts for a 99.9% success SLO.
+      - alert: BYOCServiceSLOBurnRateCritical
+        expr: |
+          (
+            sum by (service) (rate(byoc_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum by (service) (rate(byoc_http_requests_total[5m])), 0.001)
+          ) > 0.0144
+          and
+          (
+            sum by (service) (rate(byoc_http_requests_total{status=~"5.."}[1h]))
+            / clamp_min(sum by (service) (rate(byoc_http_requests_total[1h])), 0.001)
+          ) > 0.0144
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "99.9% availability error budget burning rapidly for {{ $labels.service }}"
+          description: "The 5-minute and 1-hour error ratios both exceed 14.4 times the 0.1% error budget. Mitigate immediately and consider rollback."
+          runbook_url: __BYOC_RUNBOOK_SLO_URL_JSON__

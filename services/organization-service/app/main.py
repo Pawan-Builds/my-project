@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db import Base, Membership, Organization, Project, UserWorkspacePreference, build_engine, utc_iso
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 
 TrialCreator = Callable[[str, str], bool]
 
@@ -90,6 +91,7 @@ def create_app(database_url: str | None = None, *, trial_creator: TrialCreator =
         allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key"],
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="organization-service", version="0.36.0")
 
     def get_session():
         db = SessionLocal()

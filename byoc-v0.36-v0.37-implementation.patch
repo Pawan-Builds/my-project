@@ -1,0 +1,3734 @@
+diff --git a/.env.example b/.env.example
+index 427930e..4e22950 100755
+--- a/.env.example
++++ b/.env.example
+@@ -148,3 +148,13 @@ PRICING_SNAPSHOT_MAX_AGE_DAYS=30
+ FINOPS_ANOMALY_MULTIPLIER=2.0
+ FINOPS_FORECAST_MIN_DAYS=7
+ FINOPS_MAX_IMPORT_AGE_DAYS=400
++
++# --- v0.36 observability (generate strong unique values; never commit real secrets) ---
++BYOC_METRICS_TOKEN=
++BYOC_ALERT_WEBHOOK_URL=
++BYOC_RUNBOOK_BASE_URL=
++GRAFANA_ADMIN_PASSWORD=
++GRAFANA_ADMIN_USER=admin
++OBSERVABILITY_BIND_ADDRESS=127.0.0.1
++PROMETHEUS_PORT=9090
++GRAFANA_PORT=3001
+diff --git a/.github/dependabot.yml b/.github/dependabot.yml
+new file mode 100644
+index 0000000..1529283
+--- /dev/null
++++ b/.github/dependabot.yml
+@@ -0,0 +1,136 @@
++version: 2
++updates:
++  - package-ecosystem: github-actions
++    directory: /
++    schedule:
++      interval: weekly
++    open-pull-requests-limit: 10
++    groups:
++      github-actions:
++        patterns: ['*']
++    commit-message:
++      prefix: 'chore(deps)'
++
++  - package-ecosystem: pip
++    directory: /services/catalog-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/entitlements-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/organization-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/architecture-advisor-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/github-integration-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/pipeline-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/deployment-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/infrastructure-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /services/provisioning-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: pip
++    directory: /packages/platform-common
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: npm
++    directory: /web/dashboard
++    schedule: { interval: weekly }
++    open-pull-requests-limit: 10
++    groups:
++      dashboard-dependencies:
++        patterns: ['*']
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/catalog-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/pipeline-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/architecture-advisor-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/deployment-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/entitlements-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/github-integration-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/infrastructure-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/organization-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: docker
++    directory: /services/provisioning-service
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: terraform
++    directory: /infra/acceptance/aws
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: terraform
++    directory: /infra/acceptance/azure
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: terraform
++    directory: /infra/acceptance/gcp
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
++
++  - package-ecosystem: terraform
++    directory: /infra/aws/production-backup-bucket-v035
++    schedule: { interval: weekly }
++    commit-message: { prefix: 'chore(deps)' }
+diff --git a/.github/workflows/architecture-advisor-service.yml b/.github/workflows/architecture-advisor-service.yml
+index 526b020..2220433 100755
+--- a/.github/workflows/architecture-advisor-service.yml
++++ b/.github/workflows/architecture-advisor-service.yml
+@@ -15,8 +15,8 @@ jobs:
+       run:
+         working-directory: services/architecture-advisor-service
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -33,7 +33,7 @@ jobs:
+     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -47,13 +47,13 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+-      - uses: docker/build-push-action@v6
++      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/architecture-advisor-service/Dockerfile
+diff --git a/.github/workflows/catalog-service.yml b/.github/workflows/catalog-service.yml
+index 4c50a5c..55e79ed 100755
+--- a/.github/workflows/catalog-service.yml
++++ b/.github/workflows/catalog-service.yml
+@@ -1,10 +1,10 @@
+ name: catalog-service
+ on:
+   pull_request:
+-    paths: ["services/catalog-service/**", ".github/workflows/catalog-service.yml"]
++    paths: ["services/catalog-service/**", "packages/platform-common/**", ".github/workflows/catalog-service.yml"]
+   push:
+     branches: [main]
+-    paths: ["services/catalog-service/**", ".github/workflows/catalog-service.yml"]
++    paths: ["services/catalog-service/**", "packages/platform-common/**", ".github/workflows/catalog-service.yml"]
+ permissions:
+   contents: read
+   packages: write
+@@ -15,8 +15,8 @@ jobs:
+       run:
+         working-directory: services/catalog-service
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -33,7 +33,7 @@ jobs:
+     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -47,15 +47,16 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+-      - uses: docker/build-push-action@v6
++      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+-          context: ./services/catalog-service
++          context: .
++          file: services/catalog-service/Dockerfile
+           push: true
+           tags: |
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/catalog-service:latest
+diff --git a/.github/workflows/dashboard.yml b/.github/workflows/dashboard.yml
+index 8102071..3a7114f 100755
+--- a/.github/workflows/dashboard.yml
++++ b/.github/workflows/dashboard.yml
+@@ -15,7 +15,7 @@ jobs:
+       run:
+         working-directory: web/dashboard
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -29,21 +29,21 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: actions/setup-node@v4
++      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: 26
+       - run: npm install
+       - run: npm run lint
+       - run: npm run build
+-      - uses: docker/setup-buildx-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+-        uses: docker/login-action@v3
++        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: ./web/dashboard
+           push: true
+diff --git a/.github/workflows/deployment-service.yml b/.github/workflows/deployment-service.yml
+index ba4bd43..22144f6 100755
+--- a/.github/workflows/deployment-service.yml
++++ b/.github/workflows/deployment-service.yml
+@@ -44,8 +44,8 @@ jobs:
+   test:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.12"
+           cache: pip
+@@ -75,7 +75,7 @@ jobs:
+       contents: read
+       packages: write
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -89,14 +89,14 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+       - name: Build and publish deployment API image
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/deployment-service/Dockerfile
+diff --git a/.github/workflows/entitlements-service.yml b/.github/workflows/entitlements-service.yml
+index 2aa449b..af5df3c 100755
+--- a/.github/workflows/entitlements-service.yml
++++ b/.github/workflows/entitlements-service.yml
+@@ -15,8 +15,8 @@ jobs:
+       run:
+         working-directory: services/entitlements-service
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -33,7 +33,7 @@ jobs:
+     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -47,13 +47,13 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+-      - uses: docker/build-push-action@v6
++      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/entitlements-service/Dockerfile
+diff --git a/.github/workflows/full-platform-release-validation.yml b/.github/workflows/full-platform-release-validation.yml
+index 0c8fc4e..9f9c814 100755
+--- a/.github/workflows/full-platform-release-validation.yml
++++ b/.github/workflows/full-platform-release-validation.yml
+@@ -61,10 +61,10 @@ jobs:
+             test_command: python -m pytest -q scripts/tests
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v5
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: pip
+@@ -96,10 +96,10 @@ jobs:
+     timeout-minutes: 20
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v5
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: pip
+@@ -123,10 +123,10 @@ jobs:
+         working-directory: web/dashboard
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Node.js
+-        uses: actions/setup-node@v4
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: "26"
+           cache: npm
+@@ -147,10 +147,10 @@ jobs:
+     timeout-minutes: 20
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Terraform
+-        uses: hashicorp/setup-terraform@v3
++        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+         with:
+           terraform_version: "1.10.5"
+           terraform_wrapper: false
+@@ -164,7 +164,7 @@ jobs:
+     timeout-minutes: 45
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Validate complete Compose configuration
+         run: docker compose config --quiet
+@@ -212,7 +212,7 @@ jobs:
+           --health-retries 10
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Install PostgreSQL client
+         run: |
+@@ -238,7 +238,7 @@ jobs:
+           psql -h 127.0.0.1 -p 5432 -U byoc_test -d byoc_provisioning_test -At -c "SELECT indexname FROM pg_indexes WHERE tablename='provisioning_jobs' AND indexname='uq_provisioning_job_active_stack'" | grep -qx uq_provisioning_job_active_stack
+ 
+       - name: Set up Python for real PostgreSQL execution tests
+-        uses: actions/setup-python@v5
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: pip
+@@ -273,10 +273,10 @@ jobs:
+           --health-retries 10
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v5
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: pip
+@@ -304,10 +304,10 @@ jobs:
+     timeout-minutes: 15
+     steps:
+       - name: Check out source
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+ 
+       - name: Set up Python
+-        uses: actions/setup-python@v5
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: pip
+diff --git a/.github/workflows/github-integration-service.yml b/.github/workflows/github-integration-service.yml
+index 2cf941c..ca34d5d 100755
+--- a/.github/workflows/github-integration-service.yml
++++ b/.github/workflows/github-integration-service.yml
+@@ -32,8 +32,8 @@ jobs:
+   test:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -49,7 +49,7 @@ jobs:
+     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -63,13 +63,13 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+-      - uses: docker/build-push-action@v6
++      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/github-integration-service/Dockerfile
+diff --git a/.github/workflows/infrastructure-service.yml b/.github/workflows/infrastructure-service.yml
+index fb8f742..235b106 100755
+--- a/.github/workflows/infrastructure-service.yml
++++ b/.github/workflows/infrastructure-service.yml
+@@ -42,8 +42,8 @@ jobs:
+   test:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -71,7 +71,7 @@ jobs:
+       contents: read
+       packages: write
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -85,14 +85,14 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+       - name: Build and publish infrastructure API image
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/infrastructure-service/Dockerfile
+@@ -101,7 +101,7 @@ jobs:
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/infrastructure-service:latest
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/infrastructure-service:${{ github.sha }}
+       - name: Build and publish infrastructure worker image
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/infrastructure-service/Dockerfile
+diff --git a/.github/workflows/organization-service.yml b/.github/workflows/organization-service.yml
+index befff12..5628bdc 100755
+--- a/.github/workflows/organization-service.yml
++++ b/.github/workflows/organization-service.yml
+@@ -12,8 +12,8 @@ jobs:
+   test:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -29,7 +29,7 @@ jobs:
+     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -43,13 +43,13 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+-      - uses: docker/build-push-action@v6
++      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/organization-service/Dockerfile
+diff --git a/.github/workflows/pipeline-service.yml b/.github/workflows/pipeline-service.yml
+index 85b9507..af809c4 100755
+--- a/.github/workflows/pipeline-service.yml
++++ b/.github/workflows/pipeline-service.yml
+@@ -42,8 +42,8 @@ jobs:
+   test:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -75,7 +75,7 @@ jobs:
+       contents: read
+       packages: write
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -89,14 +89,14 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+       - name: Build and publish API image
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/pipeline-service/Dockerfile
+@@ -106,7 +106,7 @@ jobs:
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/pipeline-service:latest
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/pipeline-service:${{ github.sha }}
+       - name: Build and publish worker image
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/pipeline-service/Dockerfile
+diff --git a/.github/workflows/provisioning-service.yml b/.github/workflows/provisioning-service.yml
+index 61dec22..10c7503 100755
+--- a/.github/workflows/provisioning-service.yml
++++ b/.github/workflows/provisioning-service.yml
+@@ -44,8 +44,8 @@ jobs:
+   test:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+         with:
+           python-version: "3.13"
+           cache: "pip"
+@@ -62,7 +62,7 @@ jobs:
+         run: pytest -q services/provisioning-service/tests
+       - name: Compile Python
+         run: python -m compileall -q services/provisioning-service/app
+-      - uses: hashicorp/setup-terraform@v3
++      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+         with:
+           terraform_version: "1.10.5"
+           terraform_wrapper: false
+@@ -92,7 +92,7 @@ jobs:
+       contents: read
+       packages: write
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Normalize GHCR image namespace
+         id: image_namespace
+         shell: bash
+@@ -106,14 +106,14 @@ jobs:
+             exit 1
+           fi
+           echo "repository=$image_repository" >> "$GITHUB_OUTPUT"
+-      - uses: docker/setup-buildx-action@v3
+-      - uses: docker/login-action@v3
++      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+         with:
+           registry: ghcr.io
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+       - name: Build and publish provisioning API image
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/provisioning-service/Dockerfile
+@@ -122,7 +122,7 @@ jobs:
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/provisioning-service:latest
+             ghcr.io/${{ steps.image_namespace.outputs.repository }}/provisioning-service:${{ github.sha }}
+       - name: Build and publish provisioning worker image
+-        uses: docker/build-push-action@v6
++        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+         with:
+           context: .
+           file: services/provisioning-service/Dockerfile
+diff --git a/.github/workflows/security-supply-chain.yml b/.github/workflows/security-supply-chain.yml
+new file mode 100644
+index 0000000..dcea459
+--- /dev/null
++++ b/.github/workflows/security-supply-chain.yml
+@@ -0,0 +1,182 @@
++name: security-supply-chain
++
++on:
++  push:
++    branches: [main]
++  pull_request:
++    branches: [main]
++  schedule:
++    - cron: '37 3 * * 1'
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++concurrency:
++  group: security-supply-chain-${{ github.ref }}
++  cancel-in-progress: false
++
++jobs:
++  secret-detection:
++    name: Full-history secret detection
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    permissions:
++      contents: read
++    steps:
++      - name: Check out complete history
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          fetch-depth: 0
++      - name: Detect committed secrets
++        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
++        env:
++          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
++          GITLEAKS_ENABLE_COMMENTS: 'false'
++          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
++
++  filesystem-security:
++    name: Filesystem vulnerability, misconfiguration and secret scan
++    runs-on: ubuntu-latest
++    timeout-minutes: 25
++    permissions:
++      contents: read
++    steps:
++      - name: Check out source
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - name: Prepare filesystem scan report directory
++        run: mkdir -p artifacts/security/filesystem
++      - name: Scan source and infrastructure configuration
++        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
++        with:
++          scan-type: fs
++          scan-ref: .
++          scanners: vuln,misconfig,secret
++          severity: CRITICAL,HIGH
++          version: v0.77.0
++          exit-code: '1'
++          format: json
++          output: artifacts/security/filesystem/trivy-fs.json
++      - name: Upload filesystem security report
++        if: always()
++        uses: actions/upload-artifact@c2acdedd35a8824a1552c7137f8c18288c3ea469 # v7.0.2
++        with:
++          name: filesystem-security-report
++          path: artifacts/security/filesystem/trivy-fs.json
++          if-no-files-found: ignore
++          retention-days: 30
++
++  python-dependencies:
++    name: Python dependency vulnerability audit
++    runs-on: ubuntu-latest
++    timeout-minutes: 35
++    permissions:
++      contents: read
++    steps:
++      - name: Check out source
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - name: Set up Python
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
++        with:
++          python-version: '3.13'
++      - name: Install pinned audit tool
++        run: python -m pip install --disable-pip-version-check pip-audit==2.10.1
++      - name: Audit service runtime and development dependency declarations
++        shell: bash
++        run: |
++          set -Eeuo pipefail
++          mkdir -p artifacts/security/python
++          while IFS= read -r requirement_file; do
++            service_dir="$(dirname "$requirement_file")"
++            requirement_name="$(basename "$requirement_file")"
++            report_name="$(printf '%s' "$requirement_file" | tr '/.' '__')"
++            echo "Auditing $requirement_file"
++            (
++              cd "$service_dir"
++              pip-audit --strict --progress-spinner off \
++                --format json \
++                --output "$GITHUB_WORKSPACE/artifacts/security/python/${report_name}.json" \
++                --requirement "$requirement_name"
++            )
++          done < <(find services -type f \( -name requirements.txt -o -name requirements-dev.txt \) -print | sort)
++          pip-audit --strict --progress-spinner off \
++            --format json \
++            --output artifacts/security/python/root-dev-requirements.json \
++            --requirement requirements-dev.txt
++      - name: Upload Python audit reports
++        if: always()
++        uses: actions/upload-artifact@c2acdedd35a8824a1552c7137f8c18288c3ea469 # v7.0.2
++        with:
++          name: python-dependency-audit
++          path: artifacts/security/python/
++          if-no-files-found: ignore
++          retention-days: 30
++
++  dashboard-dependencies:
++    name: Dashboard npm dependency audit
++    runs-on: ubuntu-latest
++    timeout-minutes: 25
++    permissions:
++      contents: read
++    defaults:
++      run:
++        working-directory: web/dashboard
++    steps:
++      - name: Check out source
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - name: Set up Node.js
++        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
++        with:
++          node-version: '26'
++          cache: npm
++          cache-dependency-path: web/dashboard/package-lock.json
++      - name: Install exact lockfile dependencies
++        run: npm ci --ignore-scripts --no-audit --no-fund
++      - name: Audit all dashboard dependencies
++        shell: bash
++        run: |
++          set -Eeuo pipefail
++          mkdir -p "$GITHUB_WORKSPACE/artifacts/security/dashboard"
++          npm audit --json > "$GITHUB_WORKSPACE/artifacts/security/dashboard/npm-audit.json" || true
++          npm audit --audit-level=high
++      - name: Upload dashboard audit report
++        if: always()
++        uses: actions/upload-artifact@c2acdedd35a8824a1552c7137f8c18288c3ea469 # v7.0.2
++        with:
++          name: dashboard-dependency-audit
++          path: artifacts/security/dashboard/
++          if-no-files-found: ignore
++          retention-days: 30
++
++  container-security-and-sbom:
++    name: Build, scan and inventory all Compose images
++    runs-on: ubuntu-latest
++    timeout-minutes: 50
++    permissions:
++      contents: read
++    steps:
++      - name: Check out source
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - name: Build and scan every Compose image
++        run: bash scripts/scan_compose_images_v037.sh
++      - name: Upload image scan reports and CycloneDX SBOMs
++        if: always()
++        uses: actions/upload-artifact@c2acdedd35a8824a1552c7137f8c18288c3ea469 # v7.0.2
++        with:
++          name: compose-image-security-and-sbom
++          path: artifacts/security/
++          if-no-files-found: ignore
++          retention-days: 30
++
++  workflow-policy:
++    name: Validate workflow action pinning and dependency policy
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    permissions:
++      contents: read
++    steps:
++      - name: Check out source
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - name: Validate workflow syntax and full SHA pins
++        run: python scripts/validate_security_workflow_v037.py
+diff --git a/.gitignore b/.gitignore
+index 754f102..d26bd95 100755
+--- a/.gitignore
++++ b/.gitignore
+@@ -20,5 +20,15 @@ htmlcov/
+ .idea/
+ .vscode/
+ 
+-# Local BuildKit mTLS material; never commit private keys or certificates.
++# Local BuildKit mTLS material, production and observability credentials.
++# Never commit private keys, certificates or generated secret files.
+ /secrets/
++*.agekey
++*.ageidentity
++*.tfstate
++*.tfstate.*
++.terraform/
++
++# Security scan reports, SBOMs and external assessor evidence are not source files.
++/artifacts/security/
++/security-evidence/
+diff --git a/APPLY-FIRST.md b/APPLY-FIRST.md
+index 429a2e2..75ab031 100644
+--- a/APPLY-FIRST.md
++++ b/APPLY-FIRST.md
+@@ -1,9 +1,10 @@
+-# BYOC v0.34.0 + v0.35.0 implementation package
++# Apply first — BYOC v0.36.0 + v0.37.0
+ 
+-**Base:** v0.33.0 tested source.
++1. Use your tested v0.35 checkout as the baseline.
++2. Commit or separately back up your current worktree and database.
++3. Extract this ZIP at the repository root so folders such as `services/`, `packages/`, `.github/`, `infra/` and `scripts/` merge into the existing repository.
++4. Do not replace `.env`; only copy the new example variables into your protected secret manager or local `.env` after reviewing them.
++5. Run the commands in `PATCH-INSTRUCTIONS-v0.36-v0.37.md`.
++6. Production promotion remains blocked until the checklist in `PRODUCTION_READINESS-v0.37.0.md` is completed.
+ 
+-**Package layout:** source files are stored at real project-relative paths in this ZIP. Copy/extract the ZIP into your repo root. The complete unified patch is also at `PATCHES/byoc-v0.34-v0.35-implementation.patch`.
+-
+-**First:** read `PATCH-INSTRUCTIONS-v0.34-v0.35.md`; then run `make test-release-v034`, `make test-offsite-backup-v035` and `make validate-production-terraform-v035`.
+-
+-**Safety:** do not run cloud, cluster, backup or restore acceptance on production without reviewing the target and runbook. Live mutation commands require exact target confirmation; restore commands are restricted to empty test databases.
++The ZIP contains source, tests, workflow and infrastructure configuration at repo-relative paths; it is not a full copy of the repository and does not contain production secrets, state files, databases, credentials or external penetration-test evidence.
+diff --git a/BUILD_STATUS-v0.36.0.md b/BUILD_STATUS-v0.36.0.md
+new file mode 100644
+index 0000000..1451b79
+--- /dev/null
++++ b/BUILD_STATUS-v0.36.0.md
+@@ -0,0 +1,29 @@
++# BYOC v0.36.0 build status
++
++## Implemented
++
++- Shared request observability middleware added to all nine API services.
++- Authenticated, dedicated `/internal/prometheus-metrics` endpoint using `BYOC_METRICS_TOKEN`; no fallback to `INTERNAL_SERVICE_KEY`.
++- JSON request log messages and bounded request IDs; route-template metrics avoid tenant, user and raw URL labels.
++- Database-aware readiness for stateful APIs; static readiness for the catalogue API.
++- Optional Prometheus, Blackbox Exporter, Alertmanager and Grafana Compose profile with local-only host bindings by default.
++- Five recording/alert rules for metrics availability, readiness, high 5xx rates, p95 latency and SLO burn.
++- Atomic, owner-only observability secret generation and operations/incident-response runbooks.
++
++## Validation in this authoring environment
++
++- `packages/platform-common/tests`: **16 passed**.
++- `scripts/tests`: **146 passed** (includes observability secret preparation and configuration regressions).
++- All backend service suites were run individually as part of the combined v0.36/v0.37 regression: **353 passed**, plus one existing PostgreSQL-only integration test skipped because `BYOC_PROVISIONING_TEST_DATABASE_URL` was not configured.
++- Ruff (`ruff check services packages scripts`): passed.
++- Python compileall: passed.
++- `scripts/validate_observability_config_v036.py`: passed for nine metrics targets, nine readiness targets, five alert rules, HTTPS webhook template, Grafana provisioning and optional Compose profile.
++- Compose and GitHub workflow YAML parsed successfully; `git diff --check` passed.
++
++## Not validated in this authoring environment
++
++- Docker Compose CLI validation, container image builds and runtime behavior: Docker CLI/daemon unavailable here.
++- Live Prometheus scrapes from each deployed replica, alert delivery to the operator's real HTTPS webhook, Grafana login and production HA monitoring topology.
++- Production secret-manager integration and rotation exercise.
++
++The monitoring stack is optional for local/staging Compose. A production deployment should use private per-replica scrape targets, an external secret manager, access-controlled monitoring endpoints and tested alert delivery. This status is not a production certification.
+diff --git a/BUILD_STATUS-v0.37.0.md b/BUILD_STATUS-v0.37.0.md
+new file mode 100644
+index 0000000..8c17512
+--- /dev/null
++++ b/BUILD_STATUS-v0.37.0.md
+@@ -0,0 +1,32 @@
++# BYOC v0.37.0 build status
++
++## Implemented
++
++- Full-history secret scanning with Gitleaks.
++- Trivy filesystem scanning for High/Critical vulnerabilities, infrastructure misconfiguration and secrets, with JSON report artifact retention.
++- `pip-audit` for every service runtime/development requirements file and root development requirements.
++- `npm audit` for the dashboard lockfile.
++- Compose image pull/build, High/Critical image vulnerability scan and CycloneDX SBOM generation against immutable local image IDs.
++- No `--ignore-unfixed` suppression in the High/Critical image gate.
++- Full commit-SHA pins for external Actions across all 12 workflow files.
++- Dependabot coverage for all service Python/Docker dependency roots, dashboard npm, Terraform roots and GitHub Actions.
++- Ed25519 evidence verifier for a separately trusted independent penetration-test assessor, original PDF checksum, scope, time validity, retest attestation and zero open Critical/High findings.
++
++## Validation in this authoring environment
++
++- `scripts/tests`: **146 passed**, including security-evidence and supply-chain validator regressions.
++- `packages/platform-common/tests`: **16 passed**.
++- Backend service suites: **353 passed**, plus one existing PostgreSQL-only integration test skipped because a dedicated PostgreSQL test database was not configured.
++- Ruff, Python compileall, shell syntax, workflow/Compose/Dependabot YAML parsing and `git diff --check`: passed.
++- `scripts/validate_security_workflow_v037.py`: passed; confirmed all external Actions in all 12 workflows use full 40-character commit SHAs and Dependabot covers every declared service Docker/Python, npm and Terraform dependency root.
++- Trivy download checksum is pinned and verified by the script at execution time; the scanner itself was not executed here.
++
++## Not validated in this authoring environment
++
++- Docker Compose build and Trivy image scan/SBOM generation: Docker CLI/daemon unavailable.
++- Live Gitleaks, Trivy, pip-audit and npm audit results in GitHub-hosted CI; these require a network-enabled runner and must review real findings.
++- Terraform CLI formatting/validation after the action pin updates; Terraform CLI unavailable here.
++- Actual independent penetration test and signed assessor report; none was fabricated or included.
++- GitHub main-branch rulesets, CODEOWNERS approval, protected deployment environments and private vulnerability reporting; these are repository settings that must be configured by an authorized repository administrator.
++
++`make production-go-live-gate-v037` deliberately requires a signed, fresh, independently verifiable penetration-test report with the required scope, independent retests and zero open Critical/High findings. Passing unit tests or scanners alone does not certify production readiness.
+diff --git a/BUILD_STATUS.md b/BUILD_STATUS.md
+index 3a32a8a..7ad7557 100755
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -217,3 +217,13 @@ Not run: live PostgreSQL backup/restore, Docker/Compose validation or image buil
+ - Restore evidence verifies archive integrity, successful transactional restore, `SELECT 1` and user-table count. It does not yet compare every application's row-level/business invariants.
+ 
+ **Release status: implementation and local unit validation complete; production acceptance remains gated on the live checks above.** Do not describe the platform as production-certified until those records have been collected.
++
++## BYOC v0.36.0 — Operations, telemetry and incident response
++
++Implemented authenticated low-cardinality Prometheus metrics, structured request-ID logs, readiness checks for the API services, Prometheus/Blackbox/Alertmanager/Grafana configuration, SLO alert rules, an optional local/staging Compose monitoring profile, secret preparation, and incident runbooks. The new scrape endpoint is `/internal/prometheus-metrics`; the existing deployment-service `/internal/metrics` route remains unchanged. See `BUILD_STATUS-v0.36.0.md` and `docs/operations/production-observability-v036.md`.
++
++## BYOC v0.37.0 — Supply-chain and production security controls
++
++Implemented full-history secret scanning, Trivy filesystem and image scanning, Python and dashboard dependency audits, CycloneDX SBOM generation for immutable local image IDs, full commit-SHA pins across all 12 GitHub workflow files, complete Dependabot coverage for service dependencies and Terraform roots, and a signed independent penetration-test evidence verifier. See `BUILD_STATUS-v0.37.0.md` and `PRODUCTION_READINESS-v0.37.0.md`.
++
++Authoring validation against the v0.35 baseline: 16 platform-common tests, 146 script tests, and 376 service tests passed; one PostgreSQL-only integration test was skipped because the dedicated test database was not configured. Ruff, Python compileall, observability configuration validation, security workflow validation, shell syntax, YAML parsing and `git diff --check` passed. Docker Compose CLI/image builds, Terraform CLI validation, hosted GitHub security scans, dashboard build, live Prometheus/Alertmanager delivery, production cluster scrapes and independent penetration testing were not run in this authoring environment. This is an implementation patch, not production certification.
+diff --git a/CHANGELOG-v0.36.0.md b/CHANGELOG-v0.36.0.md
+new file mode 100644
+index 0000000..19bc72c
+--- /dev/null
++++ b/CHANGELOG-v0.36.0.md
+@@ -0,0 +1,8 @@
++# v0.36.0 — Production operations and observability
++
++- Added `platform_common.observability.ObservabilityMiddleware` and applied it to all nine API services.
++- Added low-cardinality Prometheus counters/histograms, JSON request logs and validated `X-Request-ID` propagation.
++- Exposed metrics at authenticated `/internal/prometheus-metrics` using a separate `BYOC_METRICS_TOKEN`. The deployment-service's pre-existing `/internal/metrics` queue endpoint is preserved.
++- Added readiness checks, Prometheus service metrics and Blackbox readiness targets, SLO/availability recording and alert rules, HTTPS Alertmanager webhook templating, and a Grafana provisioned dashboard.
++- Added optional Compose monitoring services and owner-only secret preparation.
++- Added operations and incident-response runbooks.
+diff --git a/CHANGELOG-v0.37.0.md b/CHANGELOG-v0.37.0.md
+new file mode 100644
+index 0000000..75d61b5
+--- /dev/null
++++ b/CHANGELOG-v0.37.0.md
+@@ -0,0 +1,9 @@
++# v0.37.0 — Supply-chain security and production security gate
++
++- Added complete-history Gitleaks scanning and Trivy filesystem vulnerability, infrastructure-misconfiguration and secret scanning.
++- Added Python dependency auditing and locked dashboard npm auditing.
++- Added Docker Compose image build, High/Critical vulnerability scan and CycloneDX SBOM generation keyed to immutable local image IDs.
++- Removed suppression of unfixed High/Critical image findings.
++- Pinned third-party Actions to full 40-character commit SHAs in all 12 GitHub workflow files.
++- Expanded Dependabot coverage for every service's Python and Docker dependencies, dashboard npm dependencies, GitHub Actions and all managed Terraform roots.
++- Added signed independent penetration-test evidence verification using Ed25519, PDF SHA-256, complete scope, evidence freshness/expiry, retest attestation and zero open Critical/High findings.
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5eedfe1..bcb42c7 100755
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -176,3 +176,19 @@ See the previous release notes and per-version installation instructions in the
+ - Added disposable PostgreSQL migration integration to release CI.
+ - Added encrypted/versioned/offsite PostgreSQL backup sets with KMS, Object Lock COMPLIANCE, exact-version index and restore drills.
+ - Added AWS backup bucket/KMS Terraform module; updated deprecated AzureRM storage setting.
++
++## v0.36.0 — Production operations and observability
++
++- Added shared HTTP metrics and JSON request logs across all nine API services, using bounded route-template labels and request correlation IDs without tenant IDs or raw request paths.
++- Added an authenticated `/internal/prometheus-metrics` endpoint using a dedicated `BYOC_METRICS_TOKEN`; preserved the deployment service's existing `/internal/metrics` endpoint.
++- Added readiness checks, Prometheus and Blackbox scraping, five availability/SLO alert rules, HTTPS Alertmanager webhook configuration, Grafana provisioning/dashboard, and an opt-in localhost-bound Compose monitoring profile.
++- Added a secret generator that validates inputs and rendered YAML and writes owner-only secret files.
++- Added severity definitions, incident roles, alert runbooks and operational response procedures.
++
++## v0.37.0 — Supply-chain security and production security gate
++
++- Added full-history Gitleaks scanning, Trivy filesystem vulnerability/misconfiguration/secret scanning, Python `pip-audit`, dashboard `npm audit`, and Compose image vulnerability scans.
++- Added CycloneDX SBOM generation for the immutable local image IDs that were scanned; High/Critical findings are not silently suppressed as unfixed.
++- Pinned every external GitHub Action in all 12 workflow files to full commit SHAs and expanded Dependabot coverage to all service Dockerfiles, Python dependencies, dashboard npm dependencies and Terraform roots.
++- Added a strict Ed25519 signed-evidence verifier for an independent penetration test, original report PDF digest, complete security scope, freshness/expiry, retest attestation and zero open Critical/High findings.
++- Added explicit documentation for required GitHub rulesets, private vulnerability reporting, security review and the production promotion gate.
+diff --git a/Makefile b/Makefile
+index 6624164..669063e 100755
+--- a/Makefile
++++ b/Makefile
+@@ -480,3 +480,67 @@ offsite-restore-drill-v035:
+ 
+ test-release-v035: test-release-v034 test-offsite-backup-v035 validate-production-terraform-v035
+ 	python -m py_compile scripts/offsite_backup_v035.py scripts/restore_offsite_backup_v035.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py
++
++# v0.36.0: authenticated low-cardinality service telemetry, readiness probes,
++# SLO alerts, webhook routing and a local/staging Grafana operations stack.
++.PHONY: test-observability-v036 validate-observability-v036 prepare-observability-v036 \
++	up-observability-v036 down-observability-v036 logs-observability-v036 test-release-v036
++
++OBSERVABILITY_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability
++
++test-observability-v036:
++	python -m pytest -q packages/platform-common/tests/test_observability.py scripts/tests/test_prepare_observability_v036.py
++
++validate-observability-v036:
++	python scripts/validate_observability_config_v036.py
++	$(OBSERVABILITY_COMPOSE) config --quiet
++
++prepare-observability-v036:
++	python scripts/prepare_observability_v036.py
++
++# Starts the core platform and optional operations stack. It never removes data volumes.
++up-observability-v036: validate-observability-v036 prepare-observability-v036
++	$(OBSERVABILITY_COMPOSE) up -d
++
++# Stop only the optional monitoring containers; named metrics data volumes are preserved.
++down-observability-v036:
++	$(OBSERVABILITY_COMPOSE) stop prometheus blackbox-exporter alertmanager grafana
++
++logs-observability-v036:
++	$(OBSERVABILITY_COMPOSE) logs -f --tail=150 prometheus blackbox-exporter alertmanager grafana
++
++test-release-v036: test-release-v035 test-observability-v036 validate-observability-v036
++	python -m py_compile scripts/prepare_observability_v036.py scripts/validate_observability_config_v036.py
++	python -m compileall -q services packages scripts
++
++# v0.37.0: secret/dependency/container scanning, image SBOMs and signed external
++# penetration-test evidence verification. CI runs the networked scanners separately.
++.PHONY: test-security-evidence-v037 validate-security-workflow-v037 \
++	scan-compose-images-v037 verify-security-evidence-v037 test-release-v037 production-go-live-gate-v037
++
++BYOC_PENTEST_EVIDENCE ?= security-evidence/byoc-pentest.json
++BYOC_PENTEST_REPORT_PDF ?= security-evidence/byoc-pentest-report.pdf
++
++test-security-evidence-v037:
++	python -m pytest -q scripts/tests/test_verify_security_evidence_v037.py
++
++validate-security-workflow-v037:
++	python scripts/validate_security_workflow_v037.py
++	bash -n scripts/scan_compose_images_v037.sh
++
++scan-compose-images-v037:
++	bash scripts/scan_compose_images_v037.sh
++
++verify-security-evidence-v037:
++	@test -n "$$BYOC_PENTEST_PUBLIC_KEY_B64" || (echo "Set BYOC_PENTEST_PUBLIC_KEY_B64 using the assessor's independently obtained public key" >&2; exit 2)
++	@test -f "$(BYOC_PENTEST_EVIDENCE)" || (echo "Missing signed penetration-test evidence: $(BYOC_PENTEST_EVIDENCE)" >&2; exit 2)
++	@test -f "$(BYOC_PENTEST_REPORT_PDF)" || (echo "Missing original penetration-test PDF: $(BYOC_PENTEST_REPORT_PDF)" >&2; exit 2)
++	python scripts/verify_security_evidence_v037.py --evidence "$(BYOC_PENTEST_EVIDENCE)" --report-pdf "$(BYOC_PENTEST_REPORT_PDF)"
++
++test-release-v037: test-release-v036 test-security-evidence-v037 validate-security-workflow-v037
++	python -m py_compile scripts/verify_security_evidence_v037.py scripts/validate_security_workflow_v037.py
++	python -m compileall -q services packages scripts
++
++# This is the explicit final promotion gate. It requires a real, signed independent
++# penetration-test report; unit tests alone must not mark the platform security-approved.
++production-go-live-gate-v037: test-release-v037 verify-security-evidence-v037
+diff --git a/PATCH-FILES-v0.36-v0.37.txt b/PATCH-FILES-v0.36-v0.37.txt
+new file mode 100644
+index 0000000..cb3d1a8
+--- /dev/null
++++ b/PATCH-FILES-v0.36-v0.37.txt
+@@ -0,0 +1,24 @@
++BYOC v0.36.0 + v0.37.0 implementation file inventory
++
++The implementation ZIP includes all changed/new repository files at their original paths:
++- .env.example, .gitignore, Makefile, docker-compose.yml, docker-compose.observability.yml
++- .github/dependabot.yml and every modified/new .github/workflows/*.yml workflow
++- SECURITY.md
++- docs/operations/incident-response-v036.md
++- docs/operations/production-observability-v036.md
++- docs/security/production-security-assessment-v037.md
++- infra/observability/{prometheus,alertmanager,blackbox,grafana}/...
++- packages/platform-common/platform_common/observability.py
++- packages/platform-common/tests/test_observability.py
++- app/main.py instrumentation/readiness changes in all nine services
++- services/catalog-service/Dockerfile and requirements-dev.txt
++- services/provisioning-service/tests/test_azure_provisioning.py (updates assertion to the non-deprecated AzureRM property already used by the template)
++- scripts/prepare_observability_v036.py
++- scripts/validate_observability_config_v036.py
++- scripts/scan_compose_images_v037.sh
++- scripts/validate_security_workflow_v037.py
++- scripts/verify_security_evidence_v037.py
++- new regression tests under scripts/tests/
++- root BUILD_STATUS.md and CHANGELOG.md plus version-specific build, changelog, patch and readiness documentation
++
++The archive includes the generated unified patch as a convenience. The source files are the primary deliverable and can be extracted directly into the v0.35 project root.
+diff --git a/PATCH-INSTRUCTIONS-v0.36-v0.37.md b/PATCH-INSTRUCTIONS-v0.36-v0.37.md
+new file mode 100644
+index 0000000..764ec7e
+--- /dev/null
++++ b/PATCH-INSTRUCTIONS-v0.36-v0.37.md
+@@ -0,0 +1,87 @@
++# BYOC v0.36.0 + v0.37.0 implementation instructions
++
++## Baseline
++
++This patch is based on the tested v0.35 source tree. Keep the existing `.env`, databases, Docker volumes, Terraform state, Kubernetes secrets and cloud credentials. Do not extract this patch over a different project version without first checking the base.
++
++## 1. Back up and inspect
++
++```bash
++git status --short
++git add -A
++git commit -m "Backup before BYOC v0.36-v0.37"
++```
++
++## 2. Apply the implementation
++
++Extract `byoc-v0.36-v0.37-implementation.zip` into the repository root. It contains the changed source files at their original project-relative paths. Alternatively apply the standalone patch, but do not do both:
++
++```bash
++git apply --check /path/to/byoc-v0.36-v0.37-implementation.patch
++git apply /path/to/byoc-v0.36-v0.37-implementation.patch
++```
++
++## 3. Local validation
++
++```bash
++source .venv/bin/activate
++ruff check services packages scripts
++python -m compileall -q services packages scripts
++python -m pytest -q packages/platform-common/tests scripts/tests
++python scripts/validate_observability_config_v036.py
++python scripts/validate_security_workflow_v037.py
++bash -n scripts/scan_compose_images_v037.sh
++git diff --check
++```
++
++Run the full project target with Docker Compose and Terraform installed:
++
++```bash
++make test-release-v037
++```
++
++The aggregate target includes the v0.35 and v0.34 regression gates. The PostgreSQL migration integration test requires a dedicated disposable PostgreSQL instance. Do not point its admin URL at production.
++
++## 4. Prepare optional observability
++
++Set independent strong values for `BYOC_METRICS_TOKEN` (at least 32 characters), `GRAFANA_ADMIN_PASSWORD` (at least 24 characters), `BYOC_ALERT_WEBHOOK_URL` (HTTPS) and `BYOC_RUNBOOK_BASE_URL` (HTTPS) in the secret manager or protected `.env` on the deployment host. Never commit generated files under `secrets/`.
++
++```bash
++python scripts/prepare_observability_v036.py
++python scripts/validate_observability_config_v036.py
++make up-observability-v036
++```
++
++By default, Prometheus and Grafana bind to localhost. Keep them private. In Kubernetes, mount the same dedicated metrics token into each API replica and scrape per replica, not only through a service VIP. Test the actual alert webhook and execute the documented rotation procedure before enabling paging.
++
++## 5. Run supply-chain scans
++
++```bash
++make validate-security-workflow-v037
++make scan-compose-images-v037
++```
++
++The image scan downloads the pinned Trivy release, verifies its SHA-256, pulls upstream images, builds local Compose images, scans immutable local image IDs for all High/Critical vulnerabilities, and writes CycloneDX SBOMs under `artifacts/security/`. Do not bypass findings by restoring `--ignore-unfixed`.
++
++GitHub Actions runs the full-history secret scan, Trivy filesystem scan, `pip-audit`, `npm audit`, image scan and SBOM generation. Review every artifact and fail the release on unresolved High/Critical findings.
++
++## 6. Complete the independent assessment gate
++
++Obtain the Ed25519 public key out-of-band from the independent assessor, along with the signed JSON evidence envelope and original PDF. Store the key in the protected environment as `BYOC_PENTEST_PUBLIC_KEY_B64`; do not fabricate or hand-edit signed evidence.
++
++```bash
++export BYOC_PENTEST_PUBLIC_KEY_B64='<trusted-assessor-public-key-base64>'
++make production-go-live-gate-v037 \
++  BYOC_PENTEST_EVIDENCE=/secure/evidence/byoc-pentest.json \
++  BYOC_PENTEST_REPORT_PDF=/secure/evidence/byoc-pentest-report.pdf
++```
++
++The target intentionally fails until the signed evidence passes signature, scope, report hash, freshness, expiry, independence, retest and zero open Critical/High checks.
++
++## 7. Configure GitHub repository protections
++
++Follow `PRODUCTION_READINESS-v0.37.0.md` and `docs/security/production-security-assessment-v037.md` for rulesets, reviewers, CODEOWNERS identities, protected environments, private vulnerability reporting and external security review. These settings cannot be applied by a source patch alone.
++
++## Important
++
++No database migration is introduced in v0.36/v0.37. The optional observability Compose stack is not a high-availability production monitoring platform. Do not advertise production certification until hosted scans, cloud/cluster acceptance, real alert delivery, incident tabletop and independent security assessment evidence have been reviewed and approved.
+diff --git a/PRODUCTION_READINESS-v0.37.0.md b/PRODUCTION_READINESS-v0.37.0.md
+new file mode 100644
+index 0000000..9abbe0d
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.37.0.md
+@@ -0,0 +1,38 @@
++# BYOC production readiness — v0.37.0
++
++## What this release closes
++
++This release adds recurring supply-chain checks and an explicit security promotion gate. It does not claim that BYOC has completed a third-party security assessment or that its production infrastructure has been independently certified.
++
++## Required automated gates
++
++- [ ] Run `make test-release-v037` on the release host and in GitHub Actions.
++- [ ] Require every backend service test suite, Ruff, compileall and dashboard production build.
++- [ ] Require all service PostgreSQL migrations/integration checks against disposable PostgreSQL 16 and run the real restore drill from the v0.35 backup process.
++- [ ] Run `docker compose config --quiet`, build every service image, inspect runtime restrictions and complete the Trivy filesystem and image scans.
++- [ ] Review `pip-audit`, `npm audit`, Gitleaks, Trivy and SBOM artifacts; remediate or formally time-limit each finding.
++- [ ] Archive CycloneDX SBOMs and scan evidence with release/commit identity and retention controls.
++- [ ] Validate Terraform modules using the pinned provider lock files and approved cloud acceptance environments.
++
++## Required live operations gates
++
++- [ ] Deploy Prometheus/Alertmanager/Grafana (or an approved managed equivalent) in a private production network.
++- [ ] Configure authenticated per-replica scrapes for all nine API services. Do not scrape only a load-balanced service VIP when middleware counters are process-local.
++- [ ] Store `BYOC_METRICS_TOKEN`, Grafana credentials and alert webhook secrets in the production secret manager; execute rotation and revocation drills.
++- [ ] Send a real test alert through Alertmanager and confirm the on-call owner receives and acknowledges it.
++- [ ] Assign incident commander, operations and communications roles; run a tabletop for tenant isolation, credential compromise, failed deployment and restore scenarios.
++- [ ] Set production SLO thresholds and error-budget policy based on observed traffic before making contractual uptime claims.
++
++## Required independent security gate
++
++- [ ] Enable GitHub private vulnerability reporting.
++- [ ] Apply `main` branch rulesets: pull request required, at least one independent reviewer, required status checks, no force-push or branch deletion, protected deployment environments and least-privilege workflow permissions.
++- [ ] Configure CODEOWNERS with actual maintainer/security team identities for workflow, authentication/JWT, worker, infrastructure and backup changes.
++- [ ] Commission an independent assessor to cover the exact scope in `docs/security/production-security-assessment-v037.md`.
++- [ ] Remediate and independently retest every Critical/High finding.
++- [ ] Obtain the original report PDF, signed JSON envelope and trusted Ed25519 public key out-of-band from the assessor.
++- [ ] Run `make production-go-live-gate-v037` with the evidence paths and `BYOC_PENTEST_PUBLIC_KEY_B64` configured.
++
++## Release decision
++
++Do not onboard unrestricted production customers until the required automated gates, live operational checks, repository protections and independent security evidence are complete. Exceptions require a named approver, expiry, compensating control and retained evidence. This checklist is intentionally fail-closed; it must not be marked complete by passing only unit tests.
+diff --git a/SECURITY.md b/SECURITY.md
+new file mode 100644
+index 0000000..95636b1
+--- /dev/null
++++ b/SECURITY.md
+@@ -0,0 +1,15 @@
++# Security policy
++
++## Reporting a vulnerability
++
++Do not disclose suspected vulnerabilities, credentials, customer data or exploit details in public issues. Use the repository's **Security → Advisories → Report a vulnerability** private reporting flow. If private vulnerability reporting is not enabled for this repository, contact the repository owner through an established private channel and ask them to enable it before sharing technical details.
++
++Include the affected release/commit, impact, prerequisites, reproducibility steps and any relevant sanitized logs. Do not include real customer secrets, access tokens, private keys or production state files.
++
++## Response expectations
++
++The maintainers will acknowledge a credible report, assess scope and severity, coordinate a fix and a disclosure timeline with the reporter, and publish a security advisory when disclosure is appropriate. Fixes should be validated against tenant isolation, authorization and regression tests before release.
++
++## Supported versions
++
++Only the latest maintained `main` release is supported for security fixes. Operators should deploy the latest approved release and keep cloud agents and execution workers current.
+diff --git a/docker-compose.observability.yml b/docker-compose.observability.yml
+new file mode 100644
+index 0000000..86dee3c
+--- /dev/null
++++ b/docker-compose.observability.yml
+@@ -0,0 +1,90 @@
++# Optional operations stack. Start only after `make prepare-observability-v036`.
++services:
++  prometheus:
++    image: prom/prometheus:v3.17.0
++    profiles: [observability]
++    command:
++      - --config.file=/etc/prometheus/prometheus.yml
++      - --storage.tsdb.path=/prometheus
++      - --storage.tsdb.retention.time=15d
++      - --storage.tsdb.retention.size=15GB
++    volumes:
++      - ./infra/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
++      - ./secrets/alerts.yml:/etc/prometheus/alerts.yml:ro
++      - ./secrets/metrics_token.txt:/run/secrets/metrics-token:ro
++      - prometheus_data:/prometheus
++    ports:
++      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
++    depends_on:
++      - blackbox-exporter
++      - alertmanager
++    restart: unless-stopped
++    security_opt:
++      - no-new-privileges:true
++    healthcheck:
++      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++
++  blackbox-exporter:
++    image: prom/blackbox-exporter:v0.30.0
++    profiles: [observability]
++    command:
++      - --config.file=/etc/blackbox/blackbox.yml
++    volumes:
++      - ./infra/observability/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
++    expose:
++      - "9115"
++    restart: unless-stopped
++    security_opt:
++      - no-new-privileges:true
++
++  alertmanager:
++    image: prom/alertmanager:v0.35.1
++    profiles: [observability]
++    command:
++      - --config.file=/etc/alertmanager/alertmanager.yml
++      - --storage.path=/alertmanager
++    volumes:
++      - ./secrets/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
++      - alertmanager_data:/alertmanager
++    expose:
++      - "9093"
++    restart: unless-stopped
++    security_opt:
++      - no-new-privileges:true
++    healthcheck:
++      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++
++  grafana:
++    image: grafana/grafana:13.4.1
++    profiles: [observability]
++    environment:
++      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
++      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
++      GF_USERS_ALLOW_SIGN_UP: "false"
++      GF_AUTH_ANONYMOUS_ENABLED: "false"
++      GF_SERVER_ENFORCE_DOMAIN: "false"
++      GF_ANALYTICS_REPORTING_ENABLED: "false"
++      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
++    volumes:
++      - ./secrets/grafana_admin_password.txt:/run/secrets/grafana_admin_password:ro
++      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
++      - ./infra/observability/dashboards:/var/lib/grafana/dashboards:ro
++      - grafana_data:/var/lib/grafana
++    ports:
++      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_PORT:-3001}:3000"
++    depends_on:
++      - prometheus
++    restart: unless-stopped
++    security_opt:
++      - no-new-privileges:true
++
++volumes:
++  prometheus_data:
++  alertmanager_data:
++  grafana_data:
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 8bc3d65..e57cd4b 100755
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -58,6 +58,7 @@ services:
+       context: .
+       dockerfile: services/infrastructure-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: infrastructure-service
+       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/infrastructure
+       APP_ENV: ${APP_ENV:-development}
+@@ -144,8 +145,11 @@ services:
+     restart: unless-stopped
+ 
+   catalog-service:
+-    build: ./services/catalog-service
++    build:
++      context: .
++      dockerfile: services/catalog-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: catalog-service
+       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+     ports:
+@@ -166,6 +170,7 @@ services:
+       context: .
+       dockerfile: services/entitlements-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: entitlements-service
+       APP_ENV: ${APP_ENV:-development}
+       ENTITLEMENTS_DEV_ENABLE_INFRASTRUCTURE_PROVISIONING: ${ENTITLEMENTS_DEV_ENABLE_INFRASTRUCTURE_PROVISIONING:-false}
+@@ -219,6 +224,7 @@ services:
+       context: .
+       dockerfile: services/organization-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: organization-service
+       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/organizations
+       OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8088/realms/byoc-local}
+@@ -248,6 +254,7 @@ services:
+       context: .
+       dockerfile: services/architecture-advisor-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: architecture-advisor-service
+       APP_ENV: ${APP_ENV:-development}
+       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/architecture_advisor
+@@ -287,6 +294,7 @@ services:
+       context: .
+       dockerfile: services/github-integration-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: github-integration-service
+       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/github_integrations
+       ORGANIZATION_SERVICE_URL: http://organization-service:8000
+@@ -328,6 +336,7 @@ services:
+       dockerfile: services/pipeline-service/Dockerfile
+       target: api
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: pipeline-service
+       PIPELINE_COMPONENT: api
+       APP_ENV: ${APP_ENV:-development}
+@@ -422,6 +431,7 @@ services:
+       context: .
+       dockerfile: services/deployment-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: deployment-service
+       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/deployments
+       APP_ENV: ${APP_ENV:-development}
+@@ -500,6 +510,7 @@ services:
+       context: .
+       dockerfile: services/provisioning-service/Dockerfile
+     environment:
++      BYOC_METRICS_TOKEN: ${BYOC_METRICS_TOKEN:-}
+       SERVICE_NAME: provisioning-service
+       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-byoc}:${POSTGRES_PASSWORD:-local-only-change-me}@provisioning-postgres:5432/provisioning
+       APP_ENV: ${APP_ENV:-development}
+diff --git a/docs/operations/incident-response-v036.md b/docs/operations/incident-response-v036.md
+new file mode 100644
+index 0000000..b64ac82
+--- /dev/null
++++ b/docs/operations/incident-response-v036.md
+@@ -0,0 +1,33 @@
++# BYOC incident response — v0.36
++
++## Roles
++
++Every production incident has an Incident Commander (IC), an Operations Lead and a Communications Lead. The IC owns severity, timeline and go/no-go decisions. The Operations Lead runs mitigations and preserves evidence. The Communications Lead updates affected customers through the approved status channel. One person may hold more than one role for a small incident, but the IC must be explicit.
++
++## Severity
++
++- **SEV-1:** suspected cross-tenant data exposure, credential compromise, unauthorized infrastructure change, loss/corruption of production customer data, or broad production unavailability. Page immediately; freeze risky automated actions; isolate affected control-plane/worker paths; revoke exposed credentials; preserve audit and provider evidence.
++- **SEV-2:** material degradation affecting multiple customers, failed provisioning/deployment recovery, sustained SLO burn, or backup/restore failure with a viable secondary recovery path. Assign an owner immediately and mitigate before routine feature work.
++- **SEV-3:** limited single-customer impact without evidence of data exposure, recoverable worker backlog, or a non-critical integration degradation. Track to a committed remediation and communicate the workaround.
++
++## First 15 minutes
++
++1. Acknowledge the alert and record `alertname`, service, environment, first-seen time and a new incident ID.
++2. Assign IC, Operations and Communications roles. Open a timestamped incident log.
++3. Determine impact scope without enumerating or exposing another tenant's data. Use correlation/request IDs, service logs and deployment/audit event IDs.
++4. For suspected credential or tenant boundary compromise, pause affected execution queues and provisioning mutations, revoke/rotate the implicated identity, and preserve read-only evidence before cleanup.
++5. For a failed rollout, stop repeated retries, inspect deployment reconciliation evidence, and roll back only to the last verified immutable artifact. Never blindly replay a partially applied infrastructure operation.
++6. For suspected data loss, stop write-capable workers and follow the v0.35 restore drill procedure. Do not overwrite a live database to test recovery.
++7. Notify customers with confirmed impact and next update time; avoid speculating about cause or scope.
++
++## Alert runbooks
++
++- `service-down`: check target health, container/pod restarts, last deployment, database connectivity and credential rotation. Do not disable authentication on `/internal/prometheus-metrics` to make a scrape green.
++- `service-readiness`: inspect `/ready`, database migration state, DNS, TLS and dependencies. Liveness and readiness are separate; do not restart a healthy process for a dependency-only readiness failure without checking impact.
++- `high-error-rate`: inspect the service's 5xx rate, correlated request IDs, dependency errors and recent release. Roll back only if a regression is established.
++- `high-latency`: inspect p95, database pool saturation, queue backlog and provider API latencies. Avoid logging request bodies or tenant identifiers during debugging.
++- `slo-burn`: prioritize mitigation over root-cause debate; consider disabling a risky operation, pausing workers or rolling back.
++
++## Closure and follow-up
++
++Close only after customer impact has stopped, queue/reconciliation state is understood, backups remain recoverable, credentials are rotated where needed, and monitoring is green for the agreed observation window. Complete a blameless post-incident review within five business days, including timeline, customer impact, contributing factors, recovery validation, corrective actions, owners and due dates. Do not mark a security incident closed until the security owner accepts the containment and retest evidence.
+diff --git a/docs/operations/production-observability-v036.md b/docs/operations/production-observability-v036.md
+new file mode 100644
+index 0000000..1ba2321
+--- /dev/null
++++ b/docs/operations/production-observability-v036.md
+@@ -0,0 +1,56 @@
++# BYOC production observability — v0.36
++
++## Scope and deployment model
++
++This release adds low-cardinality HTTP metrics and structured request logs to the nine API services, authenticated Prometheus scraping, readiness probes, SLO alerts, an Alertmanager HTTPS webhook and a provisioned Grafana overview dashboard. `docker-compose.observability.yml` is an optional Compose deployment for local and staging environments. It is not a Kubernetes Operator, managed Prometheus integration or a substitute for a production HA monitoring service.
++
++For a production Kubernetes control plane, scrape each service Pod directly (not only a load-balanced ClusterIP) using the authenticated `/internal/prometheus-metrics` endpoint and mount the same independently managed metrics token through the cluster secret manager. Keep the metrics and readiness paths on the private cluster network. Do not expose Prometheus, Alertmanager or Grafana directly to the public internet.
++
++## Secret configuration
++
++Set these values in the host `.env` file or an external secret manager. Use independent, randomly generated values; never reuse `INTERNAL_SERVICE_KEY` as the metrics token.
++
++- `BYOC_METRICS_TOKEN`: at least 32 characters, dedicated to metrics scraping.
++- `GRAFANA_ADMIN_PASSWORD`: at least 24 characters, different from the metrics token.
++- `BYOC_ALERT_WEBHOOK_URL`: HTTPS Alertmanager webhook destination. Treat query parameters as credentials.
++- `BYOC_RUNBOOK_BASE_URL`: HTTPS base URL for operator runbooks.
++
++The generator reads the project `.env` as data (it does not execute it), validates all inputs and YAML, then writes `secrets/metrics_token.txt`, `secrets/grafana_admin_password.txt`, `secrets/alertmanager.yml` and `secrets/alerts.yml` atomically with owner-only file permissions. `secrets/` is ignored by Git. Do not copy these files into unencrypted backups or artifacts.
++
++```bash
++source .venv/bin/activate
++python scripts/prepare_observability_v036.py
++python scripts/validate_observability_config_v036.py
++make up-observability-v036
++```
++
++The Compose overlay binds Prometheus and Grafana to `127.0.0.1` by default. Change `OBSERVABILITY_BIND_ADDRESS` only when a firewall, TLS-terminating reverse proxy and strong access control are in place. Anonymous Grafana access and public sign-up are disabled. The webhook URL and admin password are file-mounted, not printed into logs.
++
++## Metrics and privacy
++
++The HTTP middleware exposes:
++
++- `byoc_http_requests_total{service,method,route,status}`
++- `byoc_http_request_duration_seconds` histogram
++- `byoc_http_requests_in_flight{service}`
++- `byoc_service_info{service,version}`
++
++Only registered route templates are used as metric labels. Raw URLs, query strings, request/response bodies, authorization headers, tenant IDs, user IDs and client IP addresses are not included in metrics or request logs. `/internal/prometheus-metrics` is hidden when no token is configured and returns 404 for an invalid token. Prometheus must use the dedicated bearer token file.
++
++The counters are process-local. Run one Uvicorn worker per container/pod and scale horizontally with one scrape target per replica. Do not put several Uvicorn worker processes behind one scrape endpoint; process-local counters would be under-reported. If adopting multiple workers per pod, use a multiprocess-safe metrics backend before changing this rule.
++
++## Availability objectives and alerts
++
++The recording and alert rules target a 99.9% successful-request SLO (5xx-based, excluding client 4xx responses). Alerts cover missing authenticated metrics scrapes, failed readiness probes, 5xx rate above 5%, p95 latency above two seconds, and multi-window SLO burn above 14.4x. Alert thresholds are starting operational defaults; review them against real traffic and agreed customer-facing SLOs before publishing contractual availability commitments.
++
++Prometheus retention defaults to 15 days / 15 GB in the optional Compose stack. It is monitoring data, not the platform's audit store. Back it up only if required by your operational policy; do not use it as a source of truth for deployment or billing state.
++
++## Rotation and incident handling
++
++1. Generate a new metrics token and update the Prometheus token file and all nine API service environments in a coordinated rollout.
++2. Verify that all nine scrape targets return `up=1`; only then revoke the old token.
++3. Rotate the Grafana administrator password through the secret manager and restart Grafana.
++4. Rotate or revoke the alert webhook in its provider if the URL is exposed; regenerate `alertmanager.yml` and restart Alertmanager.
++5. Preserve request IDs and deployment/audit event IDs when investigating an alert. Never attach raw secrets, customer state files or unredacted request bodies to an incident ticket.
++
++Use `docs/operations/incident-response-v036.md` for severity classification, incident ownership, containment and customer communication. Review alert delivery with a real test alert before enabling production paging.
+diff --git a/docs/security/production-security-assessment-v037.md b/docs/security/production-security-assessment-v037.md
+new file mode 100644
+index 0000000..2a642ac
+--- /dev/null
++++ b/docs/security/production-security-assessment-v037.md
+@@ -0,0 +1,78 @@
++# BYOC production security and supply-chain gate — v0.37
++
++## Automated checks added
++
++The `security-supply-chain` GitHub Actions workflow runs on pull requests, pushes to `main`, a weekly schedule and manual dispatch. It performs:
++
++1. Full-history Gitleaks secret detection.
++2. Trivy filesystem vulnerability, infrastructure misconfiguration and secret scanning.
++3. `pip-audit` over every service runtime and development requirements file plus root development requirements.
++4. `npm audit` over the dashboard lockfile, failing on High/Critical dependency issues.
++5. A fresh Docker Compose build followed by Trivy High/Critical vulnerability scans of every Compose image.
++6. CycloneDX SBOM generation for the exact images that were scanned.
++7. Workflow action SHA pinning and Dependabot coverage validation.
++
++All external GitHub Actions in the new workflow are pinned to full commit SHAs. Keep those pins current through reviewed Dependabot updates; immutable pins prevent a tag move from changing executed workflow code, but they still need routine security updates.
++
++## Production pen-test evidence is an external dependency
++
++Automated scanning is not a penetration test. Before unrestricted production onboarding, commission an independent security assessor and require the following scope:
++
++- Tenant isolation, object-level authorization and cross-workspace access.
++- OIDC/JWT signature, issuer, audience, expiry, key rotation and session handling.
++- API BOLA/IDOR, role enforcement and privilege escalation.
++- GitHub webhook signature verification, replay handling and delivery idempotency.
++- CI/CD secret exposure, malicious build input and worker isolation.
++- AWS/Azure/GCP workload identity federation and least-privilege IAM boundaries.
++- Terraform execution sandboxing, host escape, artifact integrity and egress controls.
++- Kubernetes execution namespace, RBAC, runtime isolation and network egress controls.
++- Backup encryption, retention, restore permissions and cross-tenant recovery isolation.
++
++The assessor must issue a signed evidence envelope and the original PDF report. `scripts/verify_security_evidence_v037.py` verifies an Ed25519 signature, assessor independence attestation, report SHA-256, the complete scope list, assessment freshness (90 days), evidence expiry, independent retest attestation, and zero open Critical/High findings. The trusted public key must be obtained out-of-band from the assessor and stored in `BYOC_PENTEST_PUBLIC_KEY_B64`; never trust a public key delivered inside the evidence envelope itself.
++
++The JSON envelope format is:
++
++```json
++{
++  "payload": {
++    "schema_version": 1,
++    "target": "byoc-production",
++    "engagement_id": "<assessor engagement reference>",
++    "completed_at": "<timezone-aware ISO-8601>",
++    "valid_until": "<timezone-aware ISO-8601, no more than 180 days after completion>",
++    "assessor": {"name": "<name>", "organization": "<company>", "independent": true},
++    "scope": ["<all required identifiers from REQUIRED_SCOPE>"],
++    "report_sha256": "<lowercase SHA-256 of the original PDF>",
++    "findings": {"critical_open": 0, "high_open": 0, "medium_open": 0, "low_open": 0},
++    "retest_attested": true
++  },
++  "signature_b64": "<Ed25519 signature over canonical JSON payload>"
++}
++```
++
++The canonical signed payload is UTF-8 JSON with keys sorted, separators `,` and `:`, and `ensure_ascii=false`. The assessor should provide the signature and a separately distributed raw 32-byte Ed25519 public key (base64-encoded for the environment variable). Do not edit or reserialize the assessor's evidence after signature.
++
++Run the evidence check using the signed JSON and original PDF:
++
++```bash
++export BYOC_PENTEST_PUBLIC_KEY_B64='<trusted assessor public key in base64>'
++make verify-security-evidence-v037 \
++  BYOC_PENTEST_EVIDENCE=/secure/evidence/byoc-pentest.json \
++  BYOC_PENTEST_REPORT_PDF=/secure/evidence/byoc-pentest-report.pdf
++```
++
++## Required GitHub repository settings
++
++Configure branch protection / rulesets for `main` outside this code patch:
++
++- Require pull requests and at least one independent code review.
++- Require all `security-supply-chain` jobs and the full-platform release validation workflow.
++- Require CODEOWNERS review for `.github/workflows/**`, `infra/**`, worker sandbox code, auth/JWT code and backup/restore code.
++- Disable force pushes and branch deletion on `main`.
++- Use least-privilege GitHub Actions token permissions and protect deployment environments with required reviewers.
++- Enable private vulnerability reporting. For GitHub organizations, add the licensed Gitleaks action entitlement secret `GITLEAKS_LICENSE`; individual repositories do not require it.
++- Keep cloud credentials out of CI; use OIDC federation and short-lived provider roles for any future deployment workflow.
++
++## Human approval that cannot be automated
++
++A successful scanner job does not approve a release by itself. Security owners must review newly discovered findings, approve exceptions with an expiry and compensating control, verify SBOM retention, review the assessor report and retests, and sign the production promotion record. A third-party penetration test, tabletop exercise, threat-model review, legal/privacy review and customer incident-notification process are external activities; this patch adds the controls and evidence validation but cannot perform those engagements for the company.
+diff --git a/infra/observability/alertmanager/alertmanager.yml.template b/infra/observability/alertmanager/alertmanager.yml.template
+new file mode 100644
+index 0000000..6d78746
+--- /dev/null
++++ b/infra/observability/alertmanager/alertmanager.yml.template
+@@ -0,0 +1,19 @@
++global:
++  resolve_timeout: 5m
++route:
++  receiver: byoc-operations-webhook
++  group_by: [alertname, service, severity]
++  group_wait: 30s
++  group_interval: 5m
++  repeat_interval: 2h
++  routes:
++    - matchers: [severity="critical"]
++      receiver: byoc-operations-webhook
++      group_wait: 10s
++      repeat_interval: 30m
++receivers:
++  - name: byoc-operations-webhook
++    webhook_configs:
++      - url: __BYOC_ALERT_WEBHOOK_URL_JSON__
++        send_resolved: true
++        max_alerts: 0
+diff --git a/infra/observability/blackbox/blackbox.yml b/infra/observability/blackbox/blackbox.yml
+new file mode 100644
+index 0000000..f7d8148
+--- /dev/null
++++ b/infra/observability/blackbox/blackbox.yml
+@@ -0,0 +1,12 @@
++modules:
++  http_2xx:
++    prober: http
++    timeout: 5s
++    http:
++      method: GET
++      valid_status_codes: [200]
++      follow_redirects: false
++      preferred_ip_protocol: ip4
++      ip_protocol_fallback: true
++      fail_if_body_not_matches_regexp:
++        - '"status"\s*:\s*"(ready|ok)"'
+diff --git a/infra/observability/dashboards/byoc-platform-overview.json b/infra/observability/dashboards/byoc-platform-overview.json
+new file mode 100644
+index 0000000..02be91f
+--- /dev/null
++++ b/infra/observability/dashboards/byoc-platform-overview.json
+@@ -0,0 +1,21 @@
++{
++  "uid": "byoc-platform-overview",
++  "title": "BYOC Platform Operations",
++  "tags": ["byoc", "slo", "operations"],
++  "timezone": "browser",
++  "schemaVersion": 41,
++  "version": 1,
++  "refresh": "30s",
++  "panels": [
++    {"id": 1, "type": "timeseries", "title": "Request rate by service", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "targets": [{"expr": "sum by (service) (rate(byoc_http_requests_total[5m]))", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []}},
++    {"id": 2, "type": "timeseries", "title": "5xx error ratio", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "targets": [{"expr": "sum by (service) (rate(byoc_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum by (service) (rate(byoc_http_requests_total[5m])), 0.001)", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}},
++    {"id": 3, "type": "timeseries", "title": "p95 request latency", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}, "targets": [{"expr": "histogram_quantile(0.95, sum by (service, le) (rate(byoc_http_request_duration_seconds_bucket[5m])))", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}},
++    {"id": 4, "type": "timeseries", "title": "Requests in flight", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}, "targets": [{"expr": "sum by (service) (byoc_http_requests_in_flight)", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}},
++    {"id": 5, "type": "stat", "title": "Readiness probes passing", "gridPos": {"h": 4, "w": 8, "x": 0, "y": 16}, "targets": [{"expr": "avg(probe_success{job=\"byoc-readiness\"})", "legendFormat": "Pass ratio"}], "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}},
++    {"id": 6, "type": "stat", "title": "Scrape targets up", "gridPos": {"h": 4, "w": 8, "x": 8, "y": 16}, "targets": [{"expr": "sum(up{job=\"byoc-services\"})", "legendFormat": "Up"}], "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}},
++    {"id": 7, "type": "stat", "title": "Service count", "gridPos": {"h": 4, "w": 8, "x": 16, "y": 16}, "targets": [{"expr": "count(byoc_service_info)", "legendFormat": "Services"}], "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}}
++  ],
++  "time": {"from": "now-6h", "to": "now"},
++  "templating": {"list": []},
++  "annotations": {"list": []}
++}
+diff --git a/infra/observability/grafana/provisioning/dashboards/byoc.yml b/infra/observability/grafana/provisioning/dashboards/byoc.yml
+new file mode 100644
+index 0000000..aac1638
+--- /dev/null
++++ b/infra/observability/grafana/provisioning/dashboards/byoc.yml
+@@ -0,0 +1,10 @@
++apiVersion: 1
++providers:
++  - name: BYOC Operations
++    orgId: 1
++    folder: BYOC Operations
++    type: file
++    disableDeletion: true
++    editable: false
++    options:
++      path: /var/lib/grafana/dashboards
+diff --git a/infra/observability/grafana/provisioning/datasources/prometheus.yml b/infra/observability/grafana/provisioning/datasources/prometheus.yml
+new file mode 100644
+index 0000000..c039164
+--- /dev/null
++++ b/infra/observability/grafana/provisioning/datasources/prometheus.yml
+@@ -0,0 +1,9 @@
++apiVersion: 1
++datasources:
++  - name: BYOC Prometheus
++    uid: byoc-prometheus
++    type: prometheus
++    access: proxy
++    url: http://prometheus:9090
++    isDefault: true
++    editable: false
+diff --git a/infra/observability/prometheus/alerts.yml b/infra/observability/prometheus/alerts.yml
+new file mode 100644
+index 0000000..04898a9
+--- /dev/null
++++ b/infra/observability/prometheus/alerts.yml
+@@ -0,0 +1,77 @@
++groups:
++  - name: byoc-service-slos
++    interval: 30s
++    rules:
++      - record: byoc:service_requests:rate5m
++        expr: sum by (service) (rate(byoc_http_requests_total[5m]))
++      - record: byoc:service_errors:rate5m
++        expr: sum by (service) (rate(byoc_http_requests_total{status=~"5.."}[5m]))
++      - record: byoc:service_error_ratio:rate5m
++        expr: byoc:service_errors:rate5m / clamp_min(byoc:service_requests:rate5m, 0.001)
++      - record: byoc:service_latency_p95_seconds:rate5m
++        expr: histogram_quantile(0.95, sum by (service, le) (rate(byoc_http_request_duration_seconds_bucket[5m])))
++
++      - alert: BYOCServiceMetricsMissing
++        expr: up{job="byoc-services"} == 0
++        for: 2m
++        labels:
++          severity: critical
++          team: platform
++        annotations:
++          summary: "BYOC metrics endpoint unavailable for {{ $labels.instance }}"
++          description: "The authenticated metrics scrape has failed for at least two minutes. Check API availability and metrics-token rotation."
++          runbook_url: __BYOC_RUNBOOK_SERVICE_DOWN_URL_JSON__
++
++      - alert: BYOCServiceReadinessFailed
++        expr: probe_success{job="byoc-readiness"} == 0
++        for: 2m
++        labels:
++          severity: critical
++          team: platform
++        annotations:
++          summary: "BYOC readiness probe failed for {{ $labels.instance }}"
++          description: "The service is not ready. Inspect /ready output, database connectivity, migrations and dependencies."
++          runbook_url: __BYOC_RUNBOOK_READINESS_URL_JSON__
++
++      - alert: BYOCServiceHighErrorRate
++        expr: byoc:service_error_ratio:rate5m > 0.05 and byoc:service_requests:rate5m > 0.1
++        for: 10m
++        labels:
++          severity: warning
++          team: platform
++        annotations:
++          summary: "Elevated 5xx rate in {{ $labels.service }}"
++          description: "More than 5% of requests returned 5xx for 10 minutes. Inspect recent deployment, dependency and database errors."
++          runbook_url: __BYOC_RUNBOOK_ERRORS_URL_JSON__
++
++      - alert: BYOCServiceLatencyP95High
++        expr: byoc:service_latency_p95_seconds:rate5m > 2 and byoc:service_requests:rate5m > 0.1
++        for: 10m
++        labels:
++          severity: warning
++          team: platform
++        annotations:
++          summary: "p95 request latency is high for {{ $labels.service }}"
++          description: "p95 latency exceeded two seconds for ten minutes. Inspect database, cloud APIs, queue depth and worker saturation."
++          runbook_url: __BYOC_RUNBOOK_LATENCY_URL_JSON__
++
++      # Multi-window, multi-burn-rate alerts for a 99.9% success SLO.
++      - alert: BYOCServiceSLOBurnRateCritical
++        expr: |
++          (
++            sum by (service) (rate(byoc_http_requests_total{status=~"5.."}[5m]))
++            / clamp_min(sum by (service) (rate(byoc_http_requests_total[5m])), 0.001)
++          ) > 0.0144
++          and
++          (
++            sum by (service) (rate(byoc_http_requests_total{status=~"5.."}[1h]))
++            / clamp_min(sum by (service) (rate(byoc_http_requests_total[1h])), 0.001)
++          ) > 0.0144
++        for: 2m
++        labels:
++          severity: critical
++          team: platform
++        annotations:
++          summary: "99.9% availability error budget burning rapidly for {{ $labels.service }}"
++          description: "The 5-minute and 1-hour error ratios both exceed 14.4 times the 0.1% error budget. Mitigate immediately and consider rollback."
++          runbook_url: __BYOC_RUNBOOK_SLO_URL_JSON__
+diff --git a/infra/observability/prometheus/prometheus.yml b/infra/observability/prometheus/prometheus.yml
+new file mode 100644
+index 0000000..764f20c
+--- /dev/null
++++ b/infra/observability/prometheus/prometheus.yml
+@@ -0,0 +1,52 @@
++global:
++  scrape_interval: 15s
++  evaluation_interval: 15s
++  scrape_timeout: 10s
++
++rule_files:
++  - /etc/prometheus/alerts.yml
++
++alerting:
++  alertmanagers:
++    - static_configs:
++        - targets: ["alertmanager:9093"]
++
++scrape_configs:
++  - job_name: byoc-services
++    metrics_path: /internal/prometheus-metrics
++    scheme: http
++    bearer_token_file: /run/secrets/metrics-token
++    static_configs:
++      - targets:
++          - catalog-service:8000
++          - architecture-advisor-service:8000
++          - entitlements-service:8000
++          - organization-service:8000
++          - github-integration-service:8000
++          - infrastructure-service:8000
++          - pipeline-service:8000
++          - deployment-service:8000
++          - provisioning-service:8000
++
++  - job_name: byoc-readiness
++    metrics_path: /probe
++    params:
++      module: [http_2xx]
++    static_configs:
++      - targets:
++          - http://catalog-service:8000/ready
++          - http://architecture-advisor-service:8000/ready
++          - http://entitlements-service:8000/ready
++          - http://organization-service:8000/ready
++          - http://github-integration-service:8000/ready
++          - http://infrastructure-service:8000/ready
++          - http://pipeline-service:8000/ready
++          - http://deployment-service:8000/ready
++          - http://provisioning-service:8000/ready
++    relabel_configs:
++      - source_labels: [__address__]
++        target_label: __param_target
++      - source_labels: [__param_target]
++        target_label: instance
++      - target_label: __address__
++        replacement: blackbox-exporter:9115
+diff --git a/packages/platform-common/platform_common/observability.py b/packages/platform-common/platform_common/observability.py
+new file mode 100644
+index 0000000..64d369b
+--- /dev/null
++++ b/packages/platform-common/platform_common/observability.py
+@@ -0,0 +1,203 @@
++"""Low-cardinality Prometheus metrics and structured request logging for BYOC APIs.
++
++The middleware intentionally never records tenant IDs, user IDs, raw URLs, query
++strings, request bodies, or authorization material. Metrics are exposed only on
++an authenticated internal endpoint and are disabled when no metrics token exists.
++"""
++from __future__ import annotations
++
++import json
++import logging
++import os
++import re
++import secrets
++import threading
++import time
++import uuid
++from collections import defaultdict
++
++from starlette.types import ASGIApp, Message, Receive, Scope, Send
++
++_LOGGER = logging.getLogger("byoc.http")
++_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
++_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}
++_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
++
++
++def _label(value: str) -> str:
++    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
++
++
++def _header(scope: Scope, key: bytes) -> str:
++    for name, value in scope.get("headers", []):
++        if name.lower() == key:
++            try:
++                return value.decode("latin-1")
++            except UnicodeDecodeError:
++                return ""
++    return ""
++
++
++class ObservabilityMiddleware:
++    """Instrument HTTP requests and serve authenticated Prometheus exposition."""
++
++    def __init__(
++        self,
++        app: ASGIApp,
++        *,
++        service_name: str,
++        version: str = "0.36.0",
++        metrics_token: str | None = None,
++    ) -> None:
++        self.app = app
++        self.service_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", service_name)[:64] or "unknown"
++        self.version = re.sub(r"[^a-zA-Z0-9_.+-]", "_", version)[:32] or "unknown"
++        self.metrics_token = metrics_token if metrics_token is not None else (
++            os.getenv("BYOC_METRICS_TOKEN") or ""
++        )
++        self.started_at = time.time()
++        self._lock = threading.Lock()
++        self._requests: dict[tuple[str, str, int], int] = defaultdict(int)
++        self._durations: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0] * (len(_BUCKETS) + 1))
++        self._duration_sum: dict[tuple[str, str], float] = defaultdict(float)
++        self._duration_count: dict[tuple[str, str], int] = defaultdict(int)
++        self._in_flight = 0
++
++    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
++        if scope.get("type") != "http":
++            await self.app(scope, receive, send)
++            return
++
++        path = scope.get("path", "")
++        method = scope.get("method", "GET").upper()
++        if path == "/internal/prometheus-metrics":
++            await self._serve_metrics(scope, send)
++            return
++
++        request_id = _header(scope, b"x-request-id")
++        if not _REQUEST_ID.fullmatch(request_id):
++            request_id = uuid.uuid4().hex
++
++        started = time.perf_counter()
++        status_code = 500
++        with self._lock:
++            self._in_flight += 1
++
++        async def send_with_request_id(message: Message) -> None:
++            nonlocal status_code
++            if message.get("type") == "http.response.start":
++                status_code = int(message.get("status", 500))
++                headers = list(message.get("headers", []))
++                headers = [(key, value) for key, value in headers if key.lower() != b"x-request-id"]
++                headers.append((b"x-request-id", request_id.encode("ascii")))
++                message = {**message, "headers": headers}
++            await send(message)
++
++        try:
++            await self.app(scope, receive, send_with_request_id)
++        except Exception:
++            status_code = 500
++            raise
++        finally:
++            elapsed = max(0.0, time.perf_counter() - started)
++            route_obj = scope.get("route")
++            route = getattr(route_obj, "path", None)
++            # Never use the raw URL as a label: it may contain IDs and has unbounded cardinality.
++            route = route if isinstance(route, str) and route.startswith("/") else "unmatched"
++            safe_method = method if method in _METHODS else "OTHER"
++            status_code = status_code if 100 <= status_code <= 599 else 500
++            with self._lock:
++                self._in_flight = max(0, self._in_flight - 1)
++                self._requests[(safe_method, route, status_code)] += 1
++                hist_key = (safe_method, route)
++                for index, bound in enumerate(_BUCKETS):
++                    # Prometheus histogram buckets are cumulative: an observation
++                    # contributes to every finite bucket whose upper bound contains it.
++                    if elapsed <= bound:
++                        self._durations[hist_key][index] += 1
++                self._durations[hist_key][-1] += 1
++                self._duration_sum[hist_key] += elapsed
++                self._duration_count[hist_key] += 1
++
++            # No query string, headers, payload, user identifier, or remote address is logged.
++            _LOGGER.info(json.dumps({
++                "event": "http_request",
++                "service": self.service_name,
++                "request_id": request_id,
++                "method": safe_method,
++                "route": route,
++                "status_code": status_code,
++                "duration_seconds": round(elapsed, 6),
++            }, separators=(",", ":"), sort_keys=True))
++
++    async def _serve_metrics(self, scope: Scope, send: Send) -> None:
++        if scope.get("method", "GET").upper() != "GET":
++            await self._response(send, 405, b"method not allowed\n")
++            return
++        if not self.metrics_token:
++            await self._response(send, 404, b"not found\n")
++            return
++        authorization = _header(scope, b"authorization")
++        supplied = authorization[7:] if authorization.lower().startswith("bearer ") else ""
++        if not supplied:
++            supplied = _header(scope, b"x-internal-service-key")
++        if not secrets.compare_digest(supplied.encode("utf-8"), self.metrics_token.encode("utf-8")):
++            await self._response(send, 404, b"not found\n")
++            return
++        body = self._render_metrics().encode("utf-8")
++        headers = [
++            (b"content-type", b"text/plain; version=0.0.4; charset=utf-8"),
++            (b"cache-control", b"no-store"),
++            (b"content-length", str(len(body)).encode("ascii")),
++        ]
++        await send({"type": "http.response.start", "status": 200, "headers": headers})
++        await send({"type": "http.response.body", "body": body})
++
++    @staticmethod
++    async def _response(send: Send, status_code: int, body: bytes) -> None:
++        await send({"type": "http.response.start", "status": status_code, "headers": [
++            (b"content-type", b"text/plain; charset=utf-8"),
++            (b"cache-control", b"no-store"),
++            (b"content-length", str(len(body)).encode("ascii")),
++        ]})
++        await send({"type": "http.response.body", "body": body})
++
++    def _render_metrics(self) -> str:
++        service = _label(self.service_name)
++        lines = [
++            "# HELP byoc_service_info Static service build information.",
++            "# TYPE byoc_service_info gauge",
++            f'byoc_service_info{{service="{service}",version="{_label(self.version)}"}} 1',
++            "# HELP byoc_process_start_time_seconds Unix time when this process started.",
++            "# TYPE byoc_process_start_time_seconds gauge",
++            f"byoc_process_start_time_seconds{{service=\"{service}\"}} {self.started_at:.6f}",
++            "# HELP byoc_http_requests_in_flight Requests currently being handled by this process.",
++            "# TYPE byoc_http_requests_in_flight gauge",
++        ]
++        with self._lock:
++            in_flight = self._in_flight
++            requests = sorted(self._requests.items())
++            durations = sorted(self._durations.items())
++            sums = dict(self._duration_sum)
++            counts = dict(self._duration_count)
++        lines.append(f'byoc_http_requests_in_flight{{service="{service}"}} {in_flight}')
++        lines.extend([
++            "# HELP byoc_http_requests_total Total HTTP requests handled by this service process.",
++            "# TYPE byoc_http_requests_total counter",
++        ])
++        for (method, route, status_code), count in requests:
++            lines.append(
++                f'byoc_http_requests_total{{service="{service}",method="{_label(method)}",route="{_label(route)}",status="{status_code}"}} {count}'
++            )
++        lines.extend([
++            "# HELP byoc_http_request_duration_seconds HTTP request duration in seconds.",
++            "# TYPE byoc_http_request_duration_seconds histogram",
++        ])
++        for (method, route), buckets in durations:
++            labels = f'service="{service}",method="{_label(method)}",route="{_label(route)}"'
++            for index, bound in enumerate(_BUCKETS):
++                lines.append(f'byoc_http_request_duration_seconds_bucket{{{labels},le="{bound:g}"}} {buckets[index]}')
++            lines.append(f'byoc_http_request_duration_seconds_bucket{{{labels},le="+Inf"}} {buckets[-1]}')
++            lines.append(f'byoc_http_request_duration_seconds_sum{{{labels}}} {sums[(method, route)]:.9f}')
++            lines.append(f'byoc_http_request_duration_seconds_count{{{labels}}} {counts[(method, route)]}')
++        return "\n".join(lines) + "\n"
+diff --git a/packages/platform-common/tests/test_observability.py b/packages/platform-common/tests/test_observability.py
+new file mode 100644
+index 0000000..6b85d96
+--- /dev/null
++++ b/packages/platform-common/tests/test_observability.py
+@@ -0,0 +1,120 @@
++from __future__ import annotations
++
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++
++from platform_common.observability import ObservabilityMiddleware
++
++
++def make_client(token: str = "test-metrics-token-which-is-long-enough") -> TestClient:
++    app = FastAPI()
++    app.add_middleware(ObservabilityMiddleware, service_name="test-service", version="1.2.3", metrics_token=token)
++
++    @app.get("/health")
++    def health():
++        return {"status": "ok"}
++
++    @app.get("/v1/tenants/{tenant_id}/jobs/{job_id}")
++    def job(tenant_id: str, job_id: str):
++        return {"tenant_id": tenant_id, "job_id": job_id}
++
++    @app.get("/internal/metrics")
++    def legacy_metrics():
++        return {"source": "application-route"}
++
++    return TestClient(app)
++
++
++def test_metrics_endpoint_requires_internal_bearer_token():
++    client = make_client()
++    assert client.get("/internal/prometheus-metrics").status_code == 404
++    assert client.get("/internal/prometheus-metrics", headers={"Authorization": "Bearer wrong"}).status_code == 404
++    response = client.get("/internal/prometheus-metrics", headers={"Authorization": "Bearer test-metrics-token-which-is-long-enough"})
++    assert response.status_code == 200
++    assert response.headers["cache-control"] == "no-store"
++    assert "byoc_service_info" in response.text
++
++
++def test_legacy_internal_service_header_is_supported():
++    client = make_client()
++    response = client.get("/internal/prometheus-metrics", headers={"X-Internal-Service-Key": "test-metrics-token-which-is-long-enough"})
++    assert response.status_code == 200
++
++
++def test_request_id_is_generated_and_echoed():
++    response = make_client().get("/health")
++    assert response.status_code == 200
++    assert response.headers.get("x-request-id")
++
++
++def test_valid_incoming_request_id_is_preserved():
++    response = make_client().get("/health", headers={"X-Request-ID": "incident.2026_001"})
++    assert response.headers["x-request-id"] == "incident.2026_001"
++
++
++def test_metrics_use_route_templates_not_tenant_or_job_identifiers():
++    client = make_client()
++    client.get("/v1/tenants/customer-secret-1/jobs/job-private-1")
++    client.get("/v1/tenants/customer-secret-2/jobs/job-private-2")
++    response = client.get("/internal/prometheus-metrics", headers={"Authorization": "Bearer test-metrics-token-which-is-long-enough"})
++    assert response.status_code == 200
++    assert '/v1/tenants/{tenant_id}/jobs/{job_id}' in response.text
++    assert "customer-secret" not in response.text
++    assert "job-private" not in response.text
++
++
++def test_metrics_route_does_not_count_itself():
++    client = make_client()
++    client.get("/health")
++    response = client.get("/internal/prometheus-metrics", headers={"Authorization": "Bearer test-metrics-token-which-is-long-enough"})
++    assert 'route="/internal/prometheus-metrics"' not in response.text
++    assert 'route="/health"' in response.text
++
++
++def test_histogram_buckets_are_cumulative_and_include_infinity():
++    client = make_client()
++    client.get("/health")
++    response = client.get(
++        "/internal/prometheus-metrics",
++        headers={"Authorization": "Bearer test-metrics-token-which-is-long-enough"},
++    )
++    assert response.status_code == 200
++    bucket_lines = [
++        line for line in response.text.splitlines()
++        if line.startswith('byoc_http_request_duration_seconds_bucket{') and 'route="/health"' in line
++    ]
++    values = [int(line.rsplit(" ", 1)[1]) for line in bucket_lines]
++    assert values
++    assert values == sorted(values)
++    # Normal HTTP request handling must appear in the largest finite bucket,
++    # not only in +Inf. This catches non-cumulative implementations.
++    assert values[-2] == 1
++    assert values[-1] == 1
++
++
++def test_metrics_do_not_fall_back_to_the_general_internal_service_key(monkeypatch):
++    monkeypatch.delenv("BYOC_METRICS_TOKEN", raising=False)
++    monkeypatch.setenv("INTERNAL_SERVICE_KEY", "separate-internal-service-secret")
++    app = FastAPI()
++    app.add_middleware(ObservabilityMiddleware, service_name="metrics-isolated")
++    client = TestClient(app)
++    response = client.get(
++        "/internal/prometheus-metrics",
++        headers={"X-Internal-Service-Key": "separate-internal-service-secret"},
++    )
++    assert response.status_code == 404
++
++
++def test_metrics_hidden_when_no_token_configured(monkeypatch):
++    monkeypatch.delenv("BYOC_METRICS_TOKEN", raising=False)
++    monkeypatch.delenv("INTERNAL_SERVICE_KEY", raising=False)
++    app = FastAPI()
++    app.add_middleware(ObservabilityMiddleware, service_name="disabled", metrics_token="")
++    client = TestClient(app)
++    assert client.get("/internal/prometheus-metrics", headers={"Authorization": "Bearer anything"}).status_code == 404
++
++
++def test_existing_application_metrics_route_is_not_intercepted():
++    response = make_client().get("/internal/metrics")
++    assert response.status_code == 200
++    assert response.json() == {"source": "application-route"}
+diff --git a/scripts/prepare_observability_v036.py b/scripts/prepare_observability_v036.py
+new file mode 100755
+index 0000000..b4466f2
+--- /dev/null
++++ b/scripts/prepare_observability_v036.py
+@@ -0,0 +1,205 @@
++#!/usr/bin/env python3
++"""Create local observability secret files without printing their contents."""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import secrets
++import stat
++import tempfile
++from pathlib import Path
++from urllib.parse import urlsplit
++
++import yaml
++
++ROOT = Path(__file__).resolve().parents[1]
++TEMPLATE = ROOT / "infra/observability/alertmanager/alertmanager.yml.template"
++
++_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
++_ENV_SECRET_KEYS = {"BYOC_METRICS_TOKEN", "GRAFANA_ADMIN_PASSWORD", "BYOC_ALERT_WEBHOOK_URL", "BYOC_RUNBOOK_BASE_URL", "INTERNAL_SERVICE_KEY"}
++
++
++def _load_env_file(path: Path) -> None:
++    """Read the small, non-executable .env subset used for observability secrets.
++
++    Existing process environment always wins. Shell expansion and command
++    substitution are deliberately not supported; .env is data, never shell code.
++    """
++    if not path.is_file():
++        return
++    for line_number, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
++        line = raw_line.strip()
++        if not line or line.startswith("#"):
++            continue
++        if line.startswith("export "):
++            line = line[7:].lstrip()
++        key, separator, raw_value = line.partition("=")
++        key = key.strip()
++        if not separator or not _ENV_KEY.fullmatch(key):
++            raise ValueError(f"invalid .env assignment at line {line_number}")
++        if key not in _ENV_SECRET_KEYS or key in os.environ:
++            continue
++        value = raw_value.strip()
++        if value.startswith("'"):
++            if len(value) < 2 or not value.endswith("'"):
++                raise ValueError(f"unterminated single-quoted .env value at line {line_number}")
++            value = value[1:-1]
++        elif value.startswith('"'):
++            if len(value) < 2 or not value.endswith('"'):
++                raise ValueError(f"unterminated double-quoted .env value at line {line_number}")
++            try:
++                value = json.loads(value)
++            except json.JSONDecodeError as exc:
++                raise ValueError(f"invalid double-quoted .env value at line {line_number}") from exc
++        else:
++            # Compose treats a # preceded by whitespace as an unquoted comment.
++            value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
++        if "${" in value or "$" in value:
++            raise ValueError(f".env interpolation is not supported for observability secret {key}; export the resolved value explicitly")
++        os.environ.setdefault(key, value)
++
++
++
++def _required(name: str, minimum: int) -> str:
++    value = os.getenv(name, "")
++    if len(value) < minimum or "\n" in value or "\r" in value:
++        raise ValueError(f"{name} must be configured and contain at least {minimum} non-newline characters")
++    return value
++
++
++def _validate_webhook(value: str) -> str:
++    parsed = urlsplit(value)
++    try:
++        parsed.port
++    except ValueError as exc:
++        raise ValueError("BYOC_ALERT_WEBHOOK_URL contains an invalid port") from exc
++    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
++        raise ValueError("BYOC_ALERT_WEBHOOK_URL must be an HTTPS URL without embedded userinfo or a fragment")
++    if any(char in value for char in ("\n", "\r", "\x00")):
++        raise ValueError("BYOC_ALERT_WEBHOOK_URL contains invalid control characters")
++    return value
++
++
++def _atomic_secret_write(path: Path, content: bytes) -> None:
++    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
++    absolute_parent = path.parent.absolute()
++    if path.parent.is_symlink() or absolute_parent.resolve() != absolute_parent:
++        raise ValueError(f"refusing to write secrets through a symlinked path: {path.parent}")
++    os.chmod(path.parent, stat.S_IRWXU)
++    if path.is_symlink():
++        raise ValueError(f"refusing to replace a symlink with a secret file: {path}")
++    if path.exists() and not path.is_file():
++        raise ValueError(f"refusing to replace a non-regular file with a secret file: {path}")
++    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
++    try:
++        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
++        with os.fdopen(fd, "wb", closefd=True) as stream:
++            stream.write(content)
++            stream.flush()
++            os.fsync(stream.fileno())
++        os.replace(temp_name, path)
++        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
++        dir_fd = os.open(path.parent, os.O_RDONLY)
++        try:
++            os.fsync(dir_fd)
++        finally:
++            os.close(dir_fd)
++    finally:
++        try:
++            os.unlink(temp_name)
++        except FileNotFoundError:
++            pass
++
++
++def prepare(output_dir: Path) -> list[Path]:
++    metrics_token = _required("BYOC_METRICS_TOKEN", 32)
++    grafana_password = _required("GRAFANA_ADMIN_PASSWORD", 24)
++    webhook_url = _validate_webhook(_required("BYOC_ALERT_WEBHOOK_URL", 16))
++    runbook_base = _required("BYOC_RUNBOOK_BASE_URL", 16).rstrip("/")
++    parsed_runbook = urlsplit(runbook_base)
++    try:
++        parsed_runbook.port
++    except ValueError as exc:
++        raise ValueError("BYOC_RUNBOOK_BASE_URL contains an invalid port") from exc
++    if parsed_runbook.scheme != "https" or not parsed_runbook.hostname or parsed_runbook.username or parsed_runbook.password or parsed_runbook.query or parsed_runbook.fragment:
++        raise ValueError("BYOC_RUNBOOK_BASE_URL must be an HTTPS base URL without credentials, query or fragment")
++    if secrets.compare_digest(metrics_token, grafana_password):
++        raise ValueError("BYOC_METRICS_TOKEN and GRAFANA_ADMIN_PASSWORD must be different secrets")
++    internal_key = os.getenv("INTERNAL_SERVICE_KEY", "")
++    if internal_key and secrets.compare_digest(metrics_token, internal_key):
++        raise ValueError("BYOC_METRICS_TOKEN must be independent from INTERNAL_SERVICE_KEY")
++
++    template = TEMPLATE.read_text(encoding="utf-8")
++    marker = "__BYOC_ALERT_WEBHOOK_URL_JSON__"
++    if template.count(marker) != 1:
++        raise ValueError("Alertmanager template must contain exactly one webhook URL marker")
++    alertmanager = template.replace(marker, json.dumps(webhook_url, ensure_ascii=True))
++
++    # JSON string literals are valid YAML scalars and prevent URL characters from
++    # injecting additional Prometheus rule configuration.
++    alerts_template = (ROOT / "infra/observability/prometheus/alerts.yml").read_text(encoding="utf-8")
++    runbook_paths = {
++        "__BYOC_RUNBOOK_SERVICE_DOWN_URL_JSON__": "service-down",
++        "__BYOC_RUNBOOK_READINESS_URL_JSON__": "service-readiness",
++        "__BYOC_RUNBOOK_ERRORS_URL_JSON__": "high-error-rate",
++        "__BYOC_RUNBOOK_LATENCY_URL_JSON__": "high-latency",
++        "__BYOC_RUNBOOK_SLO_URL_JSON__": "slo-burn",
++    }
++    alerts = alerts_template
++    for marker, suffix in runbook_paths.items():
++        if alerts.count(marker) != 1:
++            raise ValueError(f"Prometheus alerts must contain exactly one {marker} marker")
++        alerts = alerts.replace(marker, json.dumps(f"{runbook_base}/{suffix}", ensure_ascii=True))
++
++    # Validate the final files before any secret is written. A bad configuration
++    # must never leave a partly updated observability stack on disk.
++    try:
++        parsed_alertmanager = yaml.safe_load(alertmanager)
++        parsed_alerts = yaml.safe_load(alerts)
++    except yaml.YAMLError as exc:
++        raise ValueError("Rendered observability YAML is invalid") from exc
++    if not isinstance(parsed_alertmanager, dict) or not isinstance(parsed_alerts, dict):
++        raise ValueError("Rendered observability configuration must contain YAML mappings")
++    webhook_configs = [
++        webhook
++        for receiver in parsed_alertmanager.get("receivers", [])
++        for webhook in receiver.get("webhook_configs", [])
++    ]
++    if not webhook_configs or any(urlsplit(item.get("url", "")).scheme != "https" for item in webhook_configs):
++        raise ValueError("Rendered Alertmanager configuration must contain HTTPS webhook receivers")
++
++    files = {
++        "metrics_token.txt": metrics_token.encode("utf-8") + b"\n",
++        "grafana_admin_password.txt": grafana_password.encode("utf-8") + b"\n",
++        "alertmanager.yml": alertmanager.encode("utf-8"),
++        "alerts.yml": alerts.encode("utf-8"),
++    }
++    written: list[Path] = []
++    for filename, payload in files.items():
++        target = output_dir / filename
++        _atomic_secret_write(target, payload)
++        written.append(target)
++    return written
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--output-dir", type=Path, default=ROOT / "secrets")
++    parser.add_argument("--env-file", type=Path, default=ROOT / ".env", help="optional Compose-style data file; not executed as shell")
++    args = parser.parse_args()
++    try:
++        _load_env_file(args.env_file)
++        written = prepare(args.output_dir)
++    except (OSError, ValueError) as exc:
++        parser.error(str(exc))
++    print("Observability secrets prepared with owner-only permissions:")
++    for path in written:
++        print(f"  {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
++    print("Secret values were not printed. Keep this directory out of version control and backups without encryption.")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/scan_compose_images_v037.sh b/scripts/scan_compose_images_v037.sh
+new file mode 100755
+index 0000000..615a10d
+--- /dev/null
++++ b/scripts/scan_compose_images_v037.sh
+@@ -0,0 +1,77 @@
++#!/usr/bin/env bash
++set -Eeuo pipefail
++
++# The Trivy binary version and archive digest are intentionally pinned. Update both
++# only through a reviewed dependency change, never by downloading an unverified latest.
++TRIVY_VERSION="0.77.0"
++TRIVY_SHA256="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
++OUTPUT_DIR="${BYOC_SECURITY_REPORT_DIR:-artifacts/security}"
++
++if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
++  echo "This pinned Trivy archive is for Linux x86_64; use the supported CI runner or provide a reviewed architecture-specific build." >&2
++  exit 2
++fi
++
++command -v docker >/dev/null 2>&1 || { echo "docker is required" >&2; exit 2; }
++command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 2; }
++command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required" >&2; exit 2; }
++docker compose version >/dev/null
++
++mkdir -p "$OUTPUT_DIR"
++work_dir="$(mktemp -d)"
++trap 'rm -rf "$work_dir"' EXIT
++archive="$work_dir/trivy.tar.gz"
++curl --fail --silent --show-error --location \
++  "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
++  --output "$archive"
++printf '%s  %s\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --status || {
++  echo "Trivy archive SHA-256 verification failed" >&2
++  exit 1
++}
++tar -xzf "$archive" -C "$work_dir" trivy
++trivy="$work_dir/trivy"
++"$trivy" --version
++
++# Scan all images referenced by the production Compose stack. `pull` obtains only
++# upstream images; `build` rebuilds local service images from their Dockerfiles.
++# Avoid pulling images for services that are built from this checkout.
++# Pull only non-buildable upstream services, then build every local image.
++docker compose pull --ignore-buildable
++docker compose build --parallel
++mapfile -t images < <(docker compose config --images | sed '/^[[:space:]]*$/d' | sort -u)
++(( ${#images[@]} > 0 )) || { echo "No Compose images were found to scan" >&2; exit 1; }
++
++scan_failures=0
++for image in "${images[@]}"; do
++  slug="$(printf '%s' "$image" | sed 's/[^A-Za-z0-9_.-]/_/g')"
++  image_id="$(docker image inspect --format '{{.Id}}' "$image")"
++  if [[ ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
++    echo "Could not resolve an immutable local image ID for $image" >&2
++    scan_failures=1
++    continue
++  fi
++  echo "Scanning image: $image ($image_id)"
++  if ! "$trivy" image \
++    --exit-code 1 \
++    --severity HIGH,CRITICAL \
++    --scanners vuln \
++    --format json \
++    --output "$OUTPUT_DIR/${slug}.trivy.json" \
++    "$image_id"; then
++    scan_failures=1
++  fi
++  if ! "$trivy" image \
++    --scanners vuln \
++    --format cyclonedx \
++    --output "$OUTPUT_DIR/${slug}.cdx.json" \
++    "$image_id"; then
++    scan_failures=1
++  fi
++done
++
++if (( scan_failures != 0 )); then
++  echo "One or more Compose images failed vulnerability scanning or SBOM generation." >&2
++  exit 1
++fi
++
++echo "All Compose images passed the configured High/Critical vulnerability gate; CycloneDX SBOMs are in $OUTPUT_DIR."
+diff --git a/scripts/tests/test_offsite_backup_v035.py b/scripts/tests/test_offsite_backup_v035.py
+index ebe7cd2..00a87d5 100644
+--- a/scripts/tests/test_offsite_backup_v035.py
++++ b/scripts/tests/test_offsite_backup_v035.py
+@@ -27,7 +27,8 @@ class FakeS3:
+         return {"ServerSideEncryptionConfiguration": {"Rules": [{"ApplyServerSideEncryptionByDefault": {
+             "SSEAlgorithm": "aws:kms", "KMSMasterKeyID": "arn:aws:kms:ap-south-1:123456789012:key/11111111-1111-1111-1111-111111111111"}}]}}
+     def get_object_lock_configuration(self, **kwargs):
+-        if not self.object_lock: raise RuntimeError("Object Lock missing")
++        if not self.object_lock:
++            raise RuntimeError("Object Lock missing")
+         return {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {
+             "Mode": "COMPLIANCE", "Days": self.retention_days}}}}
+     def upload_file(self, filename, bucket, key, ExtraArgs):
+diff --git a/scripts/tests/test_prepare_observability_v036.py b/scripts/tests/test_prepare_observability_v036.py
+new file mode 100644
+index 0000000..9b8f561
+--- /dev/null
++++ b/scripts/tests/test_prepare_observability_v036.py
+@@ -0,0 +1,162 @@
++from __future__ import annotations
++
++import os
++import stat
++from pathlib import Path
++
++import pytest
++
++from scripts import prepare_observability_v036 as prepare_module
++
++
++VALID_ENV = {
++    "BYOC_METRICS_TOKEN": "metrics-token-0123456789-abcdefghijklmnopqrstuvwxyz",
++    "GRAFANA_ADMIN_PASSWORD": "grafana-admin-password-0123456789-abcdef",
++    "BYOC_ALERT_WEBHOOK_URL": "https://alerts.example.com/hooks/byoc?token=not-a-real-secret",
++    "BYOC_RUNBOOK_BASE_URL": "https://runbooks.example.com/byoc",
++    "INTERNAL_SERVICE_KEY": "separate-internal-key-0123456789",
++}
++
++
++@pytest.fixture
++def configured_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    for name, value in VALID_ENV.items():
++        monkeypatch.setenv(name, value)
++
++
++def test_prepare_writes_four_owner_only_files_and_never_prints_secrets(
++    tmp_path: Path, configured_env: None, capsys: pytest.CaptureFixture[str]
++) -> None:
++    outputs = prepare_module.prepare(tmp_path / "secrets")
++    assert {path.name for path in outputs} == {
++        "metrics_token.txt", "grafana_admin_password.txt", "alertmanager.yml", "alerts.yml"
++    }
++    assert stat.S_IMODE((tmp_path / "secrets").stat().st_mode) == 0o700
++    assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in outputs)
++    assert (tmp_path / "secrets/metrics_token.txt").read_text().strip() == VALID_ENV["BYOC_METRICS_TOKEN"]
++    import yaml
++    generated_alertmanager = yaml.safe_load((tmp_path / "secrets/alertmanager.yml").read_text())
++    generated_webhook = generated_alertmanager["receivers"][0]["webhook_configs"][0]["url"]
++    assert generated_webhook == VALID_ENV["BYOC_ALERT_WEBHOOK_URL"]
++    assert "not-a-real-secret" not in capsys.readouterr().out
++
++
++def test_prepare_quotes_webhook_and_runbook_urls_as_yaml_scalars(
++    tmp_path: Path, configured_env: None
++) -> None:
++    prepare_module.prepare(tmp_path / "secrets")
++    import yaml
++
++    alertmanager = yaml.safe_load((tmp_path / "secrets/alertmanager.yml").read_text())
++    alerts = yaml.safe_load((tmp_path / "secrets/alerts.yml").read_text())
++    url = alertmanager["receivers"][0]["webhook_configs"][0]["url"]
++    assert url == VALID_ENV["BYOC_ALERT_WEBHOOK_URL"]
++    runbook_urls = [
++        rule["annotations"]["runbook_url"]
++        for group in alerts["groups"]
++        for rule in group["rules"]
++        if "annotations" in rule and "runbook_url" in rule["annotations"]
++    ]
++    assert len(runbook_urls) == 5
++    assert all(url.startswith(VALID_ENV["BYOC_RUNBOOK_BASE_URL"]) for url in runbook_urls)
++
++
++@pytest.mark.parametrize("name,value", [
++    ("BYOC_METRICS_TOKEN", "too-short"),
++    ("GRAFANA_ADMIN_PASSWORD", "short"),
++    ("BYOC_ALERT_WEBHOOK_URL", "http://alerts.example.com/hook"),
++    ("BYOC_ALERT_WEBHOOK_URL", "https://user:pass@alerts.example.com/hook"),
++    ("BYOC_ALERT_WEBHOOK_URL", "https://alerts.example.com/hook#fragment"),
++    ("BYOC_RUNBOOK_BASE_URL", "http://runbooks.example.com"),
++    ("BYOC_RUNBOOK_BASE_URL", "https://user:pass@runbooks.example.com"),
++    ("BYOC_RUNBOOK_BASE_URL", "https://runbooks.example.com?token=x"),
++])
++def test_prepare_rejects_unsafe_or_weak_environment(
++    tmp_path: Path, configured_env: None, monkeypatch: pytest.MonkeyPatch,
++    name: str, value: str
++) -> None:
++    monkeypatch.setenv(name, value)
++    with pytest.raises(ValueError):
++        prepare_module.prepare(tmp_path / "secrets")
++    assert not (tmp_path / "secrets").exists()
++
++
++def test_prepare_rejects_reused_internal_service_key(
++    tmp_path: Path, configured_env: None, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    monkeypatch.setenv("BYOC_METRICS_TOKEN", VALID_ENV["INTERNAL_SERVICE_KEY"])
++    with pytest.raises(ValueError, match="independent"):
++        prepare_module.prepare(tmp_path / "secrets")
++
++
++def test_prepare_rejects_symlinked_output_directory(
++    tmp_path: Path, configured_env: None
++) -> None:
++    target = tmp_path / "target"
++    target.mkdir()
++    link = tmp_path / "secrets-link"
++    link.symlink_to(target, target_is_directory=True)
++    with pytest.raises(ValueError, match="symlink"):
++        prepare_module.prepare(link)
++    assert not list(target.iterdir())
++
++
++def test_prepare_rejects_symlinked_secret_file(
++    tmp_path: Path, configured_env: None
++) -> None:
++    output = tmp_path / "secrets"
++    output.mkdir(mode=0o700)
++    sensitive = tmp_path / "outside.txt"
++    sensitive.write_text("do-not-overwrite")
++    (output / "metrics_token.txt").symlink_to(sensitive)
++    with pytest.raises(ValueError, match="symlink"):
++        prepare_module.prepare(output)
++    assert sensitive.read_text() == "do-not-overwrite"
++
++
++def test_prepare_fails_before_writing_files_when_template_marker_is_invalid(
++    tmp_path: Path, configured_env: None, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    bad_template = tmp_path / "alertmanager.yml.template"
++    bad_template.write_text("route: {}\n")
++    monkeypatch.setattr(prepare_module, "TEMPLATE", bad_template)
++    with pytest.raises(ValueError, match="marker"):
++        prepare_module.prepare(tmp_path / "secrets")
++    assert not (tmp_path / "secrets").exists()
++
++
++def test_env_file_is_parsed_as_data_and_does_not_execute_shell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    env_file = tmp_path / ".env"
++    marker = tmp_path / "should-not-exist"
++    env_file.write_text(
++        "BYOC_METRICS_TOKEN='token-with-#-and-=characters'\n"
++        'GRAFANA_ADMIN_PASSWORD="grafana\\npassword-0123456789"\n'
++        f"SAFE_VALUE=$(touch {marker})\n",
++        encoding="utf-8",
++    )
++    monkeypatch.delenv("BYOC_METRICS_TOKEN", raising=False)
++    monkeypatch.delenv("GRAFANA_ADMIN_PASSWORD", raising=False)
++    prepare_module._load_env_file(env_file)
++    assert not marker.exists()
++    assert os.environ["BYOC_METRICS_TOKEN"] == "token-with-#-and-=characters"
++    assert os.environ["GRAFANA_ADMIN_PASSWORD"] == "grafana\npassword-0123456789"
++
++
++def test_process_environment_overrides_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    env_file = tmp_path / ".env"
++    env_file.write_text("BYOC_METRICS_TOKEN=file-value\n", encoding="utf-8")
++    monkeypatch.setenv("BYOC_METRICS_TOKEN", "environment-value")
++    prepare_module._load_env_file(env_file)
++    assert os.environ["BYOC_METRICS_TOKEN"] == "environment-value"
++
++
++def test_env_file_rejects_interpolation_in_observability_secrets_without_execution(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    marker = tmp_path / "must-not-be-created"
++    env_file = tmp_path / ".env"
++    env_file.write_text(f"BYOC_METRICS_TOKEN=$(touch {marker})\n", encoding="utf-8")
++    monkeypatch.delenv("BYOC_METRICS_TOKEN", raising=False)
++    with pytest.raises(ValueError, match="interpolation"):
++        prepare_module._load_env_file(env_file)
++    assert not marker.exists()
+diff --git a/scripts/tests/test_validate_security_workflow_v037.py b/scripts/tests/test_validate_security_workflow_v037.py
+new file mode 100644
+index 0000000..cf811b4
+--- /dev/null
++++ b/scripts/tests/test_validate_security_workflow_v037.py
+@@ -0,0 +1,22 @@
++from __future__ import annotations
++
++from scripts.validate_security_workflow_v037 import _unpinned_action_references
++
++
++def test_detects_unpinned_step_actions_in_yaml_list_syntax() -> None:
++    text = """
++steps:
++  - uses: actions/checkout@v4
++  - uses: actions/setup-python@0123456789abcdef0123456789abcdef01234567 # pinned
++  - uses: ./ .github/actions/local
++"""
++    assert _unpinned_action_references(text) == ["actions/checkout@v4"]
++
++
++def test_accepts_full_sha_pins_and_local_actions() -> None:
++    text = """
++steps:
++  - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # release
++  - uses: ./.github/actions/local
++"""
++    assert _unpinned_action_references(text) == []
+diff --git a/scripts/tests/test_verify_security_evidence_v037.py b/scripts/tests/test_verify_security_evidence_v037.py
+new file mode 100644
+index 0000000..22c973b
+--- /dev/null
++++ b/scripts/tests/test_verify_security_evidence_v037.py
+@@ -0,0 +1,157 @@
++from __future__ import annotations
++
++import base64
++import hashlib
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++import pytest
++from cryptography.hazmat.primitives import serialization
++from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
++
++from scripts.verify_security_evidence_v037 import REQUIRED_SCOPE, _canonical_payload, verify
++
++
++NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
++
++
++def _write_evidence(tmp_path: Path, **payload_overrides):
++    private_key = Ed25519PrivateKey.generate()
++    public_key = private_key.public_key().public_bytes(
++        encoding=serialization.Encoding.Raw,
++        format=serialization.PublicFormat.Raw,
++    )
++    report = tmp_path / "pentest-report.pdf"
++    report.write_bytes(b"%PDF-1.7\nindependent penetration test report\n%%EOF\n")
++    payload = {
++        "schema_version": 1,
++        "target": "byoc-production",
++        "engagement_id": "BYOC-PT-2026-0042",
++        "completed_at": (NOW - timedelta(days=14)).isoformat(),
++        "valid_until": (NOW + timedelta(days=76)).isoformat(),
++        "assessor": {"name": "Independent Security Assessor", "organization": "Example Security Labs", "independent": True},
++        "scope": sorted(REQUIRED_SCOPE),
++        "report_sha256": hashlib.sha256(report.read_bytes()).hexdigest(),
++        "findings": {"critical_open": 0, "high_open": 0, "medium_open": 2, "low_open": 4},
++        "retest_attested": True,
++    }
++    payload.update(payload_overrides)
++    envelope = {
++        "payload": payload,
++        "signature_b64": base64.b64encode(private_key.sign(_canonical_payload(payload))).decode("ascii"),
++    }
++    evidence = tmp_path / "pentest-evidence.json"
++    evidence.write_text(json.dumps(envelope), encoding="utf-8")
++    public_b64 = base64.b64encode(public_key).decode("ascii")
++    return evidence, report, public_b64
++
++
++def test_verifies_signed_independent_current_report_and_report_checksum(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(tmp_path)
++    result = verify(evidence, report, public_key, now=NOW)
++    assert result["signature_verified"] is True
++    assert result["scope_items"] == len(REQUIRED_SCOPE)
++    assert result["open_findings"]["medium_open"] == 2
++
++
++def test_rejects_tampered_payload(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(tmp_path)
++    envelope = json.loads(evidence.read_text())
++    envelope["payload"]["findings"]["high_open"] = 1
++    evidence.write_text(json.dumps(envelope))
++    with pytest.raises(ValueError, match="signature"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_report_checksum_mismatch(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(tmp_path)
++    report.write_bytes(b"%PDF-1.7\nchanged report bytes\n%%EOF\n")
++    with pytest.raises(ValueError, match="checksum"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_expired_report(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(
++        tmp_path,
++        valid_until=(NOW - timedelta(seconds=1)).isoformat(),
++    )
++    with pytest.raises(ValueError, match="expired"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_validity_that_ends_before_assessment_completion(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(
++        tmp_path,
++        completed_at=(NOW - timedelta(days=2)).isoformat(),
++        valid_until=(NOW - timedelta(days=3)).isoformat(),
++    )
++    with pytest.raises(ValueError, match="extend beyond the completion"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_boolean_schema_version(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(tmp_path, schema_version=True)
++    with pytest.raises(ValueError, match="schema version"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_non_pdf_report_even_when_signed_digest_matches(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(tmp_path)
++    report.write_bytes(b"this is not a PDF")
++    envelope = json.loads(evidence.read_text())
++    envelope["payload"]["report_sha256"] = hashlib.sha256(report.read_bytes()).hexdigest()
++    private_key = Ed25519PrivateKey.generate()
++    # Re-sign with a matching key and public key so the PDF-type check is reached.
++    public_key_raw = private_key.public_key().public_bytes(
++        encoding=serialization.Encoding.Raw,
++        format=serialization.PublicFormat.Raw,
++    )
++    envelope["signature_b64"] = base64.b64encode(
++        private_key.sign(_canonical_payload(envelope["payload"]))
++    ).decode("ascii")
++    evidence.write_text(json.dumps(envelope))
++    with pytest.raises(ValueError, match="not a PDF"):
++        verify(evidence, report, base64.b64encode(public_key_raw).decode("ascii"), now=NOW)
++
++
++def test_rejects_stale_report_even_if_validity_was_misrepresented(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(
++        tmp_path,
++        completed_at=(NOW - timedelta(days=91)).isoformat(),
++        valid_until=(NOW + timedelta(days=20)).isoformat(),
++    )
++    with pytest.raises(ValueError, match="90-day"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_missing_critical_scope(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(tmp_path, scope=sorted(REQUIRED_SCOPE - {"tenant-isolation-and-object-authorization"}))
++    with pytest.raises(ValueError, match="missing required scope"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_open_critical_or_high_findings(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(
++        tmp_path,
++        findings={"critical_open": 0, "high_open": 1, "medium_open": 0, "low_open": 0},
++    )
++    with pytest.raises(ValueError, match="zero open Critical and High"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_non_independent_assessor(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(
++        tmp_path,
++        assessor={"name": "Internal Team", "organization": "BYOC", "independent": False},
++    )
++    with pytest.raises(ValueError, match="independent"):
++        verify(evidence, report, public_key, now=NOW)
++
++
++def test_rejects_invalid_key_or_missing_retest_attestation(tmp_path: Path):
++    evidence, report, public_key = _write_evidence(tmp_path, retest_attested=False)
++    with pytest.raises(ValueError, match="retested"):
++        verify(evidence, report, public_key, now=NOW)
++    with pytest.raises(ValueError, match="trusted Ed25519"):
++        verify(evidence, report, "", now=NOW)
+diff --git a/scripts/validate_observability_config_v036.py b/scripts/validate_observability_config_v036.py
+new file mode 100644
+index 0000000..8f6e1b1
+--- /dev/null
++++ b/scripts/validate_observability_config_v036.py
+@@ -0,0 +1,125 @@
++#!/usr/bin/env python3
++"""Validate the versioned Prometheus, Blackbox, Alertmanager and Grafana config."""
++from __future__ import annotations
++
++import json
++import sys
++from pathlib import Path
++
++import yaml
++
++ROOT = Path(__file__).resolve().parents[1]
++EXPECTED_SERVICES = {
++    "catalog-service", "architecture-advisor-service", "entitlements-service",
++    "organization-service", "github-integration-service", "infrastructure-service",
++    "pipeline-service", "deployment-service", "provisioning-service",
++}
++EXPECTED_ALERTS = {
++    "BYOCServiceMetricsMissing", "BYOCServiceReadinessFailed",
++    "BYOCServiceHighErrorRate", "BYOCServiceLatencyP95High",
++    "BYOCServiceSLOBurnRateCritical",
++}
++
++
++def _read_yaml(path: Path) -> dict:
++    try:
++        value = yaml.safe_load(path.read_text(encoding="utf-8"))
++    except (OSError, yaml.YAMLError) as exc:
++        raise ValueError(f"invalid YAML: {path.relative_to(ROOT)}") from exc
++    if not isinstance(value, dict):
++        raise ValueError(f"expected YAML mapping: {path.relative_to(ROOT)}")
++    return value
++
++
++def validate() -> list[str]:
++    prometheus = _read_yaml(ROOT / "infra/observability/prometheus/prometheus.yml")
++    alerts = _read_yaml(ROOT / "infra/observability/prometheus/alerts.yml")
++    blackbox = _read_yaml(ROOT / "infra/observability/blackbox/blackbox.yml")
++    grafana_ds = _read_yaml(ROOT / "infra/observability/grafana/provisioning/datasources/prometheus.yml")
++    grafana_dashboards = _read_yaml(ROOT / "infra/observability/grafana/provisioning/dashboards/byoc.yml")
++    alertmanager_template = (ROOT / "infra/observability/alertmanager/alertmanager.yml.template").read_text(encoding="utf-8")
++    dashboard = json.loads((ROOT / "infra/observability/dashboards/byoc-platform-overview.json").read_text(encoding="utf-8"))
++    compose = _read_yaml(ROOT / "docker-compose.observability.yml")
++
++    jobs = {item.get("job_name"): item for item in prometheus.get("scrape_configs", [])}
++    service_job = jobs.get("byoc-services")
++    ready_job = jobs.get("byoc-readiness")
++    if not service_job or service_job.get("metrics_path") != "/internal/prometheus-metrics":
++        raise ValueError("Prometheus must scrape authenticated /internal/prometheus-metrics endpoints")
++    if service_job.get("bearer_token_file") != "/run/secrets/metrics-token":
++        raise ValueError("Prometheus must authenticate metrics scrapes using the mounted token file")
++    targets = set(service_job.get("static_configs", [{}])[0].get("targets", []))
++    actual_services = {target.rsplit(":", 1)[0] for target in targets}
++    if actual_services != EXPECTED_SERVICES:
++        raise ValueError(f"metrics scrape services differ from expected API set: {sorted(actual_services ^ EXPECTED_SERVICES)}")
++    if not ready_job or ready_job.get("metrics_path") != "/probe":
++        raise ValueError("Prometheus must probe service readiness through Blackbox Exporter")
++    readiness_targets = set(ready_job.get("static_configs", [{}])[0].get("targets", []))
++    expected_readiness = {f"http://{service}:8000/ready" for service in EXPECTED_SERVICES}
++    if readiness_targets != expected_readiness:
++        raise ValueError("readiness probes must cover all nine API services exactly once")
++    if not any(item.get("replacement") == "blackbox-exporter:9115" for item in ready_job.get("relabel_configs", [])):
++        raise ValueError("readiness probes must route through the internal Blackbox Exporter")
++
++    rule_names = {
++        rule.get("alert")
++        for group in alerts.get("groups", [])
++        for rule in group.get("rules", [])
++        if isinstance(rule, dict) and isinstance(rule.get("alert"), str)
++    }
++    if rule_names != EXPECTED_ALERTS:
++        raise ValueError("Prometheus alert rules are missing or unexpectedly renamed")
++    if "__BYOC_ALERT_WEBHOOK_URL_JSON__" not in alertmanager_template:
++        raise ValueError("Alertmanager template must keep webhook URL in a generated secret file")
++    if blackbox.get("modules", {}).get("http_2xx", {}).get("http", {}).get("valid_status_codes") != [200]:
++        raise ValueError("Blackbox readiness module must require HTTP 200")
++    if not blackbox.get("modules", {}).get("http_2xx", {}).get("http", {}).get("fail_if_body_not_matches_regexp"):
++        raise ValueError("Blackbox readiness module must validate a ready/ok response body")
++
++    panel_ids = [panel.get("id") for panel in dashboard.get("panels", [])]
++    if dashboard.get("uid") != "byoc-platform-overview" or len(panel_ids) < 6 or len(set(panel_ids)) != len(panel_ids):
++        raise ValueError("Grafana dashboard identity or panel IDs are invalid")
++    if grafana_ds.get("datasources", [{}])[0].get("url") != "http://prometheus:9090":
++        raise ValueError("Grafana datasource must use the internal Prometheus service")
++    if grafana_dashboards.get("providers", [{}])[0].get("options", {}).get("path") != "/var/lib/grafana/dashboards":
++        raise ValueError("Grafana dashboard provisioning path is invalid")
++
++    services = compose.get("services", {})
++    required = {"prometheus", "blackbox-exporter", "alertmanager", "grafana"}
++    if set(services) != required:
++        raise ValueError(f"observability Compose services must be exactly {sorted(required)}")
++    for service in services.values():
++        if "observability" not in service.get("profiles", []):
++            raise ValueError("observability services must be opt-in via the observability profile")
++        if "no-new-privileges:true" not in [str(item) for item in service.get("security_opt", [])]:
++            raise ValueError("observability services must disable privilege escalation")
++    alertmanager_healthcheck = services["alertmanager"].get("healthcheck", {}).get("test", [])
++    if not any("127.0.0.1:9093/-/ready" in str(item) for item in alertmanager_healthcheck):
++        raise ValueError("Alertmanager healthcheck must use its /-/ready endpoint on port 9093")
++    for service_name in ("prometheus", "grafana"):
++        published = services[service_name].get("ports", [])
++        if not published or not all(str(item).startswith("${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:") for item in published):
++            raise ValueError(f"{service_name} must bind to localhost by default")
++    return [
++        "9 authenticated service metrics targets",
++        "9 database/readiness probe targets",
++        "5 SLO/availability alert rules",
++        "HTTPS Alertmanager webhook template",
++        "Prometheus, Blackbox, Grafana provisioning and dashboard",
++        "localhost-only optional observability Compose profile",
++    ]
++
++
++def main() -> int:
++    try:
++        checks = validate()
++    except (ValueError, OSError, json.JSONDecodeError) as exc:
++        print(f"FAIL observability configuration: {exc}", file=sys.stderr)
++        return 1
++    for check in checks:
++        print(f"PASS {check}")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/validate_security_workflow_v037.py b/scripts/validate_security_workflow_v037.py
+new file mode 100644
+index 0000000..1f84631
+--- /dev/null
++++ b/scripts/validate_security_workflow_v037.py
+@@ -0,0 +1,153 @@
++#!/usr/bin/env python3
++"""Fail closed on unpinned third-party actions or missing supply-chain jobs."""
++from __future__ import annotations
++
++import re
++import sys
++from pathlib import Path
++
++import yaml
++
++ROOT = Path(__file__).resolve().parents[1]
++WORKFLOW = ROOT / ".github/workflows/security-supply-chain.yml"
++DEPENDABOT = ROOT / ".github/dependabot.yml"
++SHA_REF = re.compile(r"^[0-9a-f]{40}$")
++REQUIRED_JOBS = {
++    "secret-detection", "filesystem-security", "python-dependencies",
++    "dashboard-dependencies", "container-security-and-sbom", "workflow-policy",
++}
++REQUIRED_PIP_DIRS = {
++    "/services/catalog-service", "/services/entitlements-service",
++    "/services/organization-service", "/services/architecture-advisor-service",
++    "/services/github-integration-service", "/services/pipeline-service",
++    "/services/deployment-service", "/services/infrastructure-service",
++    "/services/provisioning-service", "/packages/platform-common",
++}
++REQUIRED_DOCKER_DIRS = {
++    "/services/architecture-advisor-service", "/services/catalog-service",
++    "/services/deployment-service", "/services/entitlements-service",
++    "/services/github-integration-service", "/services/infrastructure-service",
++    "/services/organization-service", "/services/pipeline-service",
++    "/services/provisioning-service",
++}
++REQUIRED_TERRAFORM_DIRS = {
++    "/infra/acceptance/aws", "/infra/acceptance/azure", "/infra/acceptance/gcp",
++    "/infra/aws/production-backup-bucket-v035",
++}
++
++def _unpinned_action_references(workflow_text: str) -> list[str]:
++    unpinned: list[str] = []
++    for match in re.finditer(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", workflow_text, re.MULTILINE):
++        reference = match.group(1)
++        if reference.startswith("./"):
++            continue
++        if "@" not in reference or not SHA_REF.fullmatch(reference.rsplit("@", 1)[1]):
++            unpinned.append(reference)
++    return unpinned
++
++
++def validate() -> list[str]:
++    workflow_text = WORKFLOW.read_text(encoding="utf-8")
++    workflow = yaml.safe_load(workflow_text)
++    if not isinstance(workflow, dict):
++        raise ValueError("security workflow must be a YAML mapping")
++    jobs = workflow.get("jobs")
++    if not isinstance(jobs, dict) or not REQUIRED_JOBS.issubset(jobs):
++        raise ValueError("security workflow is missing a required scan job")
++    workflow_files = sorted((ROOT / ".github/workflows").glob("*.yml"))
++    workflow_files += sorted((ROOT / ".github/workflows").glob("*.yaml"))
++    unpinned: list[str] = []
++    for workflow_path in workflow_files:
++        text = workflow_path.read_text(encoding="utf-8")
++        try:
++            parsed = yaml.safe_load(text)
++        except yaml.YAMLError as exc:
++            raise ValueError(f"invalid workflow YAML: {workflow_path.relative_to(ROOT)}") from exc
++        if not isinstance(parsed, dict):
++            raise ValueError(f"workflow must be a YAML mapping: {workflow_path.relative_to(ROOT)}")
++        unpinned.extend(
++            f"{workflow_path.relative_to(ROOT)}: {reference}"
++            for reference in _unpinned_action_references(text)
++        )
++    if unpinned:
++        raise ValueError("every third-party action in every workflow must be pinned to a full commit SHA: " + "; ".join(unpinned))
++    if "fetch-depth: 0" not in workflow_text:
++        raise ValueError("secret detection must fetch full git history")
++    for required in ("pip-audit==2.10.1", "npm audit --audit-level=high", "CRITICAL,HIGH", "version: v0.77.0"):
++        if required not in workflow_text:
++            raise ValueError(f"security workflow is missing required check: {required}")
++    if "ignore-unfixed: true" in workflow_text:
++        raise ValueError("High/Critical filesystem findings must not be silently ignored when no fix is published")
++    image_scanner = (ROOT / "scripts/scan_compose_images_v037.sh").read_text(encoding="utf-8")
++    if (
++        "--format cyclonedx" not in image_scanner
++        or "--exit-code 1" not in image_scanner
++        or "docker compose pull --ignore-buildable" not in image_scanner
++        or "docker image inspect --format '{{.Id}}'" not in image_scanner
++        or "--ignore-unfixed" in image_scanner
++    ):
++        raise ValueError("Compose image scan must fail on all High/Critical findings and generate SBOMs for immutable image IDs")
++
++    dependabot = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))
++    updates = dependabot.get("updates", []) if isinstance(dependabot, dict) else []
++    pip_dirs = {
++        item.get("directory")
++        for item in updates
++        if item.get("package-ecosystem") == "pip"
++    }
++    if not REQUIRED_PIP_DIRS.issubset(pip_dirs):
++        raise ValueError("Dependabot must cover every service and platform-common Python dependency directory")
++    docker_dirs = {
++        item.get("directory")
++        for item in updates
++        if item.get("package-ecosystem") == "docker"
++    }
++    if docker_dirs != REQUIRED_DOCKER_DIRS:
++        raise ValueError(
++            "Dependabot Docker updates must cover every service Dockerfile exactly; "
++            f"missing={sorted(REQUIRED_DOCKER_DIRS - docker_dirs)}, "
++            f"unexpected={sorted(docker_dirs - REQUIRED_DOCKER_DIRS)}"
++        )
++    terraform_dirs = {
++        item.get("directory")
++        for item in updates
++        if item.get("package-ecosystem") == "terraform"
++    }
++    if terraform_dirs != REQUIRED_TERRAFORM_DIRS:
++        raise ValueError(
++            "Dependabot Terraform updates must cover all managed Terraform roots exactly; "
++            f"missing={sorted(REQUIRED_TERRAFORM_DIRS - terraform_dirs)}, "
++            f"unexpected={sorted(terraform_dirs - REQUIRED_TERRAFORM_DIRS)}"
++        )
++    npm_dirs = {
++        item.get("directory")
++        for item in updates
++        if item.get("package-ecosystem") == "npm"
++    }
++    if npm_dirs != {"/web/dashboard"}:
++        raise ValueError("Dependabot npm updates must cover the dashboard lockfile")
++    ecosystems = {item.get("package-ecosystem") for item in updates}
++    if not {"github-actions", "pip", "npm", "docker", "terraform"}.issubset(ecosystems):
++        raise ValueError("Dependabot must cover Actions, Python, npm, Docker and Terraform updates")
++    return [
++        f"all external actions in {len(workflow_files)} workflows pinned to full commit SHAs",
++        "full git history secret scanning configured",
++        "Python, npm, filesystem and image scans configured",
++        "image scanning generates CycloneDX SBOMs",
++        "Dependabot covers all service dependency ecosystems",
++    ]
++
++
++def main() -> int:
++    try:
++        checks = validate()
++    except (OSError, ValueError, yaml.YAMLError) as exc:
++        print(f"FAIL security workflow: {exc}", file=sys.stderr)
++        return 1
++    for check in checks:
++        print(f"PASS {check}")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/verify_security_evidence_v037.py b/scripts/verify_security_evidence_v037.py
+new file mode 100644
+index 0000000..8517ce3
+--- /dev/null
++++ b/scripts/verify_security_evidence_v037.py
+@@ -0,0 +1,182 @@
++#!/usr/bin/env python3
++"""Verify signed, current independent penetration-test evidence for production."""
++from __future__ import annotations
++
++import argparse
++import base64
++import hashlib
++import hmac
++import json
++import os
++import sys
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++from typing import Any
++
++from cryptography.exceptions import InvalidSignature
++from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
++
++REQUIRED_SCOPE = {
++    "tenant-isolation-and-object-authorization",
++    "oidc-jwt-session-and-token-validation",
++    "api-bola-idor-and-role-enforcement",
++    "github-webhook-signature-and-replay-protection",
++    "ci-cd-secret-exposure-and-build-isolation",
++    "cloud-credential-federation-and-iam-boundaries",
++    "terraform-worker-sandbox-and-host-escape",
++    "kubernetes-execution-namespace-rbac-and-egress",
++    "backup-encryption-retention-and-restore-access",
++}
++
++
++def _parse_timestamp(value: Any, field: str) -> datetime:
++    if not isinstance(value, str) or not value:
++        raise ValueError(f"payload.{field} must be an ISO-8601 timestamp")
++    try:
++        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
++    except ValueError as exc:
++        raise ValueError(f"payload.{field} must be an ISO-8601 timestamp") from exc
++    if parsed.tzinfo is None or parsed.utcoffset() is None:
++        raise ValueError(f"payload.{field} must include a timezone")
++    return parsed.astimezone(timezone.utc)
++
++
++def _canonical_payload(payload: dict[str, Any]) -> bytes:
++    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
++
++
++def verify(evidence_path: Path, report_path: Path, public_key_b64: str, *, now: datetime | None = None) -> dict[str, Any]:
++    if not public_key_b64:
++        raise ValueError("BYOC_PENTEST_PUBLIC_KEY_B64 must contain the assessor's trusted Ed25519 public key")
++    try:
++        public_bytes = base64.b64decode(public_key_b64, validate=True)
++    except ValueError as exc:
++        raise ValueError("BYOC_PENTEST_PUBLIC_KEY_B64 is not valid base64") from exc
++    if len(public_bytes) != 32:
++        raise ValueError("BYOC_PENTEST_PUBLIC_KEY_B64 must decode to exactly 32 Ed25519 public-key bytes")
++
++    try:
++        envelope = json.loads(evidence_path.read_text(encoding="utf-8"))
++    except (OSError, json.JSONDecodeError) as exc:
++        raise ValueError("penetration-test evidence envelope is missing or invalid JSON") from exc
++    if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature_b64"}:
++        raise ValueError("evidence envelope must contain exactly payload and signature_b64")
++    payload = envelope["payload"]
++    if not isinstance(payload, dict):
++        raise ValueError("evidence payload must be a JSON object")
++    try:
++        signature = base64.b64decode(envelope["signature_b64"], validate=True)
++    except (ValueError, TypeError) as exc:
++        raise ValueError("signature_b64 is invalid") from exc
++    try:
++        Ed25519PublicKey.from_public_bytes(public_bytes).verify(signature, _canonical_payload(payload))
++    except InvalidSignature as exc:
++        raise ValueError("penetration-test evidence signature verification failed") from exc
++
++    required_fields = {
++        "schema_version", "target", "engagement_id", "completed_at", "valid_until",
++        "assessor", "scope", "report_sha256", "findings", "retest_attested",
++    }
++    if set(payload) != required_fields:
++        raise ValueError(f"evidence payload fields must be exactly {sorted(required_fields)}")
++    if (
++        isinstance(payload.get("schema_version"), bool)
++        or payload.get("schema_version") != 1
++        or payload.get("target") != "byoc-production"
++    ):
++        raise ValueError("evidence schema version or target is not the expected BYOC production target")
++    if not isinstance(payload.get("engagement_id"), str) or not payload["engagement_id"].strip():
++        raise ValueError("payload.engagement_id is required")
++
++    assessor = payload.get("assessor")
++    if not isinstance(assessor, dict) or set(assessor) != {"name", "organization", "independent"}:
++        raise ValueError("payload.assessor must identify an independent assessor")
++    if not all(isinstance(assessor.get(key), str) and assessor[key].strip() for key in ("name", "organization")):
++        raise ValueError("assessor name and organization are required")
++    if assessor.get("independent") is not True:
++        raise ValueError("assessor must attest that the testing organization is independent")
++
++    completed = _parse_timestamp(payload.get("completed_at"), "completed_at")
++    valid_until = _parse_timestamp(payload.get("valid_until"), "valid_until")
++    observed_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
++    if completed > observed_now + timedelta(minutes=5):
++        raise ValueError("penetration-test completion time is in the future")
++    if valid_until <= completed:
++        raise ValueError("penetration-test evidence validity must extend beyond the completion time")
++    if valid_until <= observed_now:
++        raise ValueError("penetration-test evidence has expired")
++    if valid_until > completed + timedelta(days=180):
++        raise ValueError("penetration-test evidence validity may not exceed 180 days")
++    if observed_now - completed > timedelta(days=90):
++        raise ValueError("penetration-test evidence is older than the 90-day production acceptance window")
++
++    scope = payload.get("scope")
++    if not isinstance(scope, list) or any(not isinstance(item, str) for item in scope):
++        raise ValueError("payload.scope must be a list of scope identifiers")
++    missing_scope = REQUIRED_SCOPE - set(scope)
++    if missing_scope:
++        raise ValueError(f"penetration test is missing required scope: {', '.join(sorted(missing_scope))}")
++    if len(scope) != len(set(scope)):
++        raise ValueError("payload.scope must not contain duplicate entries")
++
++    report_sha256 = payload.get("report_sha256")
++    if not isinstance(report_sha256, str) or len(report_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in report_sha256):
++        raise ValueError("payload.report_sha256 must be a lowercase SHA-256 hex digest")
++    try:
++        if report_path.is_symlink() or not report_path.is_file():
++            raise ValueError("penetration-test report PDF must be a regular, non-symlink file")
++        with report_path.open("rb") as report_stream:
++            pdf_header = report_stream.read(5)
++            if pdf_header != b"%PDF-":
++                raise ValueError("penetration-test report is not a PDF document")
++            report_stream.seek(0)
++            digest = hashlib.sha256()
++            for chunk in iter(lambda: report_stream.read(1024 * 1024), b""):
++                digest.update(chunk)
++        actual_digest = digest.hexdigest()
++    except OSError as exc:
++        raise ValueError("penetration-test report PDF is not readable") from exc
++    if not hmac.compare_digest(actual_digest, report_sha256):
++        raise ValueError("penetration-test PDF checksum does not match signed evidence")
++
++    findings = payload.get("findings")
++    if not isinstance(findings, dict) or set(findings) != {"critical_open", "high_open", "medium_open", "low_open"}:
++        raise ValueError("payload.findings must contain open finding counts for all four severities")
++    for severity, count in findings.items():
++        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
++            raise ValueError(f"payload.findings.{severity} must be a non-negative integer")
++    if findings["critical_open"] or findings["high_open"]:
++        raise ValueError("production acceptance requires zero open Critical and High penetration-test findings")
++    if payload.get("retest_attested") is not True:
++        raise ValueError("assessor must attest that remediated Critical/High findings were independently retested")
++
++    return {
++        "target": payload["target"],
++        "engagement_id": payload["engagement_id"],
++        "assessor_organization": assessor["organization"],
++        "completed_at": completed.isoformat(),
++        "valid_until": valid_until.isoformat(),
++        "report_sha256": actual_digest,
++        "open_findings": findings,
++        "scope_items": len(scope),
++        "signature_verified": True,
++    }
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--evidence", type=Path, required=True, help="signed assessor evidence JSON envelope")
++    parser.add_argument("--report-pdf", type=Path, required=True, help="original penetration-test PDF whose digest is signed")
++    args = parser.parse_args()
++    try:
++        result = verify(args.evidence, args.report_pdf, os.getenv("BYOC_PENTEST_PUBLIC_KEY_B64", ""))
++    except (OSError, ValueError) as exc:
++        print(f"FAIL penetration-test evidence: {exc}", file=sys.stderr)
++        return 1
++    print("PASS independent penetration-test evidence verified")
++    print(json.dumps(result, sort_keys=True, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/services/architecture-advisor-service/app/main.py b/services/architecture-advisor-service/app/main.py
+index afdc8d0..c7040a8 100755
+--- a/services/architecture-advisor-service/app/main.py
++++ b/services/architecture-advisor-service/app/main.py
+@@ -17,6 +17,7 @@ from sqlalchemy import desc, select, text
+ from sqlalchemy.exc import IntegrityError
+ 
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ from app.db import (
+     ArchitectureDesign,
+     ArchitectureVersion,
+@@ -185,6 +186,7 @@ def create_app(
+         allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+         allow_headers=["Authorization", "Content-Type", "X-Pricing-Import-Token"],
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="architecture-advisor-service", version="0.36.0")
+ 
+     @app.get("/health")
+     def health() -> dict:
+diff --git a/services/catalog-service/Dockerfile b/services/catalog-service/Dockerfile
+index 148fb7e..907d309 100755
+--- a/services/catalog-service/Dockerfile
++++ b/services/catalog-service/Dockerfile
+@@ -1,10 +1,12 @@
+ FROM python:3.13-slim
+ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ WORKDIR /app
+-COPY requirements.txt .
++COPY packages/platform-common /packages/platform-common
++COPY services/catalog-service/requirements.txt ./requirements.txt
+ RUN pip install --no-cache-dir -r requirements.txt \
++    && pip install --no-cache-dir /packages/platform-common \
+     && useradd --create-home --uid 10001 appuser
+-COPY app ./app
++COPY services/catalog-service/app ./app
+ USER appuser
+ EXPOSE 8000
+ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+diff --git a/services/catalog-service/app/main.py b/services/catalog-service/app/main.py
+index d6b035a..38b9590 100755
+--- a/services/catalog-service/app/main.py
++++ b/services/catalog-service/app/main.py
+@@ -2,6 +2,7 @@ import os
+ 
+ from fastapi import FastAPI, HTTPException, Query
+ from fastapi.middleware.cors import CORSMiddleware
++from platform_common.observability import ObservabilityMiddleware
+ from app.catalog import CATALOG_VERSION, get_catalog_item, list_catalog
+ 
+ app = FastAPI(
+@@ -15,6 +16,7 @@ app.add_middleware(
+     allow_methods=["GET", "OPTIONS"],
+     allow_headers=["Content-Type"],
+ )
++app.add_middleware(ObservabilityMiddleware, service_name="catalog-service", version="0.36.0")
+ 
+ 
+ @app.get("/health")
+@@ -22,6 +24,11 @@ def health() -> dict:
+     return {"status": "ok", "service": "catalog-service"}
+ 
+ 
++@app.get("/ready")
++def readiness() -> dict:
++    return {"status": "ready", "service": "catalog-service"}
++
++
+ @app.get("/v1/catalog")
+ def catalog(category: str = Query(default="all", pattern="^(all|build|identify|adapt)$")) -> dict:
+     return {"catalog_version": CATALOG_VERSION, "items": list_catalog(category)}
+diff --git a/services/catalog-service/requirements-dev.txt b/services/catalog-service/requirements-dev.txt
+index c272395..fa5b657 100755
+--- a/services/catalog-service/requirements-dev.txt
++++ b/services/catalog-service/requirements-dev.txt
+@@ -1,3 +1,4 @@
+ pytest==9.0.2
+ httpx==0.28.1
+ ruff==0.14.10
++-e ../../packages/platform-common
+diff --git a/services/deployment-service/app/main.py b/services/deployment-service/app/main.py
+index b1a522c..4adb3fc 100755
+--- a/services/deployment-service/app/main.py
++++ b/services/deployment-service/app/main.py
+@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm import Session, sessionmaker
+ 
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ from app.config import Settings
+ from app.db import Deployment, DeploymentEvent, DeploymentReconciliationEvidence, DeploymentTarget, DeploymentTargetEvent, PreviewEnvironment, apply_migrations, build_engine, utc_iso, utc_now
+ from app.schemas import (
+@@ -154,6 +155,7 @@ def create_app(
+         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+         allow_headers=["Authorization", "Content-Type"],
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="deployment-service", version="0.36.0")
+ 
+     def get_session():
+         db = SessionLocal()
+diff --git a/services/entitlements-service/app/main.py b/services/entitlements-service/app/main.py
+index 757df0d..1abcf34 100755
+--- a/services/entitlements-service/app/main.py
++++ b/services/entitlements-service/app/main.py
+@@ -49,6 +49,7 @@ from app.metering import (
+     sanitize_metadata,
+ )
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ 
+ 
+ class TrialCreate(BaseModel):
+@@ -333,6 +334,7 @@ def create_app(
+         allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key", "X-Billing-Admin-Key", "Idempotency-Key"],
+         allow_credentials=False,
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="entitlements-service", version="0.36.0")
+ 
+     def get_session():
+         db = SessionLocal()
+@@ -363,6 +365,15 @@ def create_app(
+     def health() -> dict:
+         return {"status": "ok", "service": "entitlements-service", "version": "0.23.0"}
+ 
++    @app.get("/ready")
++    def readiness() -> dict[str, str]:
++        try:
++            with engine.connect() as connection:
++                connection.exec_driver_sql("SELECT 1")
++        except Exception as exc:
++            raise HTTPException(status_code=503, detail="entitlements-service database is not ready") from exc
++        return {"status": "ready", "service": "entitlements-service"}
++
+     @app.get("/v1/plans")
+     def list_plans() -> dict:
+         return plans_payload(
+diff --git a/services/github-integration-service/app/main.py b/services/github-integration-service/app/main.py
+index df8df0c..4d938c5 100755
+--- a/services/github-integration-service/app/main.py
++++ b/services/github-integration-service/app/main.py
+@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm import Session, sessionmaker
+ 
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ from app.config import GitHubSettings
+ from app.db import (
+     Base,
+@@ -361,6 +362,7 @@ def create_app(
+         allow_methods=["GET", "POST", "OPTIONS"],
+         allow_headers=["Authorization", "Content-Type", "X-GitHub-Event", "X-GitHub-Delivery", "X-Hub-Signature-256"],
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="github-integration-service", version="0.36.0")
+ 
+     def get_session():
+         db = SessionLocal()
+@@ -399,6 +401,15 @@ def create_app(
+             "webhooks_configured": bool(configured.webhook_secret),
+         }
+ 
++    @app.get("/ready")
++    def readiness() -> dict[str, str]:
++        try:
++            with engine.connect() as connection:
++                connection.exec_driver_sql("SELECT 1")
++        except Exception as exc:
++            raise HTTPException(status_code=503, detail="github-integration-service database is not ready") from exc
++        return {"status": "ready", "service": "github-integration-service"}
++
+     @app.post("/v1/organizations/{org_id}/github/install-url")
+     def create_install_url(
+         org_id: str,
+diff --git a/services/infrastructure-service/app/main.py b/services/infrastructure-service/app/main.py
+index 0199c61..d54f162 100755
+--- a/services/infrastructure-service/app/main.py
++++ b/services/infrastructure-service/app/main.py
+@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm import Session, sessionmaker
+ 
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ from app.config import Settings
+ from app.adoption import (
+     AdoptionValidationError, build_adoption_files, deterministic_zip,
+@@ -294,6 +295,7 @@ def create_app(
+         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+         allow_headers=["Authorization", "Content-Type"],
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="infrastructure-service", version="0.36.0")
+ 
+     def get_session():
+         db = SessionLocal()
+@@ -329,6 +331,15 @@ def create_app(
+     def health() -> dict[str, str]:
+         return {"status": "ok", "service": "infrastructure-service", "version": "0.8.0", "mode": "identify_and_customer_controlled_adoption"}
+ 
++    @app.get("/ready")
++    def readiness() -> dict[str, str]:
++        try:
++            with engine.connect() as connection:
++                connection.exec_driver_sql("SELECT 1")
++        except Exception as exc:
++            raise HTTPException(status_code=503, detail="infrastructure-service database is not ready") from exc
++        return {"status": "ready", "service": "infrastructure-service"}
++
+     @app.get("/v1/organizations/{org_id}/infrastructure/connections")
+     def list_connections(org_id: str, user: dict = Depends(get_current_user), db: Session = Depends(get_session)) -> dict[str, Any]:
+         require_access(org_id, user)
+diff --git a/services/organization-service/app/main.py b/services/organization-service/app/main.py
+index 04b695c..8e876a1 100755
+--- a/services/organization-service/app/main.py
++++ b/services/organization-service/app/main.py
+@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
+ 
+ from app.db import Base, Membership, Organization, Project, UserWorkspacePreference, build_engine, utc_iso
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ 
+ TrialCreator = Callable[[str, str], bool]
+ 
+@@ -90,6 +91,7 @@ def create_app(database_url: str | None = None, *, trial_creator: TrialCreator =
+         allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+         allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key"],
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="organization-service", version="0.36.0")
+ 
+     def get_session():
+         db = SessionLocal()
+diff --git a/services/pipeline-service/app/main.py b/services/pipeline-service/app/main.py
+index f070ce4..3d8a2b6 100755
+--- a/services/pipeline-service/app/main.py
++++ b/services/pipeline-service/app/main.py
+@@ -12,6 +12,7 @@ import httpx
+ from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+ from fastapi.middleware.cors import CORSMiddleware
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ from sqlalchemy import select
+ from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm import Session, sessionmaker
+@@ -103,6 +104,7 @@ def create_app(
+         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+         allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key"],
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="pipeline-service", version="0.36.0")
+ 
+     def get_session():
+         db = SessionLocal()
+diff --git a/services/provisioning-service/app/main.py b/services/provisioning-service/app/main.py
+index 003641f..02c4215 100755
+--- a/services/provisioning-service/app/main.py
++++ b/services/provisioning-service/app/main.py
+@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm import Session, sessionmaker
+ 
+ from platform_common.auth import get_current_user
++from platform_common.observability import ObservabilityMiddleware
+ from app.config import Settings
+ from app.crypto import ArtifactCipher
+ from app.audit_integrity import GENESIS_HASH, append_audit_event, verify_audit_chain
+@@ -209,6 +210,7 @@ def create_app(
+         allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+         allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+     )
++    app.add_middleware(ObservabilityMiddleware, service_name="provisioning-service", version="0.36.0")
+ 
+     def require_access(org_id: str, user: dict, *, mutate: bool = False, approve: bool = False, feature: str | None = None) -> str:
+         row = membership(org_id, user["sub"])
+diff --git a/services/provisioning-service/tests/test_azure_provisioning.py b/services/provisioning-service/tests/test_azure_provisioning.py
+index 75c12e3..7ea48a4 100755
+--- a/services/provisioning-service/tests/test_azure_provisioning.py
++++ b/services/provisioning-service/tests/test_azure_provisioning.py
+@@ -126,7 +126,7 @@ def test_azure_templates_are_version_pinned_and_have_secure_network_defaults():
+     assert 'version = "= 5.16.0"' in storage
+     # Assert the security settings independent of Terraform's canonical spacing.
+     assert re.search(r"^\s*shared_access_key_enabled\s*=\s*false\s*$", storage, re.MULTILINE)
+-    assert re.search(r"^\s*public_network_access_enabled\s*=\s*false\s*$", storage, re.MULTILINE)
++    assert re.search(r'^\s*public_network_access\s*=\s*"Disabled"\s*$', storage, re.MULTILINE)
+     assert re.search(r'^\s*sku\s*=\s*"Premium"\s*$', acr, re.MULTILINE)
+     assert re.search(r"^\s*admin_enabled\s*=\s*false\s*$", acr, re.MULTILINE)
+     assert re.search(r"^\s*public_network_access_enabled\s*=\s*false\s*$", acr, re.MULTILINE)

@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 from app.config import Settings
 from app.db import Deployment, DeploymentEvent, DeploymentReconciliationEvidence, DeploymentTarget, DeploymentTargetEvent, PreviewEnvironment, apply_migrations, build_engine, utc_iso, utc_now
 from app.schemas import (
@@ -154,6 +155,7 @@ def create_app(
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="deployment-service", version="0.36.0")
 
     def get_session():
         db = SessionLocal()

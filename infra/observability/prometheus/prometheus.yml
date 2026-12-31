@@ -1,0 +1,52 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: byoc-services
+    metrics_path: /internal/prometheus-metrics
+    scheme: http
+    bearer_token_file: /run/secrets/metrics-token
+    static_configs:
+      - targets:
+          - catalog-service:8000
+          - architecture-advisor-service:8000
+          - entitlements-service:8000
+          - organization-service:8000
+          - github-integration-service:8000
+          - infrastructure-service:8000
+          - pipeline-service:8000
+          - deployment-service:8000
+          - provisioning-service:8000
+
+  - job_name: byoc-readiness
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - http://catalog-service:8000/ready
+          - http://architecture-advisor-service:8000/ready
+          - http://entitlements-service:8000/ready
+          - http://organization-service:8000/ready
+          - http://github-integration-service:8000/ready
+          - http://infrastructure-service:8000/ready
+          - http://pipeline-service:8000/ready
+          - http://deployment-service:8000/ready
+          - http://provisioning-service:8000/ready
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

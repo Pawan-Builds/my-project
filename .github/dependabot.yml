@@ -1,0 +1,136 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      github-actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'chore(deps)'
+
+  - package-ecosystem: pip
+    directory: /services/catalog-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/entitlements-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/organization-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/architecture-advisor-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/github-integration-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/pipeline-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/deployment-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/infrastructure-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /services/provisioning-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: pip
+    directory: /packages/platform-common
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: npm
+    directory: /web/dashboard
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 10
+    groups:
+      dashboard-dependencies:
+        patterns: ['*']
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/catalog-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/pipeline-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/architecture-advisor-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/deployment-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/entitlements-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/github-integration-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/infrastructure-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/organization-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: docker
+    directory: /services/provisioning-service
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: terraform
+    directory: /infra/acceptance/aws
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: terraform
+    directory: /infra/acceptance/azure
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: terraform
+    directory: /infra/acceptance/gcp
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }
+
+  - package-ecosystem: terraform
+    directory: /infra/aws/production-backup-bucket-v035
+    schedule: { interval: weekly }
+    commit-message: { prefix: 'chore(deps)' }

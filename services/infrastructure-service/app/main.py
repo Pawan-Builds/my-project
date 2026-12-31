@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 from app.config import Settings
 from app.adoption import (
     AdoptionValidationError, build_adoption_files, deterministic_zip,
@@ -294,6 +295,7 @@ def create_app(
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="infrastructure-service", version="0.36.0")
 
     def get_session():
         db = SessionLocal()
@@ -328,6 +330,15 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "infrastructure-service", "version": "0.8.0", "mode": "identify_and_customer_controlled_adoption"}
+
+    @app.get("/ready")
+    def readiness() -> dict[str, str]:
+        try:
+            with engine.connect() as connection:
+                connection.exec_driver_sql("SELECT 1")
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="infrastructure-service database is not ready") from exc
+        return {"status": "ready", "service": "infrastructure-service"}
 
     @app.get("/v1/organizations/{org_id}/infrastructure/connections")
     def list_connections(org_id: str, user: dict = Depends(get_current_user), db: Session = Depends(get_session)) -> dict[str, Any]:

@@ -1,0 +1,24 @@
+BYOC v0.36.0 + v0.37.0 implementation file inventory
+
+The implementation ZIP includes all changed/new repository files at their original paths:
+- .env.example, .gitignore, Makefile, docker-compose.yml, docker-compose.observability.yml
+- .github/dependabot.yml and every modified/new .github/workflows/*.yml workflow
+- SECURITY.md
+- docs/operations/incident-response-v036.md
+- docs/operations/production-observability-v036.md
+- docs/security/production-security-assessment-v037.md
+- infra/observability/{prometheus,alertmanager,blackbox,grafana}/...
+- packages/platform-common/platform_common/observability.py
+- packages/platform-common/tests/test_observability.py
+- app/main.py instrumentation/readiness changes in all nine services
+- services/catalog-service/Dockerfile and requirements-dev.txt
+- services/provisioning-service/tests/test_azure_provisioning.py (updates assertion to the non-deprecated AzureRM property already used by the template)
+- scripts/prepare_observability_v036.py
+- scripts/validate_observability_config_v036.py
+- scripts/scan_compose_images_v037.sh
+- scripts/validate_security_workflow_v037.py
+- scripts/verify_security_evidence_v037.py
+- new regression tests under scripts/tests/
+- root BUILD_STATUS.md and CHANGELOG.md plus version-specific build, changelog, patch and readiness documentation
+
+The archive includes the generated unified patch as a convenience. The source files are the primary deliverable and can be extracted directly into the v0.35 project root.

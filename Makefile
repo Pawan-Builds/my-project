@@ -480,3 +480,67 @@ offsite-restore-drill-v035:
 
 test-release-v035: test-release-v034 test-offsite-backup-v035 validate-production-terraform-v035
 	python -m py_compile scripts/offsite_backup_v035.py scripts/restore_offsite_backup_v035.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py
+
+# v0.36.0: authenticated low-cardinality service telemetry, readiness probes,
+# SLO alerts, webhook routing and a local/staging Grafana operations stack.
+.PHONY: test-observability-v036 validate-observability-v036 prepare-observability-v036 \
+	up-observability-v036 down-observability-v036 logs-observability-v036 test-release-v036
+
+OBSERVABILITY_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability
+
+test-observability-v036:
+	python -m pytest -q packages/platform-common/tests/test_observability.py scripts/tests/test_prepare_observability_v036.py
+
+validate-observability-v036:
+	python scripts/validate_observability_config_v036.py
+	$(OBSERVABILITY_COMPOSE) config --quiet
+
+prepare-observability-v036:
+	python scripts/prepare_observability_v036.py
+
+# Starts the core platform and optional operations stack. It never removes data volumes.
+up-observability-v036: validate-observability-v036 prepare-observability-v036
+	$(OBSERVABILITY_COMPOSE) up -d
+
+# Stop only the optional monitoring containers; named metrics data volumes are preserved.
+down-observability-v036:
+	$(OBSERVABILITY_COMPOSE) stop prometheus blackbox-exporter alertmanager grafana
+
+logs-observability-v036:
+	$(OBSERVABILITY_COMPOSE) logs -f --tail=150 prometheus blackbox-exporter alertmanager grafana
+
+test-release-v036: test-release-v035 test-observability-v036 validate-observability-v036
+	python -m py_compile scripts/prepare_observability_v036.py scripts/validate_observability_config_v036.py
+	python -m compileall -q services packages scripts
+
+# v0.37.0: secret/dependency/container scanning, image SBOMs and signed external
+# penetration-test evidence verification. CI runs the networked scanners separately.
+.PHONY: test-security-evidence-v037 validate-security-workflow-v037 \
+	scan-compose-images-v037 verify-security-evidence-v037 test-release-v037 production-go-live-gate-v037
+
+BYOC_PENTEST_EVIDENCE ?= security-evidence/byoc-pentest.json
+BYOC_PENTEST_REPORT_PDF ?= security-evidence/byoc-pentest-report.pdf
+
+test-security-evidence-v037:
+	python -m pytest -q scripts/tests/test_verify_security_evidence_v037.py
+
+validate-security-workflow-v037:
+	python scripts/validate_security_workflow_v037.py
+	bash -n scripts/scan_compose_images_v037.sh
+
+scan-compose-images-v037:
+	bash scripts/scan_compose_images_v037.sh
+
+verify-security-evidence-v037:
+	@test -n "$$BYOC_PENTEST_PUBLIC_KEY_B64" || (echo "Set BYOC_PENTEST_PUBLIC_KEY_B64 using the assessor's independently obtained public key" >&2; exit 2)
+	@test -f "$(BYOC_PENTEST_EVIDENCE)" || (echo "Missing signed penetration-test evidence: $(BYOC_PENTEST_EVIDENCE)" >&2; exit 2)
+	@test -f "$(BYOC_PENTEST_REPORT_PDF)" || (echo "Missing original penetration-test PDF: $(BYOC_PENTEST_REPORT_PDF)" >&2; exit 2)
+	python scripts/verify_security_evidence_v037.py --evidence "$(BYOC_PENTEST_EVIDENCE)" --report-pdf "$(BYOC_PENTEST_REPORT_PDF)"
+
+test-release-v037: test-release-v036 test-security-evidence-v037 validate-security-workflow-v037
+	python -m py_compile scripts/verify_security_evidence_v037.py scripts/validate_security_workflow_v037.py
+	python -m compileall -q services packages scripts
+
+# This is the explicit final promotion gate. It requires a real, signed independent
+# penetration-test report; unit tests alone must not mark the platform security-approved.
+production-go-live-gate-v037: test-release-v037 verify-security-evidence-v037

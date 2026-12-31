@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: BYOC Operations
+    orgId: 1
+    folder: BYOC Operations
+    type: file
+    disableDeletion: true
+    editable: false
+    options:
+      path: /var/lib/grafana/dashboards

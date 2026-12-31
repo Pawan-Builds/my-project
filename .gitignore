@@ -20,5 +20,15 @@ htmlcov/
 .idea/
 .vscode/
 
-# Local BuildKit mTLS material; never commit private keys or certificates.
+# Local BuildKit mTLS material, production and observability credentials.
+# Never commit private keys, certificates or generated secret files.
 /secrets/
+*.agekey
+*.ageidentity
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Security scan reports, SBOMs and external assessor evidence are not source files.
+/artifacts/security/
+/security-evidence/

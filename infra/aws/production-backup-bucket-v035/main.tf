@@ -8,19 +8,19 @@ terraform {
 variable "region" { type = string }
 variable "bucket_name" { type = string }
 variable "backup_role_name" {
-  type = string
+  type        = string
   description = "Existing platform backup automation IAM role name to attach the least-privilege policy to."
 }
 variable "retention_days" {
-  type = number
+  type    = number
   default = 90
   validation {
-    condition = var.retention_days >= 35 && var.retention_days <= 3650
+    condition     = var.retention_days >= 35 && var.retention_days <= 3650
     error_message = "Backup retention must be between 35 and 3650 days."
   }
 }
 variable "tags" {
-  type = map(string)
+  type    = map(string)
   default = { managed_by = "byoc-platform", purpose = "platform-backups" }
 }
 
@@ -125,7 +125,7 @@ data "aws_iam_policy_document" "backups" {
       type        = "AWS"
       identifiers = ["*"]
     }
-    actions = ["s3:PutObject"]
+    actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.backups.arn}/byoc-production/*"]
     condition {
       test     = "StringNotEquals"
@@ -151,7 +151,7 @@ data "aws_iam_policy_document" "backups" {
 }
 
 resource "aws_iam_policy" "backup_operator" {
-  name = "byoc-platform-offsite-backup-${substr(sha256(var.bucket_name), 0, 8)}"
+  name   = "byoc-platform-offsite-backup-${substr(sha256(var.bucket_name), 0, 8)}"
   policy = data.aws_iam_policy_document.backup_operator.json
 }
 
@@ -178,8 +178,8 @@ data "aws_iam_policy_document" "backup_operator" {
     resources = [aws_s3_bucket.backups.arn]
   }
   statement {
-    sid = "UseCustomerManagedBackupKey"
-    actions = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey", "kms:GetKeyRotationStatus"]
+    sid       = "UseCustomerManagedBackupKey"
+    actions   = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey", "kms:GetKeyRotationStatus"]
     resources = [aws_kms_key.backups.arn]
   }
 }

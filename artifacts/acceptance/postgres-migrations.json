@@ -1,0 +1,118 @@
+{
+  "checked_at": "2026-12-31T12:30:09.575764+00:00",
+  "format": "byoc.postgresql-migration-acceptance.v1",
+  "postgres_host": "127.0.0.1",
+  "postgres_major_tested": 16,
+  "services": [
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_organizations",
+      "migrations_applied": [
+        "0001_workspace_preferences.sql",
+        "0002_four_plan_names_v023.sql"
+      ],
+      "postgres_major": 16,
+      "required_tables": 4,
+      "schema_contract_sha256": "69fad9ede297849d23134d2829202060c36aff1cf0ad1902f7fe03e064de2bcd",
+      "service": "organizations",
+      "status": "PASS",
+      "tls": false
+    },
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_entitlements",
+      "migrations_applied": [
+        "0001_usage_metering.sql",
+        "0002_verified_billing.sql",
+        "0003_razorpay_bank_billing.sql"
+      ],
+      "postgres_major": 16,
+      "required_tables": 8,
+      "schema_contract_sha256": "98893ff6fbc1084704e88cf11bebf48ae7bafc4438b336223a02c3c6dc9c752e",
+      "service": "entitlements",
+      "status": "PASS",
+      "tls": false
+    },
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_architecture_advisor",
+      "migrations_applied": [
+        "0001_architecture_studio.sql",
+        "0002_finops.sql"
+      ],
+      "postgres_major": 16,
+      "required_tables": 9,
+      "schema_contract_sha256": "bdce430ad144e1c6251dfb4635f5460b0f309299763bae0ca3c404185eba9fb2",
+      "service": "architecture_advisor",
+      "status": "PASS",
+      "tls": false
+    },
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_github_integrations",
+      "migrations_applied": [],
+      "postgres_major": 16,
+      "required_tables": 6,
+      "schema_contract_sha256": "768a1c08c113dc52279754482bd5d50332204e7413567fdb095a6a86d856cfee",
+      "service": "github_integrations",
+      "status": "PASS",
+      "tls": false
+    },
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_infrastructure",
+      "migrations_applied": [
+        "0002_adoption.sql"
+      ],
+      "postgres_major": 16,
+      "required_tables": 7,
+      "schema_contract_sha256": "2d462950d5d69ba2306f7a972e60c5184d28c7f8f99a5dfd6612f9397126e7cb",
+      "service": "infrastructure",
+      "status": "PASS",
+      "tls": false
+    },
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_pipelines",
+      "migrations_applied": [
+        "0002_add_test_target.sql",
+        "0003_application_delivery.sql"
+      ],
+      "postgres_major": 16,
+      "required_tables": 6,
+      "schema_contract_sha256": "2f1148c7979b68a2523f80627886c75522b53b89dcafc9b6fab447b5995e693a",
+      "service": "pipelines",
+      "status": "PASS",
+      "tls": false
+    },
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_deployments",
+      "migrations_applied": [
+        "0002_application_delivery.sql",
+        "0003_reconciliation_evidence.sql"
+      ],
+      "postgres_major": 16,
+      "required_tables": 6,
+      "schema_contract_sha256": "abc2a5fdd180965218eaaeea687d2076070a10c5a80e4f336a9b03ad7bcb27f5",
+      "service": "deployments",
+      "status": "PASS",
+      "tls": false
+    },
+    {
+      "database_name": "byoc_v034_f56cd3b9c4_provisioning",
+      "migrations_applied": [
+        "0001_provisioning.sql",
+        "0002_provisioning_verification.sql",
+        "0003_customer_delivery.sql",
+        "0004_azure_targets.sql",
+        "0005_gcp_targets.sql",
+        "0006_governance_drift.sql",
+        "0007_compliance_monitoring.sql",
+        "0008_audit_integrity.sql",
+        "0009_execution_safety.sql"
+      ],
+      "postgres_major": 16,
+      "required_tables": 14,
+      "schema_contract_sha256": "023d114de5bf09dbd9e6e0c2c5ce68883431d85eb463babd7905bd58db50cdfa",
+      "service": "provisioning",
+      "status": "PASS",
+      "tls": false
+    }
+  ],
+  "status": "PASS",
+  "temporary_databases_removed": true
+}

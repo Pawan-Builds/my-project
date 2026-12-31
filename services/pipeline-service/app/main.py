@@ -12,6 +12,7 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -103,6 +104,7 @@ def create_app(
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Internal-Service-Key"],
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="pipeline-service", version="0.36.0")
 
     def get_session():
         db = SessionLocal()

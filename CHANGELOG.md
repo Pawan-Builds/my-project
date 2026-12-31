@@ -176,3 +176,19 @@ See the previous release notes and per-version installation instructions in the 
 - Added disposable PostgreSQL migration integration to release CI.
 - Added encrypted/versioned/offsite PostgreSQL backup sets with KMS, Object Lock COMPLIANCE, exact-version index and restore drills.
 - Added AWS backup bucket/KMS Terraform module; updated deprecated AzureRM storage setting.
+
+## v0.36.0 — Production operations and observability
+
+- Added shared HTTP metrics and JSON request logs across all nine API services, using bounded route-template labels and request correlation IDs without tenant IDs or raw request paths.
+- Added an authenticated `/internal/prometheus-metrics` endpoint using a dedicated `BYOC_METRICS_TOKEN`; preserved the deployment service's existing `/internal/metrics` endpoint.
+- Added readiness checks, Prometheus and Blackbox scraping, five availability/SLO alert rules, HTTPS Alertmanager webhook configuration, Grafana provisioning/dashboard, and an opt-in localhost-bound Compose monitoring profile.
+- Added a secret generator that validates inputs and rendered YAML and writes owner-only secret files.
+- Added severity definitions, incident roles, alert runbooks and operational response procedures.
+
+## v0.37.0 — Supply-chain security and production security gate
+
+- Added full-history Gitleaks scanning, Trivy filesystem vulnerability/misconfiguration/secret scanning, Python `pip-audit`, dashboard `npm audit`, and Compose image vulnerability scans.
+- Added CycloneDX SBOM generation for the immutable local image IDs that were scanned; High/Critical findings are not silently suppressed as unfixed.
+- Pinned every external GitHub Action in all 12 workflow files to full commit SHAs and expanded Dependabot coverage to all service Dockerfiles, Python dependencies, dashboard npm dependencies and Terraform roots.
+- Added a strict Ed25519 signed-evidence verifier for an independent penetration test, original report PDF digest, complete security scope, freshness/expiry, retest attestation and zero open Critical/High findings.
+- Added explicit documentation for required GitHub rulesets, private vulnerability reporting, security review and the production promotion gate.

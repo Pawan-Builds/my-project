@@ -217,3 +217,13 @@ Not run: live PostgreSQL backup/restore, Docker/Compose validation or image buil
 - Restore evidence verifies archive integrity, successful transactional restore, `SELECT 1` and user-table count. It does not yet compare every application's row-level/business invariants.
 
 **Release status: implementation and local unit validation complete; production acceptance remains gated on the live checks above.** Do not describe the platform as production-certified until those records have been collected.
+
+## BYOC v0.36.0 — Operations, telemetry and incident response
+
+Implemented authenticated low-cardinality Prometheus metrics, structured request-ID logs, readiness checks for the API services, Prometheus/Blackbox/Alertmanager/Grafana configuration, SLO alert rules, an optional local/staging Compose monitoring profile, secret preparation, and incident runbooks. The new scrape endpoint is `/internal/prometheus-metrics`; the existing deployment-service `/internal/metrics` route remains unchanged. See `BUILD_STATUS-v0.36.0.md` and `docs/operations/production-observability-v036.md`.
+
+## BYOC v0.37.0 — Supply-chain and production security controls
+
+Implemented full-history secret scanning, Trivy filesystem and image scanning, Python and dashboard dependency audits, CycloneDX SBOM generation for immutable local image IDs, full commit-SHA pins across all 12 GitHub workflow files, complete Dependabot coverage for service dependencies and Terraform roots, and a signed independent penetration-test evidence verifier. See `BUILD_STATUS-v0.37.0.md` and `PRODUCTION_READINESS-v0.37.0.md`.
+
+Authoring validation against the v0.35 baseline: 16 platform-common tests, 146 script tests, and 376 service tests passed; one PostgreSQL-only integration test was skipped because the dedicated test database was not configured. Ruff, Python compileall, observability configuration validation, security workflow validation, shell syntax, YAML parsing and `git diff --check` passed. Docker Compose CLI/image builds, Terraform CLI validation, hosted GitHub security scans, dashboard build, live Prometheus/Alertmanager delivery, production cluster scrapes and independent penetration testing were not run in this authoring environment. This is an implementation patch, not production certification.

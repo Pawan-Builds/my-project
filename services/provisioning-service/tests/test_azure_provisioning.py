@@ -126,7 +126,7 @@ def test_azure_templates_are_version_pinned_and_have_secure_network_defaults():
     assert 'version = "= 5.16.0"' in storage
     # Assert the security settings independent of Terraform's canonical spacing.
     assert re.search(r"^\s*shared_access_key_enabled\s*=\s*false\s*$", storage, re.MULTILINE)
-    assert re.search(r"^\s*public_network_access_enabled\s*=\s*false\s*$", storage, re.MULTILINE)
+    assert re.search(r'^\s*public_network_access\s*=\s*"Disabled"\s*$', storage, re.MULTILINE)
     assert re.search(r'^\s*sku\s*=\s*"Premium"\s*$', acr, re.MULTILINE)
     assert re.search(r"^\s*admin_enabled\s*=\s*false\s*$", acr, re.MULTILINE)
     assert re.search(r"^\s*public_network_access_enabled\s*=\s*false\s*$", acr, re.MULTILINE)

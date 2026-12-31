@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from platform_common.auth import get_current_user
+from platform_common.observability import ObservabilityMiddleware
 from app.config import GitHubSettings
 from app.db import (
     Base,
@@ -361,6 +362,7 @@ def create_app(
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-GitHub-Event", "X-GitHub-Delivery", "X-Hub-Signature-256"],
     )
+    app.add_middleware(ObservabilityMiddleware, service_name="github-integration-service", version="0.36.0")
 
     def get_session():
         db = SessionLocal()
@@ -398,6 +400,15 @@ def create_app(
             "github_app_configured": bool(configured.app_id and configured.app_slug),
             "webhooks_configured": bool(configured.webhook_secret),
         }
+
+    @app.get("/ready")
+    def readiness() -> dict[str, str]:
+        try:
+            with engine.connect() as connection:
+                connection.exec_driver_sql("SELECT 1")
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="github-integration-service database is not ready") from exc
+        return {"status": "ready", "service": "github-integration-service"}
 
     @app.post("/v1/organizations/{org_id}/github/install-url")
     def create_install_url(

@@ -1,0 +1,21 @@
+{
+  "uid": "byoc-platform-overview",
+  "title": "BYOC Platform Operations",
+  "tags": ["byoc", "slo", "operations"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Request rate by service", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "targets": [{"expr": "sum by (service) (rate(byoc_http_requests_total[5m]))", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []}},
+    {"id": 2, "type": "timeseries", "title": "5xx error ratio", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "targets": [{"expr": "sum by (service) (rate(byoc_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum by (service) (rate(byoc_http_requests_total[5m])), 0.001)", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}},
+    {"id": 3, "type": "timeseries", "title": "p95 request latency", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}, "targets": [{"expr": "histogram_quantile(0.95, sum by (service, le) (rate(byoc_http_request_duration_seconds_bucket[5m])))", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}},
+    {"id": 4, "type": "timeseries", "title": "Requests in flight", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}, "targets": [{"expr": "sum by (service) (byoc_http_requests_in_flight)", "legendFormat": "{{service}}"}], "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}},
+    {"id": 5, "type": "stat", "title": "Readiness probes passing", "gridPos": {"h": 4, "w": 8, "x": 0, "y": 16}, "targets": [{"expr": "avg(probe_success{job=\"byoc-readiness\"})", "legendFormat": "Pass ratio"}], "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}},
+    {"id": 6, "type": "stat", "title": "Scrape targets up", "gridPos": {"h": 4, "w": 8, "x": 8, "y": 16}, "targets": [{"expr": "sum(up{job=\"byoc-services\"})", "legendFormat": "Up"}], "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}},
+    {"id": 7, "type": "stat", "title": "Service count", "gridPos": {"h": 4, "w": 8, "x": 16, "y": 16}, "targets": [{"expr": "count(byoc_service_info)", "legendFormat": "Services"}], "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []}}
+  ],
+  "time": {"from": "now-6h", "to": "now"},
+  "templating": {"list": []},
+  "annotations": {"list": []}
+}
