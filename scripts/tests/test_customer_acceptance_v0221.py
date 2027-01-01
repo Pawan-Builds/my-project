@@ -90,11 +90,11 @@ def test_pricing_contract_helper_accepts_four_exact_plans():
     runner.request = lambda url, token=None: (200, {
         "items": [
             {"name": "Free", "yearly_price_per_month_paise": 0, "monthly_price_per_month_paise": 0, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": None},
-            {"name": "Base", "yearly_price_per_month_paise": 3_000_000, "monthly_price_per_month_paise": 3_900_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
-            {"name": "Professional", "yearly_price_per_month_paise": 20_000_000, "monthly_price_per_month_paise": 26_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
-            {"name": "Enterprise", "yearly_price_per_month_paise": 40_000_000, "monthly_price_per_month_paise": 52_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+            {"name": "Base", "yearly_price_per_month_paise": 3_500_000, "monthly_price_per_month_paise": 4_550_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
+            {"name": "Professional", "yearly_price_per_month_paise": 9_500_000, "monthly_price_per_month_paise": 12_350_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+            {"name": "Enterprise", "yearly_price_per_month_paise": 17_500_000, "monthly_price_per_month_paise": 22_750_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
         ],
-        "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
+        "pricing_catalog_version": "2027-01-01", "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
     }, 1)
     runner.check_pricing_catalogue()
     assert runner.results[-1].outcome == "PASS"
@@ -107,11 +107,11 @@ def test_pricing_contract_helper_rejects_wrong_amounts():
     runner.request = lambda url, token=None: (200, {
         "items": [
             {"name": "Free", "yearly_price_per_month_paise": 0, "monthly_price_per_month_paise": 0, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": None},
-            {"name": "Base", "yearly_price_per_month_paise": 3_000_000, "monthly_price_per_month_paise": 3_250_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
-            {"name": "Professional", "yearly_price_per_month_paise": 20_000_000, "monthly_price_per_month_paise": 26_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
-            {"name": "Enterprise", "yearly_price_per_month_paise": 40_000_000, "monthly_price_per_month_paise": 52_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+            {"name": "Base", "yearly_price_per_month_paise": 3_500_000, "monthly_price_per_month_paise": 4_500_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
+            {"name": "Professional", "yearly_price_per_month_paise": 9_500_000, "monthly_price_per_month_paise": 12_350_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+            {"name": "Enterprise", "yearly_price_per_month_paise": 17_500_000, "monthly_price_per_month_paise": 22_750_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
         ],
-        "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
+        "pricing_catalog_version": "2027-01-01", "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
     }, 1)
     runner.check_pricing_catalogue()
     assert runner.results[-1].outcome == "FAIL"

@@ -309,7 +309,7 @@ export default function PricingPage() {
             <div className="pricing-card-top"><span className="pricing-plan-name">{plan.name}</span>{free ? <span className="pricing-pill">Forever free</span> : plan.recommended_payment_method === "razorpay" ? <span className="pricing-pill">Razorpay recommended</span> : <span className="pricing-pill">Bank transfer recommended</span>}</div>
             <p className="pricing-plan-description">{plan.description}</p>
             <div className="pricing-price-block">
-              {free ? <><strong>₹0</strong><span>forever</span></> : <><strong>{formatRupees(perMonth)}</strong><span>per month</span></>}
+              {free ? <><strong>₹0</strong><span>forever</span></> : <><strong>{formatRupees(perMonth)}</strong><span>per month · {period === "yearly" ? "yearly plan" : "monthly plan"}</span></>}
             </div>
             {!free && <div className="pricing-term-note">{annualTermText}<br /><small>Checkout total with 18% GST: {formatRupees(gstTotal)}</small></div>}
             {free && <div className="pricing-term-note">No payment, card or time limit.</div>}

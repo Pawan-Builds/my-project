@@ -244,3 +244,10 @@ Added an authenticated, tenant-scoped CSV export endpoint for daily cloud spend.
 ## v0.42.0 — FinOps cost allocation and showback
 
 Implemented tenant-scoped, audited read-only showback reporting by service, account, region or exact provider tag. Full Architecture Advisor tests and dashboard source-contract checks passed in the build environment. Ruff, TypeScript production build, Terraform, Docker and live acceptance remain to be validated on the release workstation; see `BUILD_STATUS-v0.42.0.md`.
+
+## v0.43.0 — 2027-01-01
+
+- Implemented updated INR pricing, immutable checkout quote evidence and safe idempotent order replay.
+- Added a mandatory local Compose disposable-PostgreSQL test runner for the existing provisioning integration gate.
+- Entitlements: 45 passed; scripts: 168 passed; focused acceptance/PostgreSQL-runner tests: 25 passed; Python compileall and dashboard static validators passed in the isolated build environment.
+- Full target-environment release certification is pending Ruff, dashboard `npm run lint && npm run build`, Docker/Compose and the actual PostgreSQL integration test. See `BUILD_STATUS-v0.43.0.md`.

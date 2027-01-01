@@ -1,0 +1,970 @@
+--- /dev/null
++++ b/APPLY-v0.43.0.md
+@@ -0,0 +1,41 @@
++# Apply BYOC v0.43.0
++
++This is an incremental source overlay for the v0.42.0 baseline. It is not a full repository replacement.
++
++## What changes
++
++- Publishes the new INR price catalogue effective 1 January 2027: Free ₹0; Base ₹35,000/yearly monthly equivalent; Professional ₹95,000; Enterprise ₹1,75,000.
++- Retains the existing 30% monthly uplift, 18% GST, yearly default, Razorpay/NEFT-RTGS billing availability and non-auto-renewing prepaid terms.
++- Keeps existing order amounts locked; adds a catalogue-versioned `checkout_price_locked` audit event and safe idempotent checkout replay.
++- Replaces the v0.42 release's missing-URL-only PostgreSQL guard with a mandatory PostgreSQL runner. Local runs provision a uniquely named temporary DB from the repository's Compose postgres service, run the real integration test, and drop only that DB.
++- Adds pricing and PostgreSQL gate regression tests and product operations documentation.
++
++## Apply
++
++From the repository root, back up/commit your current working tree, then extract this ZIP without changing directory structure:
++
++```bash
++unzip -o byoc-v0.43.0-commercial-pricing-postgres-gate.zip -d .
++```
++
++Check the archive checksum against `byoc-v0.43.0-commercial-pricing-postgres-gate.zip.sha256` (the checksum file is included in the release download separately).
++
++## Validate
++
++```bash
++source .venv/bin/activate
++make test-commercial-pricing-v043
++make test-release-v043
++```
++
++`make test-release-v043` runs the complete inherited v0.42 release chain plus v0.43 validation. If `BYOC_PROVISIONING_TEST_DATABASE_URL` is unset, the mandatory PostgreSQL check uses the local Compose `postgres` service and a temporary database. It never uses SQLite for that release gate.
++
++For local automatic PostgreSQL setup, Docker Compose and a reachable mapped `POSTGRES_PORT` are required. For CI, set `BYOC_PROVISIONING_TEST_DATABASE_URL` to a fresh, migrated, disposable PostgreSQL database. Do not point it at production or a shared database.
++
++## Important billing behavior
++
++Previously created orders and invoices are not rewritten. Existing idempotency keys continue to return the original order and price. New checkout orders use the v0.43 catalogue. Notify existing customers of price changes according to their agreements before applying them to commercial operations.
++
++## Rollback
++
++Revert the v0.43 overlay in source control and deploy the previous application release. Do not edit or delete billing orders, invoices, audit rows, payment-provider orders or customer data to roll back application code. A v0.43-created order remains stored with its original server-calculated amount and audit evidence.
+--- /dev/null
++++ b/BUILD_STATUS-v0.43.0.md
+@@ -0,0 +1,32 @@
++# Build status — v0.43.0
++
++Baseline: v0.42.0 (user-reported full chain passed through Terraform, Docker image build, dashboard production build and all service suites; its final mandatory PostgreSQL gate stopped because `BYOC_PROVISIONING_TEST_DATABASE_URL` was missing).
++
++## Implemented
++
++- New effective pricing catalogue, all checkout and tax values, catalogue-version metadata, audit quote locking and replay-safe idempotency.
++- Updated customer-acceptance pricing contract and dashboard pricing-period label.
++- Mandatory PostgreSQL release runner with local Compose temporary database mode and external disposable-URL mode.
++- Regression tests and operational/apply documentation.
++
++## Validation run in the isolated build environment
++
++| Check | Result |
++|---|---:|
++| Entitlements service suite | 45 passed |
++| Full scripts test suite | 169 passed |
++| Focused acceptance + PostgreSQL runner tests | 26 passed |
++| Python `compileall` | Passed |
++| Dashboard route validation | Passed |
++| Dashboard product-surface validation | Passed |
++| Dashboard interactivity validation | Passed |
++| Make release target dry-run | Passed; v0.42 mandatory PostgreSQL gate remains in the v0.43 dependency chain |
++| Ruff | Not run: Ruff executable unavailable in this build environment |
++| TypeScript/lint + Next.js production build | Not run: dashboard `node_modules` not present in this build environment |
++| Docker Compose PostgreSQL setup and real PostgreSQL integration test | Not run: Docker executable unavailable in this build environment |
++
++The focused PostgreSQL gate unit tests pass. They do not replace the real PostgreSQL integration test. The local release environment must run `make test-release-v043` with Docker Compose available; the PostgreSQL gate is mandatory and fails closed if its setup or real integration test fails.
++
++## Release decision
++
++Source changes and unit/integration-independent regressions are validated. Full production release certification is pending the target environment's Ruff, dashboard build, Docker/Compose and real PostgreSQL release gate. Do not label the complete v0.43 release as fully green until `make test-release-v043` exits successfully in that environment.
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -244,3 +244,10 @@
+ ## v0.42.0 — FinOps cost allocation and showback
+ 
+ Implemented tenant-scoped, audited read-only showback reporting by service, account, region or exact provider tag. Full Architecture Advisor tests and dashboard source-contract checks passed in the build environment. Ruff, TypeScript production build, Terraform, Docker and live acceptance remain to be validated on the release workstation; see `BUILD_STATUS-v0.42.0.md`.
++
++## v0.43.0 — 2027-01-01
++
++- Implemented updated INR pricing, immutable checkout quote evidence and safe idempotent order replay.
++- Added a mandatory local Compose disposable-PostgreSQL test runner for the existing provisioning integration gate.
++- Entitlements: 45 passed; scripts: 168 passed; focused acceptance/PostgreSQL-runner tests: 25 passed; Python compileall and dashboard static validators passed in the isolated build environment.
++- Full target-environment release certification is pending Ruff, dashboard `npm run lint && npm run build`, Docker/Compose and the actual PostgreSQL integration test. See `BUILD_STATUS-v0.43.0.md`.
+--- /dev/null
++++ b/CHANGELOG-v0.43.0.md
+@@ -0,0 +1,25 @@
++# Changelog — v0.43.0
++
++Release date: 1 January 2027
++
++## Changed
++
++- Updated published INR plan pricing: Base ₹35,000, Professional ₹95,000 and Enterprise ₹1,75,000 on the annual monthly-equivalent display; Free remains ₹0.
++- Retained the existing 30% monthly uplift, 18% GST, annual prepayment, yearly default and no-auto-renew terms.
++- Versioned the pricing catalogue as `2027-01-01` and exposed that version in the public plans payload and checkout-price audit evidence.
++- Changed idempotent checkout replay to use the original persisted quote, not the current catalogue. Conflicting requests with a reused idempotency key return HTTP 409.
++- Clarified that the pricing card amount is a per-month equivalent for the selected billing period.
++- Replaced the missing PostgreSQL test URL hard-stop with a mandatory runner that uses either a caller-provided disposable PostgreSQL URL or an isolated temporary DB created from local Compose PostgreSQL.
++
++## Added
++
++- Full pricing/GST calculation assertions for all four plans.
++- Checkout quote-lock and catalogue-change idempotency tests.
++- PostgreSQL gate unit tests for generated database identifiers, port parsing, URL credential encoding, migration ordering and fail-safe cleanup.
++- Operational instructions covering PostgreSQL release testing, price publication, existing order handling and rollback.
++
++## Compatibility and data safety
++
++- No database schema migration is required for billing; quote evidence uses the existing billing payment audit table.
++- Existing orders and invoices remain unchanged.
++- The PostgreSQL gate does not delete Compose volumes or application databases. It drops only the uniquely generated test database that it created itself. Externally supplied test databases are never dropped by the helper.
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -221,3 +221,10 @@
+ ## v0.42.0 — FinOps cost allocation and showback
+ 
+ Added read-only service/account/region/resource-tag showback from imported daily line items, with provider/currency separation, credit preservation, explicit untagged groups and per-currency reconciliation. Added bounded query execution, membership/entitlement enforcement, tag validation, no-store headers, audit evidence and dashboard controls. No database migration is required; see `BUILD_STATUS-v0.42.0.md` and `PRODUCTION_READINESS-v0.42.0.md`.
++
++## v0.43.0 — 2027-01-01
++
++- Updated INR commercial pricing: Base ₹35,000, Professional ₹95,000, Enterprise ₹1,75,000; Free remains ₹0.
++- Preserved 30% monthly uplift, 18% GST and yearly default; versioned the catalogue and persisted checkout quote audit evidence.
++- Kept old orders/invoices immutable and made checkout idempotency replay return its original locked amount.
++- Added the mandatory safe PostgreSQL release runner with isolated local Compose database provisioning.
+--- a/Makefile
++++ b/Makefile
+@@ -321,8 +321,7 @@
+ 	python -m pytest -q scripts/tests/test_provisioning_migration_v028.py
+ 
+ test-provisioning-postgres-v028:
+-	@test -n "$$BYOC_PROVISIONING_TEST_DATABASE_URL" || (echo "ERROR: set BYOC_PROVISIONING_TEST_DATABASE_URL to a disposable, migrated PostgreSQL database; the release gate must not silently skip the real database test." >&2; exit 2)
+-	PYTHONPATH=services/provisioning-service:packages/platform-common python -m pytest -q services/provisioning-service/tests/test_postgres_execution_safety_v028.py
++	python scripts/run_provisioning_postgres_gate_v043.py
+ 
+ test-release-v028: test-release-v027 test-provisioning-execution-v028 validate-provisioning-migration-v028 test-provisioning-postgres-v028
+ 
+@@ -613,3 +612,20 @@
+ 	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/app/schemas.py services/architecture-advisor-service/tests/test_finops.py
+ 	python -m compileall -q services packages scripts
+ 	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
++
++
++# v0.43.0: revised INR commercial catalogue, immutable checkout quote audit,
++# and safe replay of idempotent orders after published price changes.
++.PHONY: test-commercial-pricing-v043 test-release-v043
++
++test-commercial-pricing-v043:
++	cd services/entitlements-service && python -m pytest -q
++	python -m pytest -q scripts/tests/test_customer_acceptance_v0221.py scripts/tests/test_provisioning_postgres_gate_v043.py
++	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
++
++# The inherited release chain still runs the mandatory real PostgreSQL test.
++# Locally it provisions and destroys its own disposable database; it never skips.
++test-release-v043: test-release-v042 test-commercial-pricing-v043
++	ruff check services packages scripts
++	python -m compileall -q services packages scripts
++	cd web/dashboard && npm run lint && npm run build
+--- /dev/null
++++ b/PATCH-FILES-v0.43.0.txt
+@@ -0,0 +1,20 @@
++BYOC v0.43.0 source overlay file manifest
++
++APPLY-v0.43.0.md
++BUILD_STATUS-v0.43.0.md
++BUILD_STATUS.md
++CHANGELOG-v0.43.0.md
++CHANGELOG.md
++Makefile
++PRODUCTION_READINESS-v0.43.0.md
++docs/operations/commercial-pricing-and-postgres-gate-v043.md
++docs/product/product-decisions.md
++docs/product/trial-and-entitlement-model.md
++scripts/customer_acceptance_v0221.py
++scripts/run_provisioning_postgres_gate_v043.py
++scripts/tests/test_customer_acceptance_v0221.py
++scripts/tests/test_provisioning_postgres_gate_v043.py
++services/entitlements-service/app/billing.py
++services/entitlements-service/app/main.py
++services/entitlements-service/tests/test_billing_v023.py
++web/dashboard/app/pricing/page.tsx
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.43.0.md
+@@ -0,0 +1,25 @@
++# Production readiness — v0.43.0
++
++## Scope
++
++Commercial price update, checkout quote immutability and safe mandatory PostgreSQL release-gate provisioning.
++
++## Implemented safeguards
++
++- Integer paise is the source of truth for every published rate and checkout amount.
++- GST is calculated server-side; seller/buyer state tax split remains server-side.
++- Public plans expose a versioned catalogue. The checkout persists the calculated rate, taxable amount, tax split and total on the order and in an audit event.
++- Existing invoices/orders are not rewritten. A repeated idempotency key returns the original quote; a conflicting request is rejected.
++- The PostgreSQL runner rejects non-PostgreSQL URLs, uses a random allow-listed database identifier in local mode, only drops the exact database it created, and preserves the Compose volume and all application databases.
++- The PostgreSQL integration test remains mandatory; errors do not convert to skips.
++
++## Deployment cautions
++
++- Verify production Razorpay/bank-transfer configuration and seller GST details before enabling checkout.
++- Publish the pricing terms and notify existing customers as required by their contracts.
++- Keep customer-cloud bills separate from BYOC platform subscription charges.
++- Do not point the PostgreSQL test URL at production or a shared database.
++
++## Certification status
++
++The entitlements suite, scripts suite, Python compilation, dashboard static validators and package-integrity checks are run as recorded in `BUILD_STATUS-v0.43.0.md`. Full release certification remains pending execution of `make test-release-v043` in the target environment, including Ruff, the dashboard production build, Docker Compose and the real disposable PostgreSQL integration test. This patch is not represented as production-certified until those checks pass.
+--- /dev/null
++++ b/docs/operations/commercial-pricing-and-postgres-gate-v043.md
+@@ -0,0 +1,87 @@
++# BYOC v0.43.0 — commercial pricing and release PostgreSQL gate
++
++Effective date: 1 January 2027  
++Pricing catalogue version: `2027-01-01`
++
++## Commercial catalogue
++
++All amounts are INR platform fees before GST. The annual column is the monthly equivalent when twelve months are prepaid. The monthly column is the charge for one prepaid month and retains the existing 30% uplift.
++
++| Plan | Annual billing, monthly equivalent | Annual taxable total | GST on annual total | Annual payable | Monthly taxable | Monthly GST | Monthly payable |
++|---|---:|---:|---:|---:|---:|---:|---:|
++| Free | ₹0 | ₹0 | ₹0 | ₹0 | ₹0 | ₹0 | ₹0 |
++| Base | ₹35,000 | ₹4,20,000 | ₹75,600 | ₹4,95,600 | ₹45,500 | ₹8,190 | ₹53,690 |
++| Professional | ₹95,000 | ₹11,40,000 | ₹2,05,200 | ₹13,45,200 | ₹1,23,500 | ₹22,230 | ₹1,45,730 |
++| Enterprise | ₹1,75,000 | ₹21,00,000 | ₹3,78,000 | ₹24,78,000 | ₹2,27,500 | ₹40,950 | ₹2,68,450 |
++
++The default selector remains yearly. Because monthly pricing is 1.30 times the annual monthly equivalent, the mathematically correct yearly saving compared with paying monthly for twelve months is 23.08%. GST remains 18%; the final CGST/SGST or IGST split is calculated from the configured seller identity and customer billing state at checkout.
++
++### Existing orders and customers
++
++- Existing orders, invoices, receipts, bank-transfer references and payment-provider orders retain their stored amounts and tax snapshots.
++- No paid customer is silently repriced by this catalogue update. BYOC subscriptions are prepaid and do not auto-renew in the current billing model.
++- A retry with the same organization and idempotency key returns the original order and amount. It does not recalculate or replace the original checkout quote using the new catalogue.
++- A different request reusing an idempotency key is rejected with HTTP 409, including when two requests race to create an order.
++- New checkout orders use the v0.43 catalogue and persist a `checkout_price_locked` audit record with the catalogue version, plan, billing period, rate, taxable amount, tax split and final total.
++
++The server-side catalogue, pricing endpoint, checkout calculation, Razorpay amount, bank-transfer amount, GST display and customer-acceptance contract all use paise as the integer source of truth. The dashboard does not hardcode commercial prices.
++
++## Mandatory PostgreSQL release gate
++
++The existing release chain contains a real PostgreSQL integration test for the provisioning execution-safety migration. It must not be skipped or silently replaced with SQLite.
++
++### Local Compose mode
++
++When `BYOC_PROVISIONING_TEST_DATABASE_URL` is not set, `scripts/run_provisioning_postgres_gate_v043.py`:
++
++1. Starts only the existing Compose `postgres` service (it does not run `down`, remove volumes or reset the application databases).
++2. Waits for PostgreSQL readiness and reads the container's configured role credentials without printing them.
++3. Creates a uniquely named `byoc_prov_test_<20 hex characters>` database.
++4. Applies the ordered provisioning SQL migrations to that new database only.
++5. Checks connectivity and PostgreSQL version, then runs the real `test_postgres_execution_safety_v028.py` test.
++6. Drops only the generated temporary test database in a `finally` cleanup path.
++
++If setup, migration, connectivity or the integration test fails, the release target fails. Cleanup failure is also reported as a failure; the script does not suppress it.
++
++### CI or externally managed test database mode
++
++When `BYOC_PROVISIONING_TEST_DATABASE_URL` is explicitly supplied, it is treated as the caller-owned, already-migrated disposable PostgreSQL test database. The script rejects non-PostgreSQL URLs and never drops that externally supplied database. Configure the CI service to create and migrate a fresh database for each job. Never point this variable at production or a shared customer database.
++
++### Local prerequisites
++
++- Docker Engine and Docker Compose plugin available to the shell running `make`.
++- Compose `postgres` service defined by the repository and a reachable published PostgreSQL port.
++- The configured Compose PostgreSQL role must be allowed to create and drop databases (the repository's local Compose role is the expected administrative role).
++- Python dependencies from the provisioning service requirements must be installed, including the PostgreSQL driver.
++
++Run `docker compose up -d postgres` before the release gate when not already running. The helper also issues this start command itself.
++
++If the configured host port is occupied, change `POSTGRES_PORT` in the local environment to an unused port, restart only the postgres service with `docker compose up -d postgres`, and rerun the gate. Do not delete the Compose volume to solve a port conflict.
++
++To use an externally provisioned test DB instead, supply a throwaway, migrated PostgreSQL URL for the command invocation only, for example:
++
++```bash
++BYOC_PROVISIONING_TEST_DATABASE_URL='postgresql+psycopg://USER:PASSWORD@HOST:PORT/DISPOSABLE_DB' make test-provisioning-postgres-v028
++```
++
++The URL is not logged by the helper. Avoid placing real credentials into shell history; use a protected CI secret or an environment file with restrictive permissions.
++
++## Validation commands
++
++```bash
++source .venv/bin/activate
++make test-commercial-pricing-v043
++make test-release-v043
++```
++
++`test-release-v043` depends on `test-release-v042`, which retains all earlier release gates, including the mandatory PostgreSQL integration test. The v0.43 target adds billing, commercial-catalogue, dashboard and source-quality checks; it does not remove earlier tests.
++
++## Operational release checklist
++
++Before publishing the new prices:
++
++- Confirm Razorpay and bank-transfer configurations independently in the production environment.
++- Confirm the seller GST identity and state code are correct; checkout remains disabled when tax identity is incomplete.
++- Publish updated pricing terms and notify existing customers according to their contracts; the software does not retroactively change old orders.
++- Reconcile any previously created unpaid orders at their locked amounts before asking customers to create new orders.
++- Review the `checkout_price_locked` audit records and verify test and production gateway keys are not mixed.
+--- a/docs/product/product-decisions.md
++++ b/docs/product/product-decisions.md
+@@ -121,7 +121,7 @@
+ ## v0.23.0 — commercial pricing and payment policy
+ 
+ - Exactly four public plans: Free, Base, Professional and Enterprise.
+-- Published paid monthly-equivalent prices for yearly billing are ₹30,000, ₹2,00,000 and ₹4,00,000 respectively. Monthly billing is 30% higher (₹39,000, ₹2,60,000 and ₹5,20,000).
++- Effective 2027-01-01, published paid monthly-equivalent prices for yearly billing are Base ₹35,000, Professional ₹95,000 and Enterprise ₹1,75,000. Monthly billing remains 30% higher (₹45,500, ₹1,23,500 and ₹2,27,500). All prices are exclusive of 18% GST; backend checkout calculates GST and the final payable amount.
+ - Yearly is 12 months prepaid; monthly is one month prepaid. No auto-debit and no auto-renewal.
+ - Displayed plan prices exclude GST; checkout adds 18% GST and shows the tax breakdown and total.
+ - Razorpay and NEFT/RTGS are offered for every paid plan once configured. Razorpay is recommended for Base; bank transfer for Professional and Enterprise. Professional is the featured recommended plan.
+--- a/docs/product/trial-and-entitlement-model.md
++++ b/docs/product/trial-and-entitlement-model.md
+@@ -40,6 +40,6 @@
+ 
+ ## v0.23.0 four-plan commercial billing
+ 
+-The public commercial catalogue contains exactly four plans: Free (₹0), Base (₹30,000/yearly monthly-equivalent), Professional (₹2,00,000/yearly monthly-equivalent), and Enterprise (₹4,00,000/yearly monthly-equivalent). Monthly billing is 30% above each yearly monthly-equivalent. Yearly checkout prepays twelve months; monthly checkout prepays one month. Prices on the website exclude GST; checkout adds 18% GST and computes intra-state CGST/SGST or inter-state IGST from verified billing/supplier state information. The mathematically equivalent saving for yearly billing compared with twelve monthly payments is 23.08%, not 30%.
++Effective 2027-01-01, the public commercial catalogue contains exactly four plans: Free (₹0), Base (₹35,000/yearly monthly-equivalent), Professional (₹95,000/yearly monthly-equivalent), and Enterprise (₹1,75,000/yearly monthly-equivalent). Monthly billing remains 30% above each yearly monthly-equivalent: ₹45,500, ₹1,23,500 and ₹2,27,500 respectively. Yearly checkout prepays twelve months; monthly checkout prepays one month. Prices displayed on the website exclude GST; the server adds 18% GST at checkout and computes intra-state CGST/SGST or inter-state IGST from verified billing/supplier state information. The mathematically equivalent saving for yearly billing compared with twelve monthly payments is 23.08%, not 30%.
+ 
+ Razorpay and NEFT/RTGS are both available for every paid plan after configuration. Base recommends Razorpay; Professional and Enterprise recommend bank transfer. Professional is the highlighted recommended plan. There is no auto-renewal or automatic debit. Refunds and statutory tax treatment must follow the seller's approved policies and Indian GST advice; the generated document is a payment/advance receipt voucher snapshot, not a promise that all subsequent tax-invoice obligations are automated.
+--- a/scripts/customer_acceptance_v0221.py
++++ b/scripts/customer_acceptance_v0221.py
+@@ -425,11 +425,13 @@
+         items = payload.get("items")
+         expected = {
+             "Free": (0, 0),
+-            "Base": (3_000_000, 3_900_000),
+-            "Professional": (20_000_000, 26_000_000),
+-            "Enterprise": (40_000_000, 52_000_000),
++            "Base": (3_500_000, 4_550_000),
++            "Professional": (9_500_000, 12_350_000),
++            "Enterprise": (17_500_000, 22_750_000),
+         }
+         errors: list[str] = []
++        if payload.get("pricing_catalog_version") != "2027-01-01":
++            errors.append("pricing catalogue version must match the effective 2027-01-01 price schedule")
+         if not isinstance(items, list) or [item.get("name") for item in items if isinstance(item, dict)] != list(expected):
+             errors.append("pricing catalogue must contain exactly Free, Base, Professional and Enterprise in order")
+         else:
+--- /dev/null
++++ b/scripts/run_provisioning_postgres_gate_v043.py
+@@ -0,0 +1,232 @@
++#!/usr/bin/env python3
++"""Run the mandatory v0.28 PostgreSQL integration gate safely.
++
++If BYOC_PROVISIONING_TEST_DATABASE_URL is supplied (CI), the caller owns that
++already-migrated disposable database and the test is run against it.
++
++For local runs, this helper starts only the Compose PostgreSQL service, creates
++an unpredictable one-off database, applies provisioning migrations 0001-0009,
++runs the real PostgreSQL test, and drops only the database it created. It never
++uses or modifies the application's existing `provisioning` database.
++"""
++from __future__ import annotations
++
++import os
++import re
++import secrets
++import subprocess
++import sys
++import time
++from pathlib import Path
++from typing import Sequence
++
++from sqlalchemy import create_engine, text
++from sqlalchemy.engine import URL, make_url
++
++ROOT = Path(__file__).resolve().parents[1]
++MIGRATION_DIR = ROOT / "services" / "provisioning-service" / "migrations"
++TEST_PATH = ROOT / "services" / "provisioning-service" / "tests" / "test_postgres_execution_safety_v028.py"
++DATABASE_NAME_RE = re.compile(r"^byoc_prov_test_[a-f0-9]{20}$")
++
++
++class GateError(RuntimeError):
++    pass
++
++
++def new_database_name(token: str | None = None) -> str:
++    suffix = token or secrets.token_hex(10)
++    if not re.fullmatch(r"[a-f0-9]{20}", suffix):
++        raise ValueError("temporary database token must be 20 lowercase hexadecimal characters")
++    return f"byoc_prov_test_{suffix}"
++
++
++def parse_published_port(output: str) -> int:
++    lines = [line.strip() for line in output.splitlines() if line.strip()]
++    if not lines:
++        raise GateError("Docker Compose did not publish PostgreSQL port 5432")
++    match = re.search(r":(\d+)$", lines[-1])
++    if not match:
++        raise GateError(f"Could not parse Docker Compose PostgreSQL port mapping: {lines[-1]!r}")
++    port = int(match.group(1))
++    if not 1 <= port <= 65535:
++        raise GateError("Published PostgreSQL port is outside the valid TCP port range")
++    return port
++
++
++def build_database_url(*, username: str, password: str, port: int, database: str) -> str:
++    return URL.create(
++        "postgresql+psycopg",
++        username=username,
++        password=password,
++        host="127.0.0.1",
++        port=port,
++        database=database,
++    ).render_as_string(hide_password=False)
++
++
++def migration_paths() -> list[Path]:
++    paths = sorted(MIGRATION_DIR.glob("*.sql"))
++    expected = [f"{number:04d}_" for number in range(1, 10)]
++    names = [path.name for path in paths]
++    missing = [prefix for prefix in expected if not any(name.startswith(prefix) for name in names)]
++    if missing:
++        raise GateError("Provisioning PostgreSQL gate cannot run; missing migrations: " + ", ".join(missing))
++    return paths
++
++
++def _run(args: Sequence[str], *, input_text: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess[str]:
++    try:
++        result = subprocess.run(
++            list(args), cwd=ROOT, input=input_text, text=True,
++            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, check=False,
++        )
++    except FileNotFoundError as exc:
++        raise GateError(f"Required executable is unavailable: {args[0]}") from exc
++    except subprocess.TimeoutExpired as exc:
++        raise GateError(f"Command timed out: {' '.join(args[:4])}") from exc
++    if result.returncode != 0:
++        # Do not print command environment or database URLs. Keep enough stderr
++        # for troubleshooting, but never log connection credentials.
++        detail = (result.stderr or result.stdout or "no diagnostic output").strip()
++        raise GateError(f"Command failed ({result.returncode}): {' '.join(args[:4])}\n{detail[-4000:]}")
++    return result
++
++
++def _compose(*args: str, input_text: str | None = None, timeout: int = 120) -> str:
++    return _run(["docker", "compose", *args], input_text=input_text, timeout=timeout).stdout.strip()
++
++
++def _compose_env() -> tuple[str, str, str]:
++    output = _compose(
++        "exec", "-T", "postgres", "sh", "-lc",
++        'printf "%s\\n%s\\n%s\\n" "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB"',
++    )
++    fields = output.splitlines()
++    if len(fields) != 3 or not fields[0] or not fields[2]:
++        raise GateError("Could not read POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB from the local Compose PostgreSQL container")
++    return fields[0], fields[1], fields[2]
++
++
++def _wait_for_postgres() -> None:
++    last_error = "PostgreSQL has not become ready"
++    for _ in range(60):
++        try:
++            _compose(
++                "exec", "-T", "postgres", "sh", "-lc",
++                f'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
++                timeout=10,
++            )
++            return
++        except GateError as exc:
++            last_error = str(exc)
++            time.sleep(1)
++    raise GateError("Compose PostgreSQL did not become ready within 60 seconds: " + last_error)
++
++
++def _create_database(database: str) -> None:
++    if not DATABASE_NAME_RE.fullmatch(database):
++        raise GateError("Refusing to create a database whose name is outside the generated disposable-test pattern")
++    _compose(
++        "exec", "-T", "-e", f"BYOC_TEST_DB_NAME={database}", "postgres", "sh", "-lc",
++        'createdb -U "$POSTGRES_USER" "$BYOC_TEST_DB_NAME"',
++    )
++
++
++def _apply_migrations(database: str) -> None:
++    if not DATABASE_NAME_RE.fullmatch(database):
++        raise GateError("Refusing to apply migrations to a database outside the generated disposable-test pattern")
++    for migration in migration_paths():
++        sql = migration.read_text(encoding="utf-8")
++        _compose(
++            "exec", "-T", "-e", f"BYOC_TEST_DB_NAME={database}", "postgres", "sh", "-lc",
++            'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$BYOC_TEST_DB_NAME"',
++            input_text=sql,
++            timeout=120,
++        )
++        print(f"PASS applied disposable PostgreSQL migration {migration.name}")
++
++
++def _drop_database(database: str) -> None:
++    if not DATABASE_NAME_RE.fullmatch(database):
++        raise GateError("Refusing to drop a database outside the generated disposable-test pattern")
++    _compose(
++        "exec", "-T", "-e", f"BYOC_TEST_DB_NAME={database}", "postgres", "sh", "-lc",
++        'dropdb --if-exists --force -U "$POSTGRES_USER" "$BYOC_TEST_DB_NAME"',
++        timeout=60,
++    )
++
++
++def _run_postgres_pytest(database_url: str) -> None:
++    parsed_url = make_url(database_url)
++    if not parsed_url.drivername.startswith("postgresql"):
++        raise GateError("BYOC_PROVISIONING_TEST_DATABASE_URL must use a PostgreSQL driver; SQLite is not accepted by this release gate")
++    environment = os.environ.copy()
++    environment["BYOC_PROVISIONING_TEST_DATABASE_URL"] = database_url
++    service_path = str(ROOT / "services" / "provisioning-service")
++    common_path = str(ROOT / "packages" / "platform-common")
++    existing = environment.get("PYTHONPATH", "")
++    environment["PYTHONPATH"] = os.pathsep.join(part for part in (service_path, common_path, existing) if part)
++    command = [sys.executable, "-m", "pytest", "-q", str(TEST_PATH.relative_to(ROOT))]
++    try:
++        subprocess.run(command, cwd=ROOT, env=environment, check=True)
++    except subprocess.CalledProcessError as exc:
++        raise GateError(f"Mandatory real PostgreSQL provisioning test failed with exit code {exc.returncode}") from exc
++
++
++def run_local_disposable_gate() -> None:
++    print("Starting the local Compose PostgreSQL service for an isolated release test...")
++    _compose("up", "-d", "postgres", timeout=180)
++    _wait_for_postgres()
++    user, password, _admin_database = _compose_env()
++    port = parse_published_port(_compose("port", "postgres", "5432"))
++    database = new_database_name()
++    created = False
++    try:
++        _create_database(database)
++        created = True
++        _apply_migrations(database)
++        database_url = build_database_url(username=user, password=password, port=port, database=database)
++        # Fail before pytest with a precise connectivity error, rather than
++        # allowing a misleading test skip or an opaque fixture failure.
++        engine = create_engine(database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
++        try:
++            with engine.connect() as connection:
++                version = connection.execute(text("SHOW server_version_num")).scalar_one()
++                if int(version) < 120000:
++                    raise GateError("The disposable PostgreSQL release-test instance must be PostgreSQL 12 or newer")
++        finally:
++            engine.dispose()
++        print(f"PASS connected to a disposable PostgreSQL {int(version) // 10000} test database")
++        _run_postgres_pytest(database_url)
++    finally:
++        if created:
++            try:
++                _drop_database(database)
++                print("PASS dropped only the disposable PostgreSQL database created for this test")
++            except GateError as exc:
++                print(f"ERROR: disposable test database cleanup failed: {exc}", file=sys.stderr)
++                raise
++
++
++def main() -> int:
++    configured_url = os.getenv("BYOC_PROVISIONING_TEST_DATABASE_URL", "").strip()
++    if configured_url:
++        print("Using the explicitly configured BYOC_PROVISIONING_TEST_DATABASE_URL for the mandatory PostgreSQL integration test.")
++        _run_postgres_pytest(configured_url)
++        return 0
++    run_local_disposable_gate()
++    return 0
++
++
++if __name__ == "__main__":
++    try:
++        raise SystemExit(main())
++    except GateError as exc:
++        print(f"ERROR: {exc}", file=sys.stderr)
++        print(
++            "Local automatic setup requires Docker Compose, a healthy Compose `postgres` service, "
++            "and its published host port. Alternatively set BYOC_PROVISIONING_TEST_DATABASE_URL "
++            "to an already-migrated disposable PostgreSQL database.",
++            file=sys.stderr,
++        )
++        raise SystemExit(2)
+--- a/scripts/tests/test_customer_acceptance_v0221.py
++++ b/scripts/tests/test_customer_acceptance_v0221.py
+@@ -90,11 +90,11 @@
+     runner.request = lambda url, token=None: (200, {
+         "items": [
+             {"name": "Free", "yearly_price_per_month_paise": 0, "monthly_price_per_month_paise": 0, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": None},
+-            {"name": "Base", "yearly_price_per_month_paise": 3_000_000, "monthly_price_per_month_paise": 3_900_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
+-            {"name": "Professional", "yearly_price_per_month_paise": 20_000_000, "monthly_price_per_month_paise": 26_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+-            {"name": "Enterprise", "yearly_price_per_month_paise": 40_000_000, "monthly_price_per_month_paise": 52_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
++            {"name": "Base", "yearly_price_per_month_paise": 3_500_000, "monthly_price_per_month_paise": 4_550_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
++            {"name": "Professional", "yearly_price_per_month_paise": 9_500_000, "monthly_price_per_month_paise": 12_350_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
++            {"name": "Enterprise", "yearly_price_per_month_paise": 17_500_000, "monthly_price_per_month_paise": 22_750_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+         ],
+-        "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
++        "pricing_catalog_version": "2027-01-01", "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
+     }, 1)
+     runner.check_pricing_catalogue()
+     assert runner.results[-1].outcome == "PASS"
+@@ -107,11 +107,11 @@
+     runner.request = lambda url, token=None: (200, {
+         "items": [
+             {"name": "Free", "yearly_price_per_month_paise": 0, "monthly_price_per_month_paise": 0, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": None},
+-            {"name": "Base", "yearly_price_per_month_paise": 3_000_000, "monthly_price_per_month_paise": 3_250_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
+-            {"name": "Professional", "yearly_price_per_month_paise": 20_000_000, "monthly_price_per_month_paise": 26_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+-            {"name": "Enterprise", "yearly_price_per_month_paise": 40_000_000, "monthly_price_per_month_paise": 52_000_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
++            {"name": "Base", "yearly_price_per_month_paise": 3_500_000, "monthly_price_per_month_paise": 4_500_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "razorpay"},
++            {"name": "Professional", "yearly_price_per_month_paise": 9_500_000, "monthly_price_per_month_paise": 12_350_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
++            {"name": "Enterprise", "yearly_price_per_month_paise": 17_500_000, "monthly_price_per_month_paise": 22_750_000, "gst_rate_percent": 18, "payment_methods": [], "recommended_payment_method": "bank_transfer"},
+         ],
+-        "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
++        "pricing_catalog_version": "2027-01-01", "default_billing_period": "yearly", "monthly_uplift_percent": 30, "yearly_savings_vs_monthly_percent": 23.08,
+     }, 1)
+     runner.check_pricing_catalogue()
+     assert runner.results[-1].outcome == "FAIL"
+--- /dev/null
++++ b/scripts/tests/test_provisioning_postgres_gate_v043.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++import pytest
++from sqlalchemy.engine import make_url
++
++from scripts.run_provisioning_postgres_gate_v043 import (
++    GateError,
++    build_database_url,
++    migration_paths,
++    new_database_name,
++    parse_published_port,
++    _drop_database,
++    _run_postgres_pytest,
++)
++
++
++def test_temporary_database_name_is_unique_and_identifier_safe():
++    first = new_database_name("a" * 20)
++    second = new_database_name("b" * 20)
++    assert first == "byoc_prov_test_aaaaaaaaaaaaaaaaaaaa"
++    assert first != second
++    assert len(first) <= 63
++    with pytest.raises(ValueError):
++        new_database_name("unsafe;drop database")
++
++
++def test_port_parser_accepts_ipv4_ipv6_and_rejects_ambiguous_output():
++    assert parse_published_port("0.0.0.0:5432\n") == 5432
++    assert parse_published_port("[::]:55432\n") == 55432
++    with pytest.raises(GateError):
++        parse_published_port("postgres is not published")
++    with pytest.raises(GateError):
++        parse_published_port("127.0.0.1:70000")
++
++
++def test_database_url_encodes_credentials_without_losing_components():
++    url = make_url(build_database_url(
++        username="byoc-user",
++        password="contains:@/special%chars",
++        port=55432,
++        database="byoc_prov_test_0123456789abcdef0123",
++    ))
++    assert url.drivername == "postgresql+psycopg"
++    assert url.username == "byoc-user"
++    assert url.password == "contains:@/special%chars"
++    assert url.host == "127.0.0.1"
++    assert url.port == 55432
++    assert url.database == "byoc_prov_test_0123456789abcdef0123"
++
++
++def test_all_ordered_provisioning_migrations_are_present():
++    paths = migration_paths()
++    names = [path.name for path in paths]
++    assert names == sorted(names)
++    assert names[0].startswith("0001_")
++    assert names[-1].startswith("0009_")
++    assert len(names) == 9
++
++
++def test_cleanup_refuses_non_generated_database_names():
++    with pytest.raises(GateError, match="outside the generated disposable-test pattern"):
++        _drop_database("provisioning")
++
++
++def test_release_gate_rejects_sqlite_even_if_explicitly_configured():
++    with pytest.raises(GateError, match="must use a PostgreSQL driver"):
++        _run_postgres_pytest("sqlite:///not-a-postgres-release-database.db")
+--- a/services/entitlements-service/app/billing.py
++++ b/services/entitlements-service/app/billing.py
+@@ -10,6 +10,7 @@
+ GST_RATE = Decimal("0.18")
+ MONTHLY_UPLIFT = Decimal("0.30")
+ CURRENCY = "INR"
++PRICING_CATALOG_VERSION = "2027-01-01"
+ 
+ # Public commercial catalogue: these are BYOC platform fees, exclusive of GST.
+ # Annual billing charges twelve times the displayed annual per-month rate.
+@@ -22,22 +23,22 @@
+         "best_value": False,
+     },
+     "Base": {
+-        "annual_monthly_paise": 3_000_000,
+-        "monthly_paise": 3_900_000,
++        "annual_monthly_paise": 3_500_000,
++        "monthly_paise": 4_550_000,
+         "description": "For teams starting production delivery on their own cloud infrastructure.",
+         "recommended_payment_method": "razorpay",
+         "best_value": False,
+     },
+     "Professional": {
+-        "annual_monthly_paise": 20_000_000,
+-        "monthly_paise": 26_000_000,
++        "annual_monthly_paise": 9_500_000,
++        "monthly_paise": 12_350_000,
+         "description": "For teams operating production infrastructure with delivery, cost and governance controls.",
+         "recommended_payment_method": "bank_transfer",
+         "best_value": True,
+     },
+     "Enterprise": {
+-        "annual_monthly_paise": 40_000_000,
+-        "monthly_paise": 52_000_000,
++        "annual_monthly_paise": 17_500_000,
++        "monthly_paise": 22_750_000,
+         "description": "For organizations requiring broad multi-cloud operations, governance and enterprise support.",
+         "recommended_payment_method": "bank_transfer",
+         "best_value": False,
+@@ -77,6 +78,7 @@
+     taxable = monthly_rate * months
+     gst = int((Decimal(taxable) * GST_RATE).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+     return {
++        "pricing_catalog_version": PRICING_CATALOG_VERSION,
+         "plan_name": plan_name,
+         "billing_period": billing_period,
+         "currency": CURRENCY,
+@@ -189,6 +191,7 @@
+             "auto_renew": False,
+         })
+     return {
++        "pricing_catalog_version": PRICING_CATALOG_VERSION,
+         "items": items,
+         "currency": CURRENCY,
+         "gst_rate_percent": 18,
+--- a/services/entitlements-service/app/main.py
++++ b/services/entitlements-service/app/main.py
+@@ -798,8 +798,10 @@
+         total_amount = price["taxable_amount_paise"] + gst_amount
+         existing = db.scalar(select(BillingOrder).where(BillingOrder.org_id == org_id, BillingOrder.idempotency_key == idempotency_key))
+         if existing is not None:
+-            expected = (payload.plan_name, payload.billing_period, payload.payment_method, total_amount, buyer)
+-            actual = (existing.plan_name, existing.billing_period, existing.payment_method, existing.total_amount_paise, existing.billing_address)
++            # Idempotency replays refer to the original quote, not today's catalogue.
++            # The order row stores the amount already committed to the payment provider.
++            expected = (payload.plan_name, payload.billing_period, payload.payment_method, buyer)
++            actual = (existing.plan_name, existing.billing_period, existing.payment_method, existing.billing_address)
+             if expected != actual:
+                 raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different checkout request")
+             return _existing_checkout_response(existing)
+@@ -816,7 +818,6 @@
+                 open_order.plan_name == payload.plan_name
+                 and open_order.billing_period == payload.billing_period
+                 and open_order.payment_method == payload.payment_method
+-                and open_order.total_amount_paise == total_amount
+                 and open_order.billing_address == buyer
+             )
+             if same_request:
+@@ -842,12 +843,37 @@
+             billing_address=buyer, seller_snapshot=seller_details, created_at=now, updated_at=now,
+         )
+         db.add(order)
++        # Persist the exact commercial catalogue version and server-derived quote
++        # beside the order. This audit record remains immutable with the order.
++        db.add(BillingPaymentAudit(
++            id=str(uuid.uuid4()), billing_order_id=order.id,
++            actor=str(user.get("sub", "customer")), action="checkout_price_locked",
++            details={
++                "pricing_catalog_version": price["pricing_catalog_version"],
++                "plan_name": payload.plan_name,
++                "billing_period": payload.billing_period,
++                "currency": "INR",
++                "monthly_rate_paise": price["monthly_rate_paise"],
++                "period_months": price["months"],
++                "taxable_amount_paise": price["taxable_amount_paise"],
++                "gst_rate_percent": 18,
++                "cgst_paise": tax["cgst_paise"],
++                "sgst_paise": tax["sgst_paise"],
++                "igst_paise": tax["igst_paise"],
++                "gst_amount_paise": gst_amount,
++                "total_amount_paise": total_amount,
++            }, created_at=now,
++        ))
+         try:
+             db.commit()
+         except IntegrityError:
+             db.rollback()
+             existing = db.scalar(select(BillingOrder).where(BillingOrder.org_id == org_id, BillingOrder.idempotency_key == idempotency_key))
+             if existing:
++                expected = (payload.plan_name, payload.billing_period, payload.payment_method, buyer)
++                actual = (existing.plan_name, existing.billing_period, existing.payment_method, existing.billing_address)
++                if expected != actual:
++                    raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different checkout request")
+                 return _existing_checkout_response(existing)
+             concurrent_open = db.scalar(
+                 select(BillingOrder).where(BillingOrder.org_id == org_id, BillingOrder.status.in_(open_statuses))
+@@ -858,7 +884,6 @@
+                     concurrent_open.plan_name == payload.plan_name
+                     and concurrent_open.billing_period == payload.billing_period
+                     and concurrent_open.payment_method == payload.payment_method
+-                    and concurrent_open.total_amount_paise == total_amount
+                     and concurrent_open.billing_address == buyer
+                 )
+                 if same_request:
+--- a/services/entitlements-service/tests/test_billing_v023.py
++++ b/services/entitlements-service/tests/test_billing_v023.py
+@@ -10,7 +10,7 @@
+ from sqlalchemy.orm import Session
+ 
+ from app.billing import PLAN_CATALOG, financial_year, plans_payload, pricing_summary, tax_breakdown
+-from app.db import BillingInvoice, BillingOrder
++from app.db import BillingInvoice, BillingOrder, BillingPaymentAudit
+ from app.main import create_app
+ from platform_common.auth import get_current_user
+ 
+@@ -106,29 +106,30 @@
+ def test_four_plan_prices_and_gst_amounts_are_exact():
+     assert list(PLAN_CATALOG) == ["Free", "Base", "Professional", "Enterprise"]
+     base_yearly = pricing_summary("Base", "yearly")
+-    assert base_yearly["monthly_rate_paise"] == 3_000_000
+-    assert base_yearly["taxable_amount_paise"] == 36_000_000
+-    assert base_yearly["gst_amount_paise"] == 6_480_000
+-    assert base_yearly["total_amount_paise"] == 42_480_000
++    assert base_yearly["monthly_rate_paise"] == 3_500_000
++    assert base_yearly["taxable_amount_paise"] == 42_000_000
++    assert base_yearly["gst_amount_paise"] == 7_560_000
++    assert base_yearly["total_amount_paise"] == 49_560_000
+ 
+     base_monthly = pricing_summary("Base", "monthly")
+-    assert base_monthly["monthly_rate_paise"] == 3_900_000
+-    assert base_monthly["taxable_amount_paise"] == 3_900_000
+-    assert base_monthly["gst_amount_paise"] == 702_000
+-    assert base_monthly["total_amount_paise"] == 4_602_000
++    assert base_monthly["monthly_rate_paise"] == 4_550_000
++    assert base_monthly["taxable_amount_paise"] == 4_550_000
++    assert base_monthly["gst_amount_paise"] == 819_000
++    assert base_monthly["total_amount_paise"] == 5_369_000
+ 
+     professional = pricing_summary("Professional", "yearly")
+-    assert professional["total_amount_paise"] == 283_200_000
+-    assert pricing_summary("Professional", "monthly")["total_amount_paise"] == 30_680_000
++    assert professional["total_amount_paise"] == 134_520_000
++    assert pricing_summary("Professional", "monthly")["total_amount_paise"] == 14_573_000
+     enterprise = pricing_summary("Enterprise", "yearly")
+-    assert enterprise["total_amount_paise"] == 566_400_000
+-    assert pricing_summary("Enterprise", "monthly")["total_amount_paise"] == 61_360_000
++    assert enterprise["total_amount_paise"] == 247_800_000
++    assert pricing_summary("Enterprise", "monthly")["total_amount_paise"] == 26_845_000
+     assert pricing_summary("Free", "yearly")["total_amount_paise"] == 0
+ 
+ 
+ def test_public_plan_catalog_has_both_methods_and_correct_recommendations():
+     result = plans_payload({}, razorpay_ready=True, bank_transfer_ready=True)
+     assert [item["name"] for item in result["items"]] == ["Free", "Base", "Professional", "Enterprise"]
++    assert result["pricing_catalog_version"] == "2027-01-01"
+     assert result["default_billing_period"] == "yearly"
+     assert result["monthly_uplift_percent"] == 30
+     assert result["yearly_savings_vs_monthly_percent"] == 23.08
+@@ -140,6 +141,18 @@
+     assert result["items"][2]["best_value"] is True
+     assert result["items"][3]["payment_methods"] == ["razorpay", "bank_transfer"]
+     assert result["items"][3]["recommended_payment_method"] == "bank_transfer"
++    expected_prices = {
++        "Base": (3_500_000, 4_550_000, 42_000_000, 7_560_000, 49_560_000, 819_000, 5_369_000),
++        "Professional": (9_500_000, 12_350_000, 114_000_000, 20_520_000, 134_520_000, 2_223_000, 14_573_000),
++        "Enterprise": (17_500_000, 22_750_000, 210_000_000, 37_800_000, 247_800_000, 4_095_000, 26_845_000),
++    }
++    for item in result["items"][1:]:
++        assert (
++            item["yearly_price_per_month_paise"], item["monthly_price_per_month_paise"],
++            item["yearly_annual_total_paise"], item["yearly_gst_amount_paise"],
++            item["yearly_annual_total_with_gst_paise"], item["monthly_gst_amount_paise"],
++            item["monthly_total_with_gst_paise"],
++        ) == expected_prices[item["name"]]
+ 
+ 
+ def test_gst_is_split_for_same_state_and_igst_for_interstate():
+@@ -160,7 +173,7 @@
+     configure_payment_environment(monkeypatch)
+     app = make_billing_app(tmp_path)
+     order_gateway_id = "order_test_12345678"
+-    expected_total = 42_480_000
++    expected_total = 49_560_000
+     fake_razorpay_order(monkeypatch, order_id=order_gateway_id, expected_amount=expected_total)
+ 
+     def fake_get(url, *, auth, timeout):
+@@ -181,9 +194,9 @@
+         assert response.status_code == 201, response.text
+         body = response.json()
+         assert body["razorpay"]["amount"] == expected_total
+-        assert body["summary"]["taxable_amount_paise"] == 36_000_000
+-        assert body["summary"]["gst_amount_paise"] == 6_480_000
+-        assert body["summary"]["total_amount_paise"] == 42_480_000
++        assert body["summary"]["taxable_amount_paise"] == 42_000_000
++        assert body["summary"]["gst_amount_paise"] == 7_560_000
++        assert body["summary"]["total_amount_paise"] == 49_560_000
+ 
+         payment_id = "pay_test_12345678"
+         signature = hmac.new(
+@@ -229,7 +242,7 @@
+     configure_payment_environment(monkeypatch)
+     app = make_billing_app(tmp_path)
+     calls: list[dict] = []
+-    fake_razorpay_order(monkeypatch, order_id="order_test_idempotent", expected_amount=4_602_000, counter=calls)
++    fake_razorpay_order(monkeypatch, order_id="order_test_idempotent", expected_amount=5_369_000, counter=calls)
+     payload = checkout_payload(plan="Base", period="monthly", method="razorpay")
+     with TestClient(app) as client:
+         first = client.post("/v1/organizations/org_billing/billing/checkout", json=payload, headers=checkout_headers("idem-repeat-0001"))
+@@ -238,8 +251,44 @@
+         assert second.status_code == 201
+         assert first.json()["order_id"] == second.json()["order_id"]
+         assert len(calls) == 1
++        conflicting = client.post(
++            "/v1/organizations/org_billing/billing/checkout",
++            json=checkout_payload(plan="Professional", period="monthly", method="razorpay"),
++            headers=checkout_headers("idem-repeat-0001"),
++        )
++        assert conflicting.status_code == 409
+         with Session(app.state.engine) as db:
+             assert db.scalar(select(func.count(BillingOrder.id))) == 1
++            locked = db.scalar(select(BillingPaymentAudit).where(
++                BillingPaymentAudit.action == "checkout_price_locked"
++            ))
++            assert locked is not None
++            assert locked.details["pricing_catalog_version"] == "2027-01-01"
++            assert locked.details["monthly_rate_paise"] == 4_550_000
++            assert locked.details["taxable_amount_paise"] == 4_550_000
++            assert locked.details["gst_amount_paise"] == 819_000
++            assert locked.details["total_amount_paise"] == 5_369_000
++
++
++def test_idempotent_checkout_reuses_locked_price_after_catalogue_update(tmp_path, monkeypatch):
++    configure_payment_environment(monkeypatch)
++    app = make_billing_app(tmp_path)
++    fake_razorpay_order(monkeypatch, order_id="order_test_locked_price", expected_amount=5_369_000)
++    payload = checkout_payload(plan="Base", period="monthly", method="razorpay")
++    headers = checkout_headers("idem-price-lock-0001")
++    with TestClient(app) as client:
++        first = client.post("/v1/organizations/org_billing/billing/checkout", json=payload, headers=headers)
++        assert first.status_code == 201, first.text
++        from app.billing import PLAN_CATALOG
++        original_monthly = PLAN_CATALOG["Base"]["monthly_paise"]
++        PLAN_CATALOG["Base"]["monthly_paise"] = 9_999_999
++        try:
++            replay = client.post("/v1/organizations/org_billing/billing/checkout", json=payload, headers=headers)
++            assert replay.status_code == 201, replay.text
++            assert replay.json()["order_id"] == first.json()["order_id"]
++            assert replay.json()["razorpay"]["amount"] == 5_369_000
++        finally:
++            PLAN_CATALOG["Base"]["monthly_paise"] = original_monthly
+ 
+ 
+ def test_razorpay_webhook_verifies_raw_body_deduplicates_and_activates(tmp_path, monkeypatch):
+--- a/web/dashboard/app/pricing/page.tsx
++++ b/web/dashboard/app/pricing/page.tsx
+@@ -309,7 +309,7 @@
+             <div className="pricing-card-top"><span className="pricing-plan-name">{plan.name}</span>{free ? <span className="pricing-pill">Forever free</span> : plan.recommended_payment_method === "razorpay" ? <span className="pricing-pill">Razorpay recommended</span> : <span className="pricing-pill">Bank transfer recommended</span>}</div>
+             <p className="pricing-plan-description">{plan.description}</p>
+             <div className="pricing-price-block">
+-              {free ? <><strong>₹0</strong><span>forever</span></> : <><strong>{formatRupees(perMonth)}</strong><span>per month</span></>}
++              {free ? <><strong>₹0</strong><span>forever</span></> : <><strong>{formatRupees(perMonth)}</strong><span>per month · {period === "yearly" ? "yearly plan" : "monthly plan"}</span></>}
+             </div>
+             {!free && <div className="pricing-term-note">{annualTermText}<br /><small>Checkout total with 18% GST: {formatRupees(gstTotal)}</small></div>}
+             {free && <div className="pricing-term-note">No payment, card or time limit.</div>}

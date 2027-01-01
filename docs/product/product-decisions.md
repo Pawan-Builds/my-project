@@ -121,7 +121,7 @@ Initial adapter targets: AWS, Azure and Google Cloud. Design a common provider c
 ## v0.23.0 — commercial pricing and payment policy
 
 - Exactly four public plans: Free, Base, Professional and Enterprise.
-- Published paid monthly-equivalent prices for yearly billing are ₹30,000, ₹2,00,000 and ₹4,00,000 respectively. Monthly billing is 30% higher (₹39,000, ₹2,60,000 and ₹5,20,000).
+- Effective 2027-01-01, published paid monthly-equivalent prices for yearly billing are Base ₹35,000, Professional ₹95,000 and Enterprise ₹1,75,000. Monthly billing remains 30% higher (₹45,500, ₹1,23,500 and ₹2,27,500). All prices are exclusive of 18% GST; backend checkout calculates GST and the final payable amount.
 - Yearly is 12 months prepaid; monthly is one month prepaid. No auto-debit and no auto-renewal.
 - Displayed plan prices exclude GST; checkout adds 18% GST and shows the tax breakdown and total.
 - Razorpay and NEFT/RTGS are offered for every paid plan once configured. Razorpay is recommended for Base; bank transfer for Professional and Enterprise. Professional is the featured recommended plan.

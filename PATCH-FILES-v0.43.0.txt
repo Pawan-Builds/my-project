@@ -1,0 +1,21 @@
+BYOC v0.43.0 source overlay file manifest
+
+APPLY-v0.43.0.md
+BUILD_STATUS-v0.43.0.md
+BUILD_STATUS.md
+CHANGELOG-v0.43.0.md
+CHANGELOG.md
+Makefile
+PATCH-FILES-v0.43.0.txt
+PRODUCTION_READINESS-v0.43.0.md
+docs/operations/commercial-pricing-and-postgres-gate-v043.md
+docs/product/product-decisions.md
+docs/product/trial-and-entitlement-model.md
+scripts/customer_acceptance_v0221.py
+scripts/run_provisioning_postgres_gate_v043.py
+scripts/tests/test_customer_acceptance_v0221.py
+scripts/tests/test_provisioning_postgres_gate_v043.py
+services/entitlements-service/app/billing.py
+services/entitlements-service/app/main.py
+services/entitlements-service/tests/test_billing_v023.py
+web/dashboard/app/pricing/page.tsx

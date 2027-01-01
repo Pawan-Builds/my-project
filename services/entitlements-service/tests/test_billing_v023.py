@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.billing import PLAN_CATALOG, financial_year, plans_payload, pricing_summary, tax_breakdown
-from app.db import BillingInvoice, BillingOrder
+from app.db import BillingInvoice, BillingOrder, BillingPaymentAudit
 from app.main import create_app
 from platform_common.auth import get_current_user
 
@@ -106,29 +106,30 @@ def fake_razorpay_order(monkeypatch, *, order_id: str, expected_amount: int, cou
 def test_four_plan_prices_and_gst_amounts_are_exact():
     assert list(PLAN_CATALOG) == ["Free", "Base", "Professional", "Enterprise"]
     base_yearly = pricing_summary("Base", "yearly")
-    assert base_yearly["monthly_rate_paise"] == 3_000_000
-    assert base_yearly["taxable_amount_paise"] == 36_000_000
-    assert base_yearly["gst_amount_paise"] == 6_480_000
-    assert base_yearly["total_amount_paise"] == 42_480_000
+    assert base_yearly["monthly_rate_paise"] == 3_500_000
+    assert base_yearly["taxable_amount_paise"] == 42_000_000
+    assert base_yearly["gst_amount_paise"] == 7_560_000
+    assert base_yearly["total_amount_paise"] == 49_560_000
 
     base_monthly = pricing_summary("Base", "monthly")
-    assert base_monthly["monthly_rate_paise"] == 3_900_000
-    assert base_monthly["taxable_amount_paise"] == 3_900_000
-    assert base_monthly["gst_amount_paise"] == 702_000
-    assert base_monthly["total_amount_paise"] == 4_602_000
+    assert base_monthly["monthly_rate_paise"] == 4_550_000
+    assert base_monthly["taxable_amount_paise"] == 4_550_000
+    assert base_monthly["gst_amount_paise"] == 819_000
+    assert base_monthly["total_amount_paise"] == 5_369_000
 
     professional = pricing_summary("Professional", "yearly")
-    assert professional["total_amount_paise"] == 283_200_000
-    assert pricing_summary("Professional", "monthly")["total_amount_paise"] == 30_680_000
+    assert professional["total_amount_paise"] == 134_520_000
+    assert pricing_summary("Professional", "monthly")["total_amount_paise"] == 14_573_000
     enterprise = pricing_summary("Enterprise", "yearly")
-    assert enterprise["total_amount_paise"] == 566_400_000
-    assert pricing_summary("Enterprise", "monthly")["total_amount_paise"] == 61_360_000
+    assert enterprise["total_amount_paise"] == 247_800_000
+    assert pricing_summary("Enterprise", "monthly")["total_amount_paise"] == 26_845_000
     assert pricing_summary("Free", "yearly")["total_amount_paise"] == 0
 
 
 def test_public_plan_catalog_has_both_methods_and_correct_recommendations():
     result = plans_payload({}, razorpay_ready=True, bank_transfer_ready=True)
     assert [item["name"] for item in result["items"]] == ["Free", "Base", "Professional", "Enterprise"]
+    assert result["pricing_catalog_version"] == "2027-01-01"
     assert result["default_billing_period"] == "yearly"
     assert result["monthly_uplift_percent"] == 30
     assert result["yearly_savings_vs_monthly_percent"] == 23.08
@@ -140,6 +141,18 @@ def test_public_plan_catalog_has_both_methods_and_correct_recommendations():
     assert result["items"][2]["best_value"] is True
     assert result["items"][3]["payment_methods"] == ["razorpay", "bank_transfer"]
     assert result["items"][3]["recommended_payment_method"] == "bank_transfer"
+    expected_prices = {
+        "Base": (3_500_000, 4_550_000, 42_000_000, 7_560_000, 49_560_000, 819_000, 5_369_000),
+        "Professional": (9_500_000, 12_350_000, 114_000_000, 20_520_000, 134_520_000, 2_223_000, 14_573_000),
+        "Enterprise": (17_500_000, 22_750_000, 210_000_000, 37_800_000, 247_800_000, 4_095_000, 26_845_000),
+    }
+    for item in result["items"][1:]:
+        assert (
+            item["yearly_price_per_month_paise"], item["monthly_price_per_month_paise"],
+            item["yearly_annual_total_paise"], item["yearly_gst_amount_paise"],
+            item["yearly_annual_total_with_gst_paise"], item["monthly_gst_amount_paise"],
+            item["monthly_total_with_gst_paise"],
+        ) == expected_prices[item["name"]]
 
 
 def test_gst_is_split_for_same_state_and_igst_for_interstate():
@@ -160,7 +173,7 @@ def test_razorpay_order_is_server_priced_and_checkout_signature_activates_once(t
     configure_payment_environment(monkeypatch)
     app = make_billing_app(tmp_path)
     order_gateway_id = "order_test_12345678"
-    expected_total = 42_480_000
+    expected_total = 49_560_000
     fake_razorpay_order(monkeypatch, order_id=order_gateway_id, expected_amount=expected_total)
 
     def fake_get(url, *, auth, timeout):
@@ -181,9 +194,9 @@ def test_razorpay_order_is_server_priced_and_checkout_signature_activates_once(t
         assert response.status_code == 201, response.text
         body = response.json()
         assert body["razorpay"]["amount"] == expected_total
-        assert body["summary"]["taxable_amount_paise"] == 36_000_000
-        assert body["summary"]["gst_amount_paise"] == 6_480_000
-        assert body["summary"]["total_amount_paise"] == 42_480_000
+        assert body["summary"]["taxable_amount_paise"] == 42_000_000
+        assert body["summary"]["gst_amount_paise"] == 7_560_000
+        assert body["summary"]["total_amount_paise"] == 49_560_000
 
         payment_id = "pay_test_12345678"
         signature = hmac.new(
@@ -229,7 +242,7 @@ def test_razorpay_order_idempotency_returns_existing_gateway_order(tmp_path, mon
     configure_payment_environment(monkeypatch)
     app = make_billing_app(tmp_path)
     calls: list[dict] = []
-    fake_razorpay_order(monkeypatch, order_id="order_test_idempotent", expected_amount=4_602_000, counter=calls)
+    fake_razorpay_order(monkeypatch, order_id="order_test_idempotent", expected_amount=5_369_000, counter=calls)
     payload = checkout_payload(plan="Base", period="monthly", method="razorpay")
     with TestClient(app) as client:
         first = client.post("/v1/organizations/org_billing/billing/checkout", json=payload, headers=checkout_headers("idem-repeat-0001"))
@@ -238,8 +251,44 @@ def test_razorpay_order_idempotency_returns_existing_gateway_order(tmp_path, mon
         assert second.status_code == 201
         assert first.json()["order_id"] == second.json()["order_id"]
         assert len(calls) == 1
+        conflicting = client.post(
+            "/v1/organizations/org_billing/billing/checkout",
+            json=checkout_payload(plan="Professional", period="monthly", method="razorpay"),
+            headers=checkout_headers("idem-repeat-0001"),
+        )
+        assert conflicting.status_code == 409
         with Session(app.state.engine) as db:
             assert db.scalar(select(func.count(BillingOrder.id))) == 1
+            locked = db.scalar(select(BillingPaymentAudit).where(
+                BillingPaymentAudit.action == "checkout_price_locked"
+            ))
+            assert locked is not None
+            assert locked.details["pricing_catalog_version"] == "2027-01-01"
+            assert locked.details["monthly_rate_paise"] == 4_550_000
+            assert locked.details["taxable_amount_paise"] == 4_550_000
+            assert locked.details["gst_amount_paise"] == 819_000
+            assert locked.details["total_amount_paise"] == 5_369_000
+
+
+def test_idempotent_checkout_reuses_locked_price_after_catalogue_update(tmp_path, monkeypatch):
+    configure_payment_environment(monkeypatch)
+    app = make_billing_app(tmp_path)
+    fake_razorpay_order(monkeypatch, order_id="order_test_locked_price", expected_amount=5_369_000)
+    payload = checkout_payload(plan="Base", period="monthly", method="razorpay")
+    headers = checkout_headers("idem-price-lock-0001")
+    with TestClient(app) as client:
+        first = client.post("/v1/organizations/org_billing/billing/checkout", json=payload, headers=headers)
+        assert first.status_code == 201, first.text
+        from app.billing import PLAN_CATALOG
+        original_monthly = PLAN_CATALOG["Base"]["monthly_paise"]
+        PLAN_CATALOG["Base"]["monthly_paise"] = 9_999_999
+        try:
+            replay = client.post("/v1/organizations/org_billing/billing/checkout", json=payload, headers=headers)
+            assert replay.status_code == 201, replay.text
+            assert replay.json()["order_id"] == first.json()["order_id"]
+            assert replay.json()["razorpay"]["amount"] == 5_369_000
+        finally:
+            PLAN_CATALOG["Base"]["monthly_paise"] = original_monthly
 
 
 def test_razorpay_webhook_verifies_raw_body_deduplicates_and_activates(tmp_path, monkeypatch):

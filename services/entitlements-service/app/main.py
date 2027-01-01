@@ -798,8 +798,10 @@ def create_app(
         total_amount = price["taxable_amount_paise"] + gst_amount
         existing = db.scalar(select(BillingOrder).where(BillingOrder.org_id == org_id, BillingOrder.idempotency_key == idempotency_key))
         if existing is not None:
-            expected = (payload.plan_name, payload.billing_period, payload.payment_method, total_amount, buyer)
-            actual = (existing.plan_name, existing.billing_period, existing.payment_method, existing.total_amount_paise, existing.billing_address)
+            # Idempotency replays refer to the original quote, not today's catalogue.
+            # The order row stores the amount already committed to the payment provider.
+            expected = (payload.plan_name, payload.billing_period, payload.payment_method, buyer)
+            actual = (existing.plan_name, existing.billing_period, existing.payment_method, existing.billing_address)
             if expected != actual:
                 raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different checkout request")
             return _existing_checkout_response(existing)
@@ -816,7 +818,6 @@ def create_app(
                 open_order.plan_name == payload.plan_name
                 and open_order.billing_period == payload.billing_period
                 and open_order.payment_method == payload.payment_method
-                and open_order.total_amount_paise == total_amount
                 and open_order.billing_address == buyer
             )
             if same_request:
@@ -842,12 +843,37 @@ def create_app(
             billing_address=buyer, seller_snapshot=seller_details, created_at=now, updated_at=now,
         )
         db.add(order)
+        # Persist the exact commercial catalogue version and server-derived quote
+        # beside the order. This audit record remains immutable with the order.
+        db.add(BillingPaymentAudit(
+            id=str(uuid.uuid4()), billing_order_id=order.id,
+            actor=str(user.get("sub", "customer")), action="checkout_price_locked",
+            details={
+                "pricing_catalog_version": price["pricing_catalog_version"],
+                "plan_name": payload.plan_name,
+                "billing_period": payload.billing_period,
+                "currency": "INR",
+                "monthly_rate_paise": price["monthly_rate_paise"],
+                "period_months": price["months"],
+                "taxable_amount_paise": price["taxable_amount_paise"],
+                "gst_rate_percent": 18,
+                "cgst_paise": tax["cgst_paise"],
+                "sgst_paise": tax["sgst_paise"],
+                "igst_paise": tax["igst_paise"],
+                "gst_amount_paise": gst_amount,
+                "total_amount_paise": total_amount,
+            }, created_at=now,
+        ))
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
             existing = db.scalar(select(BillingOrder).where(BillingOrder.org_id == org_id, BillingOrder.idempotency_key == idempotency_key))
             if existing:
+                expected = (payload.plan_name, payload.billing_period, payload.payment_method, buyer)
+                actual = (existing.plan_name, existing.billing_period, existing.payment_method, existing.billing_address)
+                if expected != actual:
+                    raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different checkout request")
                 return _existing_checkout_response(existing)
             concurrent_open = db.scalar(
                 select(BillingOrder).where(BillingOrder.org_id == org_id, BillingOrder.status.in_(open_statuses))
@@ -858,7 +884,6 @@ def create_app(
                     concurrent_open.plan_name == payload.plan_name
                     and concurrent_open.billing_period == payload.billing_period
                     and concurrent_open.payment_method == payload.payment_method
-                    and concurrent_open.total_amount_paise == total_amount
                     and concurrent_open.billing_address == buyer
                 )
                 if same_request:

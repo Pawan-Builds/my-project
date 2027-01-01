@@ -321,8 +321,7 @@ validate-provisioning-migration-v028:
 	python -m pytest -q scripts/tests/test_provisioning_migration_v028.py
 
 test-provisioning-postgres-v028:
-	@test -n "$$BYOC_PROVISIONING_TEST_DATABASE_URL" || (echo "ERROR: set BYOC_PROVISIONING_TEST_DATABASE_URL to a disposable, migrated PostgreSQL database; the release gate must not silently skip the real database test." >&2; exit 2)
-	PYTHONPATH=services/provisioning-service:packages/platform-common python -m pytest -q services/provisioning-service/tests/test_postgres_execution_safety_v028.py
+	python scripts/run_provisioning_postgres_gate_v043.py
 
 test-release-v028: test-release-v027 test-provisioning-execution-v028 validate-provisioning-migration-v028 test-provisioning-postgres-v028
 
@@ -613,3 +612,20 @@ test-release-v042: test-release-v041 test-finops-cost-allocation-v042
 	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/app/schemas.py services/architecture-advisor-service/tests/test_finops.py
 	python -m compileall -q services packages scripts
 	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
+
+
+# v0.43.0: revised INR commercial catalogue, immutable checkout quote audit,
+# and safe replay of idempotent orders after published price changes.
+.PHONY: test-commercial-pricing-v043 test-release-v043
+
+test-commercial-pricing-v043:
+	cd services/entitlements-service && python -m pytest -q
+	python -m pytest -q scripts/tests/test_customer_acceptance_v0221.py scripts/tests/test_provisioning_postgres_gate_v043.py
+	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
+
+# The inherited release chain still runs the mandatory real PostgreSQL test.
+# Locally it provisions and destroys its own disposable database; it never skips.
+test-release-v043: test-release-v042 test-commercial-pricing-v043
+	ruff check services packages scripts
+	python -m compileall -q services packages scripts
+	cd web/dashboard && npm run lint && npm run build

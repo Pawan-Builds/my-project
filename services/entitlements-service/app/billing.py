@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 GST_RATE = Decimal("0.18")
 MONTHLY_UPLIFT = Decimal("0.30")
 CURRENCY = "INR"
+PRICING_CATALOG_VERSION = "2027-01-01"
 
 # Public commercial catalogue: these are BYOC platform fees, exclusive of GST.
 # Annual billing charges twelve times the displayed annual per-month rate.
@@ -22,22 +23,22 @@ PLAN_CATALOG: dict[str, dict[str, Any]] = {
         "best_value": False,
     },
     "Base": {
-        "annual_monthly_paise": 3_000_000,
-        "monthly_paise": 3_900_000,
+        "annual_monthly_paise": 3_500_000,
+        "monthly_paise": 4_550_000,
         "description": "For teams starting production delivery on their own cloud infrastructure.",
         "recommended_payment_method": "razorpay",
         "best_value": False,
     },
     "Professional": {
-        "annual_monthly_paise": 20_000_000,
-        "monthly_paise": 26_000_000,
+        "annual_monthly_paise": 9_500_000,
+        "monthly_paise": 12_350_000,
         "description": "For teams operating production infrastructure with delivery, cost and governance controls.",
         "recommended_payment_method": "bank_transfer",
         "best_value": True,
     },
     "Enterprise": {
-        "annual_monthly_paise": 40_000_000,
-        "monthly_paise": 52_000_000,
+        "annual_monthly_paise": 17_500_000,
+        "monthly_paise": 22_750_000,
         "description": "For organizations requiring broad multi-cloud operations, governance and enterprise support.",
         "recommended_payment_method": "bank_transfer",
         "best_value": False,
@@ -77,6 +78,7 @@ def pricing_summary(plan_name: str, billing_period: str) -> dict[str, Any]:
     taxable = monthly_rate * months
     gst = int((Decimal(taxable) * GST_RATE).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return {
+        "pricing_catalog_version": PRICING_CATALOG_VERSION,
         "plan_name": plan_name,
         "billing_period": billing_period,
         "currency": CURRENCY,
@@ -189,6 +191,7 @@ def plans_payload(quotas: dict[str, dict[str, Any]], *, razorpay_ready: bool, ba
             "auto_renew": False,
         })
     return {
+        "pricing_catalog_version": PRICING_CATALOG_VERSION,
         "items": items,
         "currency": CURRENCY,
         "gst_rate_percent": 18,

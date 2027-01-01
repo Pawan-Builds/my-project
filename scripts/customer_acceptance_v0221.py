@@ -425,11 +425,13 @@ class AcceptanceRunner:
         items = payload.get("items")
         expected = {
             "Free": (0, 0),
-            "Base": (3_000_000, 3_900_000),
-            "Professional": (20_000_000, 26_000_000),
-            "Enterprise": (40_000_000, 52_000_000),
+            "Base": (3_500_000, 4_550_000),
+            "Professional": (9_500_000, 12_350_000),
+            "Enterprise": (17_500_000, 22_750_000),
         }
         errors: list[str] = []
+        if payload.get("pricing_catalog_version") != "2027-01-01":
+            errors.append("pricing catalogue version must match the effective 2027-01-01 price schedule")
         if not isinstance(items, list) or [item.get("name") for item in items if isinstance(item, dict)] != list(expected):
             errors.append("pricing catalogue must contain exactly Free, Base, Professional and Enterprise in order")
         else:

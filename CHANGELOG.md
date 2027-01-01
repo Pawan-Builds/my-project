@@ -221,3 +221,10 @@ See the previous release notes and per-version installation instructions in the 
 ## v0.42.0 — FinOps cost allocation and showback
 
 Added read-only service/account/region/resource-tag showback from imported daily line items, with provider/currency separation, credit preservation, explicit untagged groups and per-currency reconciliation. Added bounded query execution, membership/entitlement enforcement, tag validation, no-store headers, audit evidence and dashboard controls. No database migration is required; see `BUILD_STATUS-v0.42.0.md` and `PRODUCTION_READINESS-v0.42.0.md`.
+
+## v0.43.0 — 2027-01-01
+
+- Updated INR commercial pricing: Base ₹35,000, Professional ₹95,000, Enterprise ₹1,75,000; Free remains ₹0.
+- Preserved 30% monthly uplift, 18% GST and yearly default; versioned the catalogue and persisted checkout quote audit evidence.
+- Kept old orders/invoices immutable and made checkout idempotency replay return its original locked amount.
+- Added the mandatory safe PostgreSQL release runner with isolated local Compose database provisioning.

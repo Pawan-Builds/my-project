@@ -1,0 +1,93 @@
+ruff check services packages scripts
+python -m compileall -q services packages scripts
+python -m pytest -q packages/platform-common/tests
+cd services/catalog-service && python -m pytest -q
+cd services/entitlements-service && python -m pytest -q
+cd services/organization-service && python -m pytest -q
+cd services/architecture-advisor-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+cd services/github-integration-service && python -m pytest -q
+cd services/pipeline-service && python -m pytest -q
+cd services/deployment-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+cd services/infrastructure-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+cd services/provisioning-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q
+python -m pytest -q scripts/tests
+cd web/dashboard && npm run lint && npm run build
+terraform fmt -check -recursive services/provisioning-service/app/templates
+set -eu; \
+for template in services/provisioning-service/app/templates/*.tf; do \
+  validation_dir="$(mktemp -d)"; \
+  trap 'rm -rf "$validation_dir"' EXIT; \
+  cp "$template" "$validation_dir/main.tf"; \
+  terraform -chdir="$validation_dir" init -backend=false -input=false -no-color; \
+  terraform -chdir="$validation_dir" validate -no-color; \
+  rm -rf "$validation_dir"; \
+  trap - EXIT; \
+done
+docker compose config --quiet
+docker compose build --parallel
+python scripts/provisioning_worker_sandbox_check.py
+cd services/provisioning-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_aws_staging_assurance_v027.py tests/test_provisioning_service.py
+python -m pytest -q scripts/tests/test_aws_staging_preflight_v027.py
+python -m json.tool infra/aws/byoc-provisioning-sandbox-v0.10.json >/dev/null
+cd services/provisioning-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_execution_safety_v028.py tests/test_compliance_monitoring.py tests/test_provisioning_service.py
+python scripts/validate_provisioning_migration_v028.py
+python -m pytest -q scripts/tests/test_provisioning_migration_v028.py
+python scripts/run_provisioning_postgres_gate_v043.py
+cd services/provisioning-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_execution_sandbox_v029.py tests/test_governance.py tests/test_provisioning_service.py
+cd services/provisioning-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_kubernetes_execution_v030.py tests/test_credential_handoff_v030.py
+cd services/provisioning-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_execution_security_v031.py
+PYTHONPATH=services/provisioning-service:packages/platform-common python scripts/validate_execution_manifests_v031.py
+cd services/deployment-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_deployment_service.py tests/test_recovery_sweeper.py tests/test_runtime_reconciliation_v032.py
+python -m pytest -q scripts/tests/test_backup_restore_v033.py
+bash -n scripts/apply_execution_egress_v033.sh
+python scripts/validate_execution_manifests_v031.py
+python -m py_compile services/deployment-service/app/main.py services/deployment-service/app/db.py services/deployment-service/app/schemas.py services/deployment-service/app/agent.py services/deployment-service/app/adapters.py services/deployment-service/app/preview_sweeper.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py
+python -m pytest -q scripts/tests/test_production_acceptance_v034.py scripts/tests/test_release_database_gate_v034.py
+test -n "$BYOC_RELEASE_TEST_ADMIN_DATABASE_URL" || (echo "Set BYOC_RELEASE_TEST_ADMIN_DATABASE_URL to a disposable PostgreSQL admin URL with CREATEDB permission" >&2; exit 2)
+test -n "$BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM" || (echo "Set BYOC_RELEASE_TEST_ADMIN_HOST_CONFIRM to the exact disposable database host" >&2; exit 2)
+test -n "$BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM" || (echo "Set BYOC_RELEASE_TEST_ADMIN_DATABASE_CONFIRM to the exact disposable admin database name" >&2; exit 2)
+test "$BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE" = "true" || (echo "Set BYOC_RELEASE_TEST_INSTANCE_DISPOSABLE=true only for a disposable PostgreSQL instance" >&2; exit 2)
+python scripts/run_postgres_release_migrations_v034.py --json-report artifacts/acceptance/postgres-migrations.json
+python -m py_compile scripts/verify_release_databases_v034.py scripts/run_postgres_release_migrations_v034.py scripts/verify_kubernetes_execution_v034.py scripts/run_cloud_acceptance_v034.py scripts/verify_deployment_runtime_v034.py
+bash -n scripts/apply_execution_egress_v033.sh
+python -m pytest -q scripts/tests/test_offsite_backup_v035.py
+terraform fmt -check -recursive infra/acceptance infra/aws/production-backup-bucket-v035 services/provisioning-service/app/templates
+set -e; for module in infra/acceptance/aws infra/acceptance/azure infra/acceptance/gcp infra/aws/production-backup-bucket-v035; do \
+	echo "Validating $module"; \
+	terraform -chdir=$module init -backend=false -input=false; \
+	terraform -chdir=$module validate; \
+done
+python -m py_compile scripts/offsite_backup_v035.py scripts/restore_offsite_backup_v035.py scripts/backup_platform_database.py scripts/restore_test_platform_database.py
+python -m pytest -q packages/platform-common/tests/test_observability.py scripts/tests/test_prepare_observability_v036.py
+python scripts/validate_observability_config_v036.py
+docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability config --quiet
+python -m py_compile scripts/prepare_observability_v036.py scripts/validate_observability_config_v036.py
+python -m compileall -q services packages scripts
+python -m pytest -q scripts/tests/test_verify_security_evidence_v037.py
+python scripts/validate_security_workflow_v037.py
+bash -n scripts/scan_compose_images_v037.sh
+python -m py_compile scripts/verify_security_evidence_v037.py scripts/validate_security_workflow_v037.py
+python -m compileall -q services packages scripts
+python -m pytest -q scripts/tests/test_finops_cloud_connectors_v038.py
+cd services/architecture-advisor-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py tests/test_aws_cost_export.py
+python -m py_compile scripts/finops_cloud_common_v038.py scripts/export-azure-cost-management-v038.py scripts/export-gcp-billing-bigquery-v038.py scripts/import-finops-spend-v038.py
+python -m compileall -q services packages scripts
+cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
+python -m compileall -q services packages scripts
+cd services/architecture-advisor-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py
+python -m compileall -q services packages scripts
+ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
+cd services/architecture-advisor-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py -k "spend_csv_export"
+python -m compileall -q services packages scripts
+ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
+cd services/architecture-advisor-service && PYTHONPATH=$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py
+python -m compileall -q services/architecture-advisor-service/app services/architecture-advisor-service/tests
+ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/app/schemas.py services/architecture-advisor-service/tests/test_finops.py
+python -m compileall -q services packages scripts
+cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
+cd services/entitlements-service && python -m pytest -q
+python -m pytest -q scripts/tests/test_customer_acceptance_v0221.py scripts/tests/test_provisioning_postgres_gate_v043.py
+cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
+ruff check services packages scripts
+python -m compileall -q services packages scripts
+cd web/dashboard && npm run lint && npm run build
