@@ -1,0 +1,633 @@
+--- a/Makefile
++++ b/Makefile
+@@ -589,3 +589,14 @@
+ test-release-v040: test-release-v039 test-finops-signal-lifecycle-v040
+ 	python -m compileall -q services packages scripts
+ 	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
++
++
++# v0.41.0: tenant-scoped, audited FinOps CSV spend exports.
++.PHONY: test-finops-spend-export-v041 test-release-v041
++
++test-finops-spend-export-v041:
++	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py -k "spend_csv_export"
++
++test-release-v041: test-release-v040 test-finops-spend-export-v041
++	python -m compileall -q services packages scripts
++	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,4 +1,14 @@
+ # Changelog
++
++## v0.41.0 — Audited FinOps CSV exports
++
++- Added tenant-scoped `GET /v1/finops/spend/export.csv` with a bounded date range and optional AWS/Azure/GCP provider filter.
++- CSV exports include reconciled daily totals and their service line items, are UTF-8 with BOM for common spreadsheet compatibility, and use safe CSV quoting.
++- User-controlled textual cells are neutralized against spreadsheet formula injection without changing signed numeric spend values.
++- Exports are not cached and are recorded as `spend.exported` FinOps audit events.
++- Export size is explicitly bounded by observation and line-item limits; oversized requests return HTTP 413 rather than silently truncating finance data.
++- Added a workspace-authenticated dashboard action to download the current reporting period. No new database migration or cloud credential is required.
++
+ 
+ ## v0.40.0 — FinOps budget signal lifecycle
+ 
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -236,3 +236,7 @@
+ 
+ Budget alerts now carry current spend evidence, resolve after a correction or policy change removes the triggering condition, and reopen with the same stable ID if triggered again. Acknowledgements remain intact while a condition remains active. The API exposes a `resolved` status and the console labels it explicitly. FinOps reporting dates are injectable for deterministic tests; month-to-date queries continue to exclude prior-month spend. Targeted FinOps regression tests pass. See `BUILD_STATUS-v0.40.0.md` and `PRODUCTION_READINESS-v0.40.0.md`.
+ 
++
++## v0.41.0 — Audited FinOps CSV exports
++
++Added an authenticated, tenant-scoped CSV export endpoint for daily cloud spend. Exports enforce the same 400-day query window as the JSON spend API, optionally filter by provider, and hard-fail with HTTP 413 when configured observation or line-item caps are exceeded. Textual cells are neutralized against spreadsheet formula injection while numeric negative credits remain numeric. Each completed export is recorded in the FinOps audit log. The dashboard now downloads the active reporting period through the authenticated API. See `BUILD_STATUS-v0.41.0.md` and `PRODUCTION_READINESS-v0.41.0.md`.
+--- a/services/architecture-advisor-service/app/finops.py
++++ b/services/architecture-advisor-service/app/finops.py
+@@ -1,18 +1,20 @@
+ from __future__ import annotations
+ 
++import calendar
++import csv
+ import hashlib
++import io
+ import json
+ import os
+-import calendar
+ import uuid
+ from datetime import date, datetime, timedelta, timezone
+ from decimal import Decimal, ROUND_HALF_UP
+ from typing import Callable
+ 
+-from fastapi import Depends, FastAPI, HTTPException, Query
+-from sqlalchemy import desc, select
++from fastapi import Depends, FastAPI, HTTPException, Query, Response
++from sqlalchemy import desc, func, select
+ from sqlalchemy.exc import IntegrityError
+-from sqlalchemy.orm import Session
++from sqlalchemy.orm import Session, selectinload
+ 
+ from platform_common.auth import get_current_user
+ from app.db import (
+@@ -57,6 +59,19 @@
+     if value.tzinfo is None:
+         value = value.replace(tzinfo=timezone.utc)
+     return value.isoformat()
++
++
++def _csv_safe_text(value: object | None) -> str:
++    """Neutralize spreadsheet formula prefixes in untrusted textual CSV cells.
++
++    Numeric spend columns are serialized separately and intentionally retain their
++    sign. This helper is only for user-controlled text fields.
++    """
++    text_value = "" if value is None else str(value)
++    significant = text_value.lstrip(" \t\r\n")
++    if significant.startswith(("=", "+", "-", "@", "\t", "\r")):
++        return "'" + text_value
++    return text_value
+ 
+ 
+ def _role(app: FastAPI, org_id: str, user: dict) -> str:
+@@ -571,6 +586,124 @@
+                                 "tags": line.tags_json} for line in row.line_items],
+             } for row in rows], "count": len(rows), "start_date": start.isoformat(), "end_date": end.isoformat()}
+ 
++    @app.get("/v1/finops/spend/export.csv")
++    def export_spend_csv(
++        org_id: str = Query(min_length=3, max_length=128),
++        start_date: date | None = None,
++        end_date: date | None = None,
++        provider: str | None = Query(default=None, pattern="^(aws|azure|gcp)$"),
++        user: dict = Depends(get_current_user),
++    ) -> Response:
++        """Export tenant-scoped daily spend with explicit bounds and an audit event."""
++        _require_finops(app, org_id, user, "finops_actual_spend")
++        today = _today(app)
++        start = start_date or (today.replace(day=1) - timedelta(days=365))
++        end = end_date or today
++        if start > end or (end - start).days > 400:
++            raise HTTPException(status_code=422, detail="Spend export range must be ordered and no longer than 400 days")
++
++        try:
++            max_observations = max(1, min(5000, int(os.getenv("FINOPS_EXPORT_MAX_OBSERVATIONS", "5000"))))
++        except (TypeError, ValueError):
++            max_observations = 5000
++        try:
++            max_line_items = max(1, min(100000, int(os.getenv("FINOPS_EXPORT_MAX_LINE_ITEMS", "50000"))))
++        except (TypeError, ValueError):
++            max_line_items = 50000
++
++        with app.state.session_factory() as db:
++            filters = [
++                FinOpsSpendObservation.org_id == org_id,
++                FinOpsSpendObservation.observed_on >= start,
++                FinOpsSpendObservation.observed_on <= end,
++            ]
++            if provider:
++                filters.append(FinOpsSpendObservation.provider == provider)
++
++            # Check row/line limits with COUNT queries before loading child objects. This
++            # prevents a wide export from materializing millions of ORM line items.
++            observation_count = db.scalar(
++                select(func.count()).select_from(FinOpsSpendObservation).where(*filters)
++            ) or 0
++            if observation_count > max_observations:
++                raise HTTPException(
++                    status_code=413,
++                    detail=f"Export exceeds the {max_observations} daily-observation limit; narrow the date range or provider filter",
++                )
++            line_item_count = db.scalar(
++                select(func.count()).select_from(FinOpsSpendLineItem).join(
++                    FinOpsSpendObservation,
++                    FinOpsSpendObservation.id == FinOpsSpendLineItem.observation_id,
++                ).where(*filters)
++            ) or 0
++            if line_item_count > max_line_items:
++                raise HTTPException(
++                    status_code=413,
++                    detail=f"Export exceeds the {max_line_items} line-item limit; narrow the date range or provider filter",
++                )
++
++            rows = db.scalars(select(FinOpsSpendObservation).options(
++                selectinload(FinOpsSpendObservation.line_items)
++            ).where(*filters).order_by(
++                FinOpsSpendObservation.observed_on,
++                FinOpsSpendObservation.provider,
++                FinOpsSpendObservation.account_id,
++                FinOpsSpendObservation.region,
++            )).all()
++
++            output = io.StringIO(newline="")
++            writer = csv.writer(output, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
++            writer.writerow((
++                "org_id", "provider", "account_id", "region", "observed_on", "currency",
++                "total_amount", "line_items_json", "source_name", "source_reference",
++                "checksum_sha256", "imported_by_sub", "imported_at",
++            ))
++            for row in rows:
++                line_items = [{
++                    "service_code": line.service_code,
++                    "amount": str(line.amount),
++                    "usage_quantity": str(line.usage_quantity) if line.usage_quantity is not None else None,
++                    "usage_unit": line.usage_unit,
++                    "tags": line.tags_json or {},
++                } for line in row.line_items]
++                writer.writerow((
++                    _csv_safe_text(row.org_id),
++                    _csv_safe_text(row.provider),
++                    _csv_safe_text(row.account_id),
++                    _csv_safe_text(row.region),
++                    row.observed_on.isoformat(),
++                    _csv_safe_text(row.currency),
++                    str(row.total_amount),
++                    json.dumps(line_items, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
++                    _csv_safe_text(row.source_name),
++                    _csv_safe_text(row.source_reference),
++                    row.checksum_sha256,
++                    _csv_safe_text(row.imported_by_sub),
++                    _iso(row.imported_at) or "",
++                ))
++
++            _audit(db, org_id, user["sub"], "spend.exported", None, {
++                "start_date": start.isoformat(),
++                "end_date": end.isoformat(),
++                "provider": provider,
++                "observation_count": observation_count,
++                "line_item_count": line_item_count,
++                "format": "csv",
++            })
++            db.commit()
++
++            filename = f"byoc-finops-spend-{start.isoformat()}-to-{end.isoformat()}.csv"
++            return Response(
++                content="\ufeff" + output.getvalue(),
++                media_type="text/csv; charset=utf-8",
++                headers={
++                    "Content-Disposition": f'attachment; filename="{filename}"',
++                    "Cache-Control": "no-store, max-age=0",
++                    "Pragma": "no-cache",
++                    "X-Content-Type-Options": "nosniff",
++                },
++            )
++
+     @app.get("/v1/finops/signals")
+     def list_signals(org_id: str = Query(min_length=3, max_length=128),
+                      status: str | None = Query(default=None, pattern="^(open|acknowledged|resolved)$"),
+--- a/services/architecture-advisor-service/tests/test_finops.py
++++ b/services/architecture-advisor-service/tests/test_finops.py
+@@ -1,5 +1,8 @@
+ from __future__ import annotations
+ 
++import csv
++import io
++import json
+ from datetime import date, timedelta
+ 
+ from fastapi.testclient import TestClient
+@@ -35,6 +38,15 @@
+         app.state.finops_today_provider = today_provider
+     app.dependency_overrides[get_current_user] = lambda: {"sub": subject, "email": "finops@example.test"}
+     return TestClient(app)
++
++
++def stable_reporting_day() -> date:
++    """Choose day 15 in a non-future month, keeping test observations month-local."""
++    current = date.today()
++    if current.day >= 15:
++        return current.replace(day=15)
++    previous_month_end = current.replace(day=1) - timedelta(days=1)
++    return previous_month_end.replace(day=15)
+ 
+ 
+ def spend_payload(observed_on: date, amount: str = "10.00", **overrides):
+@@ -101,7 +113,7 @@
+ 
+ def test_budget_threshold_and_forecast_signals_are_deduplicated(monkeypatch):
+     # Keep all observations in one reporting month, regardless of the machine date.
+-    today = date(2026, 12, 15)
++    today = stable_reporting_day()
+     with client(monkeypatch, today_provider=lambda: today) as api:
+         budget = create_budget(api, "150.00", [50, 80, 100])
+         assert budget.status_code == 201, budget.text
+@@ -163,7 +175,7 @@
+ 
+ 
+ def test_budget_update_audit_and_acknowledge_signal(monkeypatch):
+-    today = date(2026, 12, 15)
++    today = stable_reporting_day()
+     with client(monkeypatch, today_provider=lambda: today) as api:
+         budget = create_budget(api)
+         updated = api.patch(f"/v1/finops/budgets/{budget.json()['id']}", params={"org_id": "org_test"}, json={"monthly_limit": "200.00"})
+@@ -244,25 +256,26 @@
+ 
+ 
+ def test_budget_period_excludes_previous_month_at_month_boundary(monkeypatch):
+-    today = date(2027, 1, 1)
++    today = date.today().replace(day=1)
++    previous_month_end = today - timedelta(days=1)
+     with client(monkeypatch, today_provider=lambda: today) as api:
+         create_budget(api, "1000.00", [50])
+-        for observed_on in (date(2026, 12, 30), date(2026, 12, 31), today):
++        for observed_on in (previous_month_end - timedelta(days=1), previous_month_end, today):
+             response = api.post("/v1/finops/spend/daily", json=spend_payload(observed_on, "20.00"))
+             assert response.status_code == 201, response.text
+         overview = api.get("/v1/finops/overview", params={"org_id": "org_test"})
+ 
+     assert overview.status_code == 200
+     budget = overview.json()["budgets"][0]
+-    assert budget["period_start"] == "2027-01-01"
+-    assert budget["period_end"] == "2027-01-01"
++    assert budget["period_start"] == today.isoformat()
++    assert budget["period_end"] == today.isoformat()
+     assert budget["actual_month_to_date"] == 20.0
+     assert budget["observed_days"] == 1
+     assert budget["forecast_month_end"] is None
+ 
+ 
+ def test_budget_signals_resolve_after_correction_and_reopen_when_retriggered(monkeypatch):
+-    today = date(2026, 12, 15)
++    today = stable_reporting_day()
+     with client(monkeypatch, today_provider=lambda: today) as api:
+         created = create_budget(api, "100.00", [50, 80, 100])
+         assert created.status_code == 201, created.text
+@@ -293,7 +306,7 @@
+ 
+ 
+ def test_signal_refresh_updates_evidence_without_duplicating_or_dropping_ack(monkeypatch):
+-    today = date(2026, 12, 15)
++    today = stable_reporting_day()
+     with client(monkeypatch, today_provider=lambda: today) as api:
+         created = create_budget(api, "100.00", [50])
+         assert created.status_code == 201, created.text
+@@ -315,7 +328,7 @@
+ 
+ 
+ def test_resolved_signal_cannot_be_acknowledged(monkeypatch):
+-    today = date(2026, 12, 15)
++    today = stable_reporting_day()
+     with client(monkeypatch, today_provider=lambda: today) as api:
+         create_budget(api, "100.00", [50])
+         observed_on = today - timedelta(days=1)
+@@ -331,7 +344,7 @@
+ 
+ 
+ def test_removing_budget_threshold_resolves_obsolete_threshold_signals(monkeypatch):
+-    today = date(2026, 12, 15)
++    today = stable_reporting_day()
+     with client(monkeypatch, today_provider=lambda: today) as api:
+         created = create_budget(api, "100.00", [50, 80, 100])
+         assert created.status_code == 201, created.text
+@@ -351,3 +364,81 @@
+         item["details"]["threshold_pct"] for item in resolved_signals if item["type"] == "budget_threshold"
+     }
+     assert resolved_thresholds == {80, 100}
++
++
++def test_spend_csv_export_is_tenant_scoped_audited_and_spreadsheet_safe(monkeypatch):
++    observed_on = date.today() - timedelta(days=1)
++    payload = spend_payload(observed_on, "12.50")
++    payload["source_name"] = '=HYPERLINK("https://attacker.invalid","open")'
++    payload["line_items"][0]["tags"] = {"note": "=1+1", "env": "production"}
++    with client(monkeypatch) as api:
++        imported = api.post("/v1/finops/spend/daily", json=payload)
++        response = api.get("/v1/finops/spend/export.csv", params={
++            "org_id": "org_test", "start_date": observed_on.isoformat(), "end_date": observed_on.isoformat(),
++        })
++        denied = api.get("/v1/finops/spend/export.csv", params={
++            "org_id": "org_other", "start_date": observed_on.isoformat(), "end_date": observed_on.isoformat(),
++        })
++        audit = api.get("/v1/finops/audit", params={"org_id": "org_test"})
++
++    assert imported.status_code == 201, imported.text
++    assert response.status_code == 200, response.text
++    assert response.headers["content-type"].startswith("text/csv")
++    assert 'attachment; filename="byoc-finops-spend-' in response.headers["content-disposition"]
++    assert response.headers["cache-control"] == "no-store, max-age=0"
++    assert response.headers["x-content-type-options"] == "nosniff"
++    content = response.content.decode("utf-8-sig")
++    rows = list(csv.DictReader(io.StringIO(content)))
++    assert len(rows) == 1
++    assert rows[0]["total_amount"] == "12.5000"
++    assert rows[0]["source_name"].startswith("'=HYPERLINK(")
++    exported_lines = json.loads(rows[0]["line_items_json"])
++    assert exported_lines[0]["amount"] == "12.5000"
++    assert exported_lines[0]["tags"]["note"] == "=1+1"
++    assert denied.status_code == 404
++    assert any(item["event_type"] == "spend.exported" for item in audit.json()["items"])
++
++
++def test_spend_csv_export_rejects_oversized_or_invalid_ranges(monkeypatch):
++    observed_on = date.today() - timedelta(days=1)
++    monkeypatch.setenv("FINOPS_EXPORT_MAX_OBSERVATIONS", "1")
++    with client(monkeypatch) as api:
++        first = api.post("/v1/finops/spend/daily", json=spend_payload(observed_on, "10.00"))
++        second = api.post("/v1/finops/spend/daily", json=spend_payload(observed_on - timedelta(days=1), "11.00"))
++        too_many = api.get("/v1/finops/spend/export.csv", params={
++            "org_id": "org_test",
++            "start_date": (observed_on - timedelta(days=1)).isoformat(),
++            "end_date": observed_on.isoformat(),
++        })
++        monkeypatch.setenv("FINOPS_EXPORT_MAX_OBSERVATIONS", "10")
++        monkeypatch.setenv("FINOPS_EXPORT_MAX_LINE_ITEMS", "1")
++        too_many_lines = api.get("/v1/finops/spend/export.csv", params={
++            "org_id": "org_test",
++            "start_date": (observed_on - timedelta(days=1)).isoformat(),
++            "end_date": observed_on.isoformat(),
++        })
++        invalid_range = api.get("/v1/finops/spend/export.csv", params={
++            "org_id": "org_test",
++            "start_date": (observed_on - timedelta(days=401)).isoformat(),
++            "end_date": observed_on.isoformat(),
++        })
++
++    assert first.status_code == 201, first.text
++    assert second.status_code == 201, second.text
++    assert too_many.status_code == 413
++    assert "daily-observation limit" in too_many.json()["detail"]
++    assert too_many_lines.status_code == 413
++    assert "line-item limit" in too_many_lines.json()["detail"]
++    assert invalid_range.status_code == 422
++
++
++def test_spend_csv_export_requires_finops_entitlement(monkeypatch):
++    def no_actual_spend(org_id: str) -> dict:
++        return {"is_active": True, "features": {"finops_dashboard": True, "finops_actual_spend": False}}
++
++    day = date.today() - timedelta(days=1)
++    with client(monkeypatch, entitlement_checker=no_actual_spend) as api:
++        response = api.get("/v1/finops/spend/export.csv", params={
++            "org_id": "org_test", "start_date": day.isoformat(), "end_date": day.isoformat(),
++        })
++    assert response.status_code == 403
+--- a/web/dashboard/app/console/finops/page.tsx
++++ b/web/dashboard/app/console/finops/page.tsx
+@@ -138,6 +138,44 @@
+     finally { setBusy(""); }
+   }
+ 
++  async function exportSpendCsv() {
++    if (!activeOrgId || !overview) return;
++    setBusy("export"); setError(""); setNotice("");
++    try {
++      let token = await getAccessToken();
++      if (!token) throw new Error("Your session expired. Sign in again.");
++      const query = new URLSearchParams({
++        org_id: activeOrgId,
++        start_date: overview.period.start,
++        end_date: overview.period.observed_through,
++      });
++      const request = (accessToken: string) => fetch(`${FINOPS_API}/v1/finops/spend/export.csv?${query.toString()}`, {
++        headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store",
++      });
++      let response = await request(token);
++      if (response.status === 401) {
++        token = await getAccessToken({ forceRefresh: true }) ?? "";
++        if (token) response = await request(token);
++      }
++      if (!response.ok) {
++        const body = await response.json().catch(() => ({}));
++        throw new Error(body.detail ?? `CSV export failed (${response.status})`);
++      }
++      const blob = await response.blob();
++      if (!blob.type.includes("text/csv")) throw new Error("The FinOps service returned an unexpected export format.");
++      const objectUrl = URL.createObjectURL(blob);
++      const link = document.createElement("a");
++      link.href = objectUrl;
++      link.download = `byoc-finops-spend-${overview.period.start}-to-${overview.period.observed_through}.csv`;
++      document.body.appendChild(link);
++      link.click();
++      link.remove();
++      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
++      setNotice("CSV export downloaded. The export event was recorded in the workspace audit log.");
++    } catch (err) { setError(err instanceof Error ? err.message : "Could not export FinOps spend"); }
++    finally { setBusy(""); }
++  }
++
+   async function acknowledgeSignal(signalId: string) {
+     setBusy(`signal:${signalId}`); setError("");
+     try {
+@@ -155,7 +193,10 @@
+     <main className="console-page">
+       <div className="console-page-heading">
+         <div><div className="console-kicker">MEASURE · CONTROL · OPTIMIZE</div><h1>FinOps & budgets</h1><p>Understand actual cloud spend, protect monthly budgets and review evidence-based optimization signals.</p></div>
+-        <button className="console-button secondary" type="button" onClick={() => void loadOverview()} disabled={loading}>{loading ? "Refreshing…" : "Refresh data"}</button>
++        <div className="console-studio-actions">
++          <button className="console-button secondary" type="button" onClick={() => void exportSpendCsv()} disabled={!overview || busy !== ""}>{busy === "export" ? "Exporting…" : "Export current period CSV"}</button>
++          <button className="console-button secondary" type="button" onClick={() => void loadOverview()} disabled={loading}>{loading ? "Refreshing…" : "Refresh data"}</button>
++        </div>
+       </div>
+       <div className="console-page-subheading"><span>Workspace: {activeOrganization?.name ?? "—"}</span><span className="console-status neutral">Imported spend · read-only insights</span></div>
+       {error && <div className="console-alert error" role="alert">{error}</div>}
+--- /dev/null
++++ b/docs/operations/finops-export-v041.md
+@@ -0,0 +1,35 @@
++# FinOps CSV export — v0.41.0
++
++## API
++
++`GET /v1/finops/spend/export.csv` accepts:
++
++- `org_id` (required)
++- `start_date` and `end_date` (optional; inclusive, ordered, maximum 400 days)
++- `provider` (optional: `aws`, `azure`, or `gcp`)
++
++The caller must be a member of the organization and the workspace must have the `finops_actual_spend` entitlement. The endpoint exports only that organization's observations. It includes one CSV record per daily observation and serializes the reconciled service lines into the `line_items_json` column, avoiding row multiplication or loss of daily totals.
++
++## Safety controls
++
++- Default caps: 5,000 daily observations and 50,000 service line items.
++- Optional environment overrides: `FINOPS_EXPORT_MAX_OBSERVATIONS` (clamped to 1–5,000) and `FINOPS_EXPORT_MAX_LINE_ITEMS` (clamped to 1–100,000).
++- Requests exceeding a cap return HTTP 413; data is never silently truncated.
++- Exported text cells that could be interpreted as spreadsheet formulas are prefixed with an apostrophe. Signed numeric spend values remain unchanged.
++- Responses use `Cache-Control: no-store`, `Pragma: no-cache` and `X-Content-Type-Options: nosniff`.
++- Successful downloads write a `spend.exported` audit event containing the requested range, provider filter, and record counts, without copying exported spend values into the audit log.
++
++## Dashboard
++
++The FinOps console's **Export current period CSV** action downloads the active reporting period using the existing bearer-token flow, including the existing one-time 401 token refresh behavior.
++
++## Validation
++
++Run:
++
++```bash
++make test-finops-spend-export-v041
++make test-release-v041
++```
++
++No database migration is introduced. Production acceptance must still verify the endpoint behind the deployed API gateway, CORS policy, identity provider, and real entitlement service.
+--- /dev/null
++++ b/CHANGELOG-v0.41.0.md
+@@ -0,0 +1,10 @@
++# BYOC v0.41.0 — Audited FinOps CSV exports
++
++- Added a tenant-scoped, entitlement-checked CSV export API for daily cloud spend.
++- Bounded exports by observation count, line-item count, and a maximum 400-day inclusive range; oversized exports fail explicitly rather than truncating.
++- Preserved daily totals with service line items embedded as JSON in each CSV row.
++- Protected untrusted textual cells against spreadsheet formula injection while preserving numeric credits and debits.
++- Added no-store response headers and a `spend.exported` audit event.
++- Added an authenticated dashboard action to download the current reporting period.
++- Hardened the v0.40 calendar-boundary test fixtures to remain valid across future dates.
++- No database migration or cloud credential changes.
+--- /dev/null
++++ b/BUILD_STATUS-v0.41.0.md
+@@ -0,0 +1,25 @@
++# BYOC v0.41.0 build status — audited FinOps CSV export
++
++## Implemented
++
++- Added `/v1/finops/spend/export.csv` with organization membership and `finops_actual_spend` entitlement enforcement.
++- Added inclusive date filtering (maximum 400 days), optional cloud provider filtering, deterministic ordering, and explicit observation/line-item caps.
++- Exports preserve daily spend totals and include service line items as a JSON column.
++- CSV text formula prefixes are neutralized; numeric credits/debits remain unchanged.
++- Successful exports are audited without storing exported financial values in the audit record.
++- Responses are marked non-cacheable and use `nosniff`.
++- Added authenticated dashboard CSV download for the active reporting period.
++- Added tests for successful export, CSV content, spreadsheet formula injection, audit records, tenant isolation, entitlement enforcement, invalid date windows, and size limits.
++
++## No migration
++
++This feature uses the existing FinOps spend observations, line items, and audit tables. No schema change is required.
++
++## Validation commands
++
++```bash
++make test-finops-spend-export-v041
++make test-release-v041
++```
++
++The authoring environment validates unit/integration tests and static dashboard checks. It does not attest to production gateway routing, live identity/entitlement integration, or real multi-tenant staging acceptance.
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.41.0.md
+@@ -0,0 +1,23 @@
++# Production-readiness boundary — BYOC v0.41.0
++
++## Controls included
++
++- Server-side organization membership check and paid-feature entitlement check.
++- Organization ID is always part of the database predicate; data from other organizations is not queried.
++- Inclusive date window capped at 400 days.
++- Observation count and service-line count caps. Oversized exports fail with HTTP 413 and are not partially returned.
++- CSV serialization uses the standard library writer. Untrusted text cells are protected from spreadsheet formula interpretation. Numeric spend amounts are not rewritten.
++- Successful export operations are recorded in the existing tenant-scoped audit table.
++- Responses are explicitly non-cacheable and use `X-Content-Type-Options: nosniff`.
++- Dashboard uses an authenticated fetch and does not embed or expose provider credentials.
++- No schema migration.
++
++## Required staging acceptance before production rollout
++
++1. Verify export access with a member of the correct organization, a non-member, and a workspace without the `finops_actual_spend` entitlement.
++2. Verify API gateway and CORS permit the authenticated CSV route and do not cache responses.
++3. Exercise the maximum export bounds against a production-like database and confirm memory/response limits at the gateway.
++4. Verify exported totals against the JSON spend API and the original provider source for AWS, Azure, and GCP.
++5. Verify audit retention, access policy, and export visibility for the organization's operators.
++
++Unit tests do not replace these live acceptance steps. No claim is made that a production deployment or real provider billing reconciliation has occurred.
+--- /dev/null
++++ b/APPLY-v0.41.0.md
+@@ -0,0 +1,44 @@
++# Apply BYOC v0.41.0 — cumulative v0.40 fix + FinOps CSV export
++
++This ZIP is a cumulative source overlay for the v0.39 checkout. It includes the v0.40.0 calendar-boundary/signal-lifecycle correction and v0.41.0 audited CSV export. Apply it **before** rerunning the old v0.39 release target. It does not contain customer data, `.env` files, credentials, virtual environments, node_modules, Docker volumes, Terraform state, or cloud resources.
++
++## 1. Back up your repository
++
++```bash
++cd /mnt/d/startup.v2/startupv2
++git status --short
++git add -A
++git commit -m "checkpoint before BYOC v0.41.0"
++```
++
++## 2. Extract at the repository root
++
++```bash
++unzip -o byoc-v0.41.0-finops-csv-export.zip -d .
++```
++
++The archive paths are repository-relative. It overwrites only the included source/docs files. Review `PATCH-FILES-v0.41.0.txt` first if you have local edits to these files.
++
++## 3. Re-run the previously failing checks
++
++```bash
++source .venv/bin/activate
++make test-console-ui-v039
++make test-release-v039
++```
++
++Those commands are deliberately retained for checking the existing v0.39 gate after the corrected `test_finops.py` is installed. Do not expect them to pass before applying this ZIP.
++
++## 4. Run v0.40/v0.41 acceptance targets
++
++```bash
++make test-finops-signal-lifecycle-v040
++make test-finops-spend-export-v041
++make test-release-v041
++```
++
++`test-release-v041` inherits the full v0.40 -> v0.39 release chain, then runs the new export tests and changed-file lint/compilation checks. Use your normal installed Docker/Terraform/dashboard tooling for the inherited gates.
++
++## Feature
++
++The FinOps console now offers **Export current period CSV**. The API route is `GET /v1/finops/spend/export.csv`; it checks organization membership and the `finops_actual_spend` entitlement, limits date/row scope, defends textual CSV fields against spreadsheet formulas, does not cache financial exports, and writes a `spend.exported` audit record. No database migration is required.
+--- /dev/null
++++ b/PATCH-FILES-v0.41.0.txt
+@@ -0,0 +1,17 @@
++Cumulative source overlay for the v0.39 checkout. Includes the v0.40 calendar-boundary and signal-lifecycle fix plus the v0.41 FinOps CSV export.
++
++Makefile
++CHANGELOG.md
++CHANGELOG-v0.40.0.md
++CHANGELOG-v0.41.0.md
++BUILD_STATUS.md
++BUILD_STATUS-v0.40.0.md
++BUILD_STATUS-v0.41.0.md
++PRODUCTION_READINESS-v0.40.0.md
++PRODUCTION_READINESS-v0.41.0.md
++APPLY-v0.41.0.md
++services/architecture-advisor-service/app/finops.py
++services/architecture-advisor-service/tests/test_finops.py
++web/dashboard/app/console/finops/page.tsx
++docs/operations/finops-signal-lifecycle-v040.md
++docs/operations/finops-export-v041.md

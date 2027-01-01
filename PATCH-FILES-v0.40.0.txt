@@ -1,0 +1,11 @@
+Makefile
+CHANGELOG.md
+BUILD_STATUS.md
+CHANGELOG-v0.40.0.md
+BUILD_STATUS-v0.40.0.md
+PRODUCTION_READINESS-v0.40.0.md
+services/architecture-advisor-service/app/finops.py
+services/architecture-advisor-service/tests/test_finops.py
+web/dashboard/app/console/finops/page.tsx
+docs/operations/finops-signal-lifecycle-v040.md
+byoc-v0.40.0-finops-signal-lifecycle.patch

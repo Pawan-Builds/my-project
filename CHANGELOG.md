@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.41.0 — Audited FinOps CSV exports
+
+- Added tenant-scoped `GET /v1/finops/spend/export.csv` with a bounded date range and optional AWS/Azure/GCP provider filter.
+- CSV exports include reconciled daily totals and their service line items, are UTF-8 with BOM for common spreadsheet compatibility, and use safe CSV quoting.
+- User-controlled textual cells are neutralized against spreadsheet formula injection without changing signed numeric spend values.
+- Exports are not cached and are recorded as `spend.exported` FinOps audit events.
+- Export size is explicitly bounded by observation and line-item limits; oversized requests return HTTP 413 rather than silently truncating finance data.
+- Added a workspace-authenticated dashboard action to download the current reporting period. No new database migration or cloud credential is required.
+
+
+## v0.40.0 — FinOps budget signal lifecycle
+
+- Corrected calendar-boundary test assumptions while preserving month-to-date production calculations.
+- Budget threshold/forecast evidence now refreshes after imports and corrections; alerts resolve when their conditions clear, reopen on retrigger, and preserve acknowledgement while still active.
+- Paused budgets and removed thresholds resolve obsolete budget signals. Resolved alerts are filterable and cannot be acknowledged.
+- Concurrent duplicate signal insertion is isolated with a savepoint so it does not roll back the surrounding spend import.
+- No schema migration is required. See `BUILD_STATUS-v0.40.0.md` and `docs/operations/finops-signal-lifecycle-v040.md`.
+
 ## v0.35.0 — Offsite database backup and restore assurance
 
 - Added encrypted, versioned backup sets for all eight platform PostgreSQL databases.
@@ -192,3 +210,14 @@ See the previous release notes and per-version installation instructions in the 
 - Pinned every external GitHub Action in all 12 workflow files to full commit SHAs and expanded Dependabot coverage to all service Dockerfiles, Python dependencies, dashboard npm dependencies and Terraform roots.
 - Added a strict Ed25519 signed-evidence verifier for an independent penetration test, original report PDF digest, complete security scope, freshness/expiry, retest attestation and zero open Critical/High findings.
 - Added explicit documentation for required GitHub rulesets, private vulnerability reporting, security review and the production promotion gate.
+
+## v0.39.0 — Interactive console and diagnostics
+
+- Removed the whole-page inert preview lock that prevented console inputs, dropdowns and buttons from working on unpaid workspaces.
+- Kept API-side entitlement and role checks in force.
+- Added a dashboard control self-test and real readiness checks for all nine API services at `/console/diagnostics`.
+- Added automated source-contract checks for interactivity and improved missing-workspace feedback.
+
+## v0.42.0 — FinOps cost allocation and showback
+
+Added read-only service/account/region/resource-tag showback from imported daily line items, with provider/currency separation, credit preservation, explicit untagged groups and per-currency reconciliation. Added bounded query execution, membership/entitlement enforcement, tag validation, no-store headers, audit evidence and dashboard controls. No database migration is required; see `BUILD_STATUS-v0.42.0.md` and `PRODUCTION_READINESS-v0.42.0.md`.

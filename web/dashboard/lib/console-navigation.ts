@@ -72,6 +72,7 @@ export const consoleNavigationGroups: ConsoleNavigationGroup[] = [
       { href: "/console/audit-logs", label: "Audit logs", description: "Search audit history and export verifiable evidence." },
       { href: "/console/billing", label: "Usage & billing", description: "Review usage meters, plan entitlements and advisory quotas." },
       { href: "/console/settings", label: "Settings", description: "Manage account and workspace configuration." },
+      { href: "/console/diagnostics", label: "Diagnostics & testing", description: "Test dashboard inputs and check readiness of all nine platform APIs." },
     ],
   },
 ];

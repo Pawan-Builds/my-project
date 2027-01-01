@@ -1,18 +1,21 @@
 from __future__ import annotations
 
+import calendar
+import csv
 import hashlib
+import io
 import json
 import os
-import calendar
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Query
-from sqlalchemy import desc, select
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from platform_common.auth import get_current_user
 from app.db import (
@@ -26,6 +29,17 @@ from app.db import (
 from app.schemas import FinOpsBudgetCreate, FinOpsBudgetUpdate, FinOpsDailySpendImport
 
 RoleChecker = Callable[[str, str], str | None]
+
+
+def _today(app: FastAPI) -> date:
+    """Return the FinOps reporting date, with a test seam and strict validation."""
+    provider = getattr(app.state, "finops_today_provider", date.today)
+    current = provider()
+    if isinstance(current, datetime):
+        current = current.date()
+    if not isinstance(current, date):
+        raise RuntimeError("The FinOps reporting date provider must return a date")
+    return current
 
 
 def month_bounds(day: date) -> tuple[date, date, int]:
@@ -46,6 +60,19 @@ def _iso(value: datetime | None) -> str | None:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.isoformat()
+
+
+def _csv_safe_text(value: object | None) -> str:
+    """Neutralize spreadsheet formula prefixes in untrusted textual CSV cells.
+
+    Numeric spend columns are serialized separately and intentionally retain their
+    sign. This helper is only for user-controlled text fields.
+    """
+    text_value = "" if value is None else str(value)
+    significant = text_value.lstrip(" \t\r\n")
+    if significant.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text_value
+    return text_value
 
 
 def _role(app: FastAPI, org_id: str, user: dict) -> str:
@@ -125,59 +152,123 @@ def _budget_metrics(db: Session, budget: FinOpsBudget, today: date) -> dict:
     }
 
 
+def _refresh_signal(signal: FinOpsSignal, *, severity: str, title: str, summary: str, details: dict) -> None:
+    """Refresh evidence without losing an acknowledgement; reopen resolved alerts."""
+    signal.severity = severity
+    signal.title = title
+    signal.summary = summary
+    signal.details_json = details
+    if signal.status == "resolved":
+        signal.status = "open"
+        signal.acknowledged_at = None
+        signal.acknowledged_by_sub = None
+
+
 def _create_signal(db: Session, *, org_id: str, signal_type: str, severity: str, title: str,
                    summary: str, fingerprint: str, details: dict) -> bool:
-    exists = db.scalar(select(FinOpsSignal.id).where(
+    existing = db.scalar(select(FinOpsSignal).where(
         FinOpsSignal.org_id == org_id, FinOpsSignal.fingerprint == fingerprint
-    ))
-    if exists:
+    ).with_for_update())
+    if existing is not None:
+        _refresh_signal(existing, severity=severity, title=title, summary=summary, details=details)
         return False
-    db.add(FinOpsSignal(
+
+    signal = FinOpsSignal(
         id=str(uuid.uuid4()), org_id=org_id, signal_type=signal_type, severity=severity,
         title=title, summary=summary, fingerprint=fingerprint, details_json=details,
         status="open", created_at=utcnow(),
-    ))
-    return True
+    )
+    try:
+        # A duplicate fingerprint can be created by two simultaneous imports. Isolate
+        # that unique-key race in a savepoint so it does not roll back the spend ledger.
+        with db.begin_nested():
+            db.add(signal)
+            db.flush()
+        return True
+    except IntegrityError:
+        existing = db.scalar(select(FinOpsSignal).where(
+            FinOpsSignal.org_id == org_id, FinOpsSignal.fingerprint == fingerprint
+        ).with_for_update())
+        if existing is None:
+            raise
+        _refresh_signal(existing, severity=severity, title=title, summary=summary, details=details)
+        return False
+
+
+def _resolve_stale_budget_signals(
+    db: Session, budget: FinOpsBudget, period_key: str, active_fingerprints: set[str], reason: str
+) -> None:
+    """Resolve current-period budget alerts whose triggering condition no longer holds."""
+    rows = db.scalars(select(FinOpsSignal).where(
+        FinOpsSignal.org_id == budget.org_id,
+        FinOpsSignal.signal_type.in_(("budget_threshold", "budget_forecast")),
+        FinOpsSignal.status.in_(("open", "acknowledged")),
+    ).with_for_update()).all()
+    resolved_at = _iso(utcnow())
+    for signal in rows:
+        details = signal.details_json or {}
+        if details.get("budget_id") != budget.id or details.get("period") != period_key:
+            continue
+        if signal.fingerprint in active_fingerprints:
+            continue
+        signal.status = "resolved"
+        signal.details_json = {
+            **details,
+            "resolution_reason": reason,
+            "resolved_at": resolved_at,
+        }
 
 
 def _evaluate_budgets(db: Session, org_id: str, provider: str, account_id: str, today: date) -> None:
     budgets = db.scalars(select(FinOpsBudget).where(
-        FinOpsBudget.org_id == org_id, FinOpsBudget.provider == provider, FinOpsBudget.active.is_(True)
+        FinOpsBudget.org_id == org_id, FinOpsBudget.provider == provider
     )).all()
-    start, _end, _days = month_bounds(today)
     period_key = f"{today.year:04d}-{today.month:02d}"
     for budget in budgets:
         if budget.account_id and budget.account_id != account_id:
             continue
+        if not budget.active:
+            _resolve_stale_budget_signals(db, budget, period_key, set(), "budget_inactive")
+            continue
+
         metrics = _budget_metrics(db, budget, today)
         actual = Decimal(str(metrics["actual_month_to_date"]))
         limit = Decimal(budget.monthly_limit)
+        active_fingerprints: set[str] = set()
         for threshold in budget.thresholds_pct:
+            fingerprint = f"budget:{budget.id}:{period_key}:{int(threshold)}"
             required = limit * Decimal(int(threshold)) / Decimal("100")
             if actual >= required:
+                active_fingerprints.add(fingerprint)
                 _create_signal(
                     db, org_id=org_id, signal_type="budget_threshold",
                     severity="critical" if int(threshold) >= 100 else "warning",
                     title=f"{budget.name}: {threshold}% of monthly budget reached",
                     summary=f"Month-to-date spend is {budget.currency} {actual:.2f}, against a monthly limit of {budget.currency} {limit:.2f}.",
-                    fingerprint=f"budget:{budget.id}:{period_key}:{int(threshold)}",
+                    fingerprint=fingerprint,
                     details={"budget_id": budget.id, "budget_name": budget.name, "provider": provider,
                              "currency": budget.currency, "actual_month_to_date": str(actual),
                              "monthly_limit": str(limit), "threshold_pct": int(threshold),
                              "period": period_key, "account_id": budget.account_id or account_id},
                 )
+
         if metrics["forecast_over_limit"]:
             projected = Decimal(str(metrics["forecast_month_end"]))
+            fingerprint = f"forecast:{budget.id}:{period_key}"
+            active_fingerprints.add(fingerprint)
             _create_signal(
                 db, org_id=org_id, signal_type="budget_forecast", severity="warning",
                 title=f"{budget.name}: forecast exceeds monthly budget",
                 summary=f"Based on {metrics['observed_days']} observed days, month-end spend projects to {budget.currency} {projected:.2f} against a {budget.currency} {limit:.2f} budget.",
-                fingerprint=f"forecast:{budget.id}:{period_key}",
+                fingerprint=fingerprint,
                 details={"budget_id": budget.id, "budget_name": budget.name, "currency": budget.currency,
                          "forecast_month_end": str(projected), "monthly_limit": str(limit),
                          "observed_days": metrics["observed_days"], "period": period_key},
             )
 
+        _resolve_stale_budget_signals(
+            db, budget, period_key, active_fingerprints, "budget_conditions_no_longer_met"
+        )
 
 def _detect_daily_anomaly(db: Session, observation: FinOpsSpendObservation) -> None:
     previous = db.scalars(select(FinOpsSpendObservation).where(
@@ -319,14 +410,14 @@ def register_finops_routes(app: FastAPI) -> None:
     def finops_overview(org_id: str = Query(min_length=3, max_length=128), user: dict = Depends(get_current_user)) -> dict:
         _require_finops(app, org_id, user, "finops_dashboard")
         with app.state.session_factory() as db:
-            return _build_overview(db, org_id, date.today())
+            return _build_overview(db, org_id, _today(app))
 
     @app.get("/v1/finops/budgets")
     def list_budgets(org_id: str = Query(min_length=3, max_length=128), user: dict = Depends(get_current_user)) -> dict:
         _require_finops(app, org_id, user, "finops_budgets")
         with app.state.session_factory() as db:
             rows = db.scalars(select(FinOpsBudget).where(FinOpsBudget.org_id == org_id).order_by(FinOpsBudget.created_at)).all()
-            return {"items": [_budget_json(db, row, date.today()) for row in rows], "count": len(rows)}
+            return {"items": [_budget_json(db, row, _today(app)) for row in rows], "count": len(rows)}
 
     @app.post("/v1/finops/budgets", status_code=201)
     def create_budget(payload: FinOpsBudgetCreate, user: dict = Depends(get_current_user)) -> dict:
@@ -341,13 +432,14 @@ def register_finops_routes(app: FastAPI) -> None:
         with app.state.session_factory() as db:
             db.add(row)
             db.flush()
-            start, _month_end, _days = month_bounds(date.today())
+            today = _today(app)
+            start, _month_end, _days = month_bounds(today)
             accounts = [row.account_id] if row.account_id else db.scalars(select(FinOpsSpendObservation.account_id).where(
                 FinOpsSpendObservation.org_id == row.org_id, FinOpsSpendObservation.provider == row.provider,
                 FinOpsSpendObservation.observed_on >= start,
             ).distinct()).all()
             for account in accounts:
-                _evaluate_budgets(db, row.org_id, row.provider, account, date.today())
+                _evaluate_budgets(db, row.org_id, row.provider, account, today)
             _audit(db, payload.org_id, user["sub"], "budget.created", row.id,
                    {"provider": row.provider, "currency": row.currency, "monthly_limit": str(row.monthly_limit)})
             try:
@@ -356,7 +448,7 @@ def register_finops_routes(app: FastAPI) -> None:
                 db.rollback()
                 raise HTTPException(status_code=409, detail="A budget with this name already exists in the workspace") from exc
             db.refresh(row)
-            return _budget_json(db, row, date.today())
+            return _budget_json(db, row, _today(app))
 
     @app.patch("/v1/finops/budgets/{budget_id}")
     def update_budget(budget_id: str, payload: FinOpsBudgetUpdate,
@@ -379,13 +471,14 @@ def register_finops_routes(app: FastAPI) -> None:
                 row.active = changes["active"]
             row.updated_at = utcnow()
             db.flush()
-            start, _month_end, _days = month_bounds(date.today())
+            today = _today(app)
+            start, _month_end, _days = month_bounds(today)
             accounts = [row.account_id] if row.account_id else db.scalars(select(FinOpsSpendObservation.account_id).where(
                 FinOpsSpendObservation.org_id == row.org_id, FinOpsSpendObservation.provider == row.provider,
                 FinOpsSpendObservation.observed_on >= start,
             ).distinct()).all()
             for account in accounts:
-                _evaluate_budgets(db, row.org_id, row.provider, account, date.today())
+                _evaluate_budgets(db, row.org_id, row.provider, account, today)
             _audit(db, org_id, user["sub"], "budget.updated", row.id, {"changed_fields": sorted(changes)})
             try:
                 db.commit()
@@ -393,7 +486,7 @@ def register_finops_routes(app: FastAPI) -> None:
                 db.rollback()
                 raise HTTPException(status_code=409, detail="The budget name is already used in this workspace") from exc
             db.refresh(row)
-            return _budget_json(db, row, date.today())
+            return _budget_json(db, row, _today(app))
 
     @app.post("/v1/finops/spend/daily", status_code=201)
     def import_daily_spend(payload: FinOpsDailySpendImport, user: dict = Depends(get_current_user)) -> dict:
@@ -402,7 +495,7 @@ def register_finops_routes(app: FastAPI) -> None:
         if role not in {"owner", "admin", "developer"}:
             raise HTTPException(status_code=403, detail="Your organization role cannot import cost observations")
         max_age_days = max(30, min(800, int(os.getenv("FINOPS_MAX_IMPORT_AGE_DAYS", "400"))))
-        if payload.observed_on < date.today() - timedelta(days=max_age_days):
+        if payload.observed_on < _today(app) - timedelta(days=max_age_days):
             raise HTTPException(status_code=422, detail=f"Spend observations older than {max_age_days} days are outside the accepted retention window")
         payload_data = payload.model_dump(mode="json")
         canonical = json.dumps(payload_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -453,7 +546,7 @@ def register_finops_routes(app: FastAPI) -> None:
                            "checksum_sha256": checksum})
             try:
                 db.flush()
-                _evaluate_budgets(db, payload.org_id, payload.provider, payload.account_id, date.today())
+                _evaluate_budgets(db, payload.org_id, payload.provider, payload.account_id, _today(app))
                 _detect_daily_anomaly(db, row)
                 db.commit()
             except IntegrityError as exc:
@@ -469,8 +562,9 @@ def register_finops_routes(app: FastAPI) -> None:
                    provider: str | None = Query(default=None, pattern="^(aws|azure|gcp)$"),
                    user: dict = Depends(get_current_user)) -> dict:
         _require_finops(app, org_id, user, "finops_actual_spend")
-        start = start_date or (date.today().replace(day=1) - timedelta(days=365))
-        end = end_date or date.today()
+        today = _today(app)
+        start = start_date or (today.replace(day=1) - timedelta(days=365))
+        end = end_date or today
         if start > end or (end - start).days > 400:
             raise HTTPException(status_code=422, detail="Spend query range must be ordered and no longer than 400 days")
         with app.state.session_factory() as db:
@@ -493,9 +587,293 @@ def register_finops_routes(app: FastAPI) -> None:
                                 "tags": line.tags_json} for line in row.line_items],
             } for row in rows], "count": len(rows), "start_date": start.isoformat(), "end_date": end.isoformat()}
 
+    @app.get("/v1/finops/allocations")
+    def finops_cost_allocations(
+        org_id: str = Query(min_length=3, max_length=128),
+        start_date: date | None = None,
+        end_date: date | None = None,
+        provider: str | None = Query(default=None, pattern="^(aws|azure|gcp)$"),
+        group_by: str = Query(default="service", pattern="^(service|account|region|tag)$"),
+        tag_key: str | None = Query(default=None, min_length=1, max_length=64),
+        user: dict = Depends(get_current_user),
+    ) -> JSONResponse:
+        """Return tenant-scoped, read-only showback from reconciled spend line items.
+
+        Amounts remain separated by provider and currency. Tag allocation is based
+        only on provider-supplied line-item tags; missing values are reported as
+        `(untagged)` rather than inferred or redistributed.
+        """
+        _require_finops(app, org_id, user, "finops_actual_spend")
+        if group_by == "tag":
+            if not tag_key:
+                raise HTTPException(status_code=422, detail="tag_key is required when group_by=tag")
+            if tag_key != tag_key.strip() or any(ord(char) < 32 or ord(char) == 127 for char in tag_key):
+                raise HTTPException(status_code=422, detail="tag_key must be a printable tag name without surrounding whitespace")
+        elif tag_key is not None:
+            raise HTTPException(status_code=422, detail="tag_key can only be provided when group_by=tag")
+
+        today = _today(app)
+        start = start_date or today.replace(day=1)
+        end = end_date or today
+        if start > end or (end - start).days > 400:
+            raise HTTPException(status_code=422, detail="Allocation report range must be ordered and no longer than 400 days")
+
+        try:
+            max_line_items = max(1, min(100000, int(os.getenv("FINOPS_ALLOCATION_MAX_LINE_ITEMS", "50000"))))
+        except (TypeError, ValueError):
+            max_line_items = 50000
+
+        with app.state.session_factory() as db:
+            filters = [
+                FinOpsSpendObservation.org_id == org_id,
+                FinOpsSpendObservation.observed_on >= start,
+                FinOpsSpendObservation.observed_on <= end,
+            ]
+            if provider:
+                filters.append(FinOpsSpendObservation.provider == provider)
+
+            statement = select(
+                FinOpsSpendObservation.id.label("observation_id"),
+                FinOpsSpendObservation.provider.label("provider"),
+                FinOpsSpendObservation.account_id.label("account_id"),
+                FinOpsSpendObservation.region.label("region"),
+                FinOpsSpendObservation.currency.label("currency"),
+                FinOpsSpendObservation.observed_on.label("observed_on"),
+                FinOpsSpendObservation.total_amount.label("observation_total"),
+                FinOpsSpendLineItem.service_code.label("service_code"),
+                FinOpsSpendLineItem.amount.label("line_amount"),
+                FinOpsSpendLineItem.tags_json.label("tags"),
+            ).join(
+                FinOpsSpendLineItem,
+                FinOpsSpendLineItem.observation_id == FinOpsSpendObservation.id,
+            ).where(*filters).order_by(
+                FinOpsSpendObservation.observed_on,
+                FinOpsSpendObservation.provider,
+                FinOpsSpendObservation.account_id,
+                FinOpsSpendLineItem.service_code,
+            ).limit(max_line_items + 1)
+            records = db.execute(statement).all()
+            if len(records) > max_line_items:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Allocation report exceeds the {max_line_items} line-item limit; narrow the date range or provider filter",
+                )
+            line_item_count = len(records)
+            observation_count = len({record.observation_id for record in records})
+
+            groups: dict[tuple[str, str, str], Decimal] = {}
+            observation_totals: dict[str, tuple[str, Decimal]] = {}
+            observed_dates: set[date] = set()
+            for record in records:
+                observation_totals.setdefault(
+                    record.observation_id,
+                    (record.currency, Decimal(record.observation_total)),
+                )
+                observed_dates.add(record.observed_on)
+                if group_by == "service":
+                    dimension_value = record.service_code
+                elif group_by == "account":
+                    dimension_value = record.account_id
+                elif group_by == "region":
+                    dimension_value = record.region
+                else:
+                    tag_value = (record.tags or {}).get(tag_key)
+                    dimension_value = tag_value if isinstance(tag_value, str) and tag_value.strip() else "(untagged)"
+                    # Legacy observations may predate the v0.42 tag-size validator.
+                    # Keep their report labels bounded without merging distinct values.
+                    if len(dimension_value) > 256:
+                        suffix = hashlib.sha256(dimension_value.encode("utf-8")).hexdigest()[:12]
+                        dimension_value = f"{dimension_value[:240]}…#{suffix}"
+
+                group_key = (record.provider, record.currency, dimension_value)
+                groups[group_key] = groups.get(group_key, Decimal("0")) + Decimal(record.line_amount)
+
+            actual_by_currency: dict[str, Decimal] = {}
+            for currency_code, amount in observation_totals.values():
+                actual_by_currency[currency_code] = actual_by_currency.get(currency_code, Decimal("0")) + amount
+
+            allocated_by_currency: dict[str, Decimal] = {}
+            for (_provider, currency_code, _dimension), amount in groups.items():
+                allocated_by_currency[currency_code] = allocated_by_currency.get(currency_code, Decimal("0")) + amount
+
+            all_currencies = sorted(set(actual_by_currency) | set(allocated_by_currency))
+            currency_reconciliation = [{
+                "currency": currency_code,
+                "actual_spend": _as_float(actual_by_currency.get(currency_code, Decimal("0"))),
+                "line_item_allocated": _as_float(allocated_by_currency.get(currency_code, Decimal("0"))),
+                "reconciliation_delta": _as_float(
+                    actual_by_currency.get(currency_code, Decimal("0")) - allocated_by_currency.get(currency_code, Decimal("0"))
+                ),
+            } for currency_code in all_currencies]
+
+            group_items = [{
+                "provider": group_provider,
+                "currency": currency_code,
+                "dimension_value": dimension_value,
+                "amount": _as_float(amount),
+            } for (group_provider, currency_code, dimension_value), amount in sorted(
+                groups.items(), key=lambda item: (-item[1], item[0][0], item[0][1], item[0][2])
+            )]
+
+            response_body = {
+                "org_id": org_id,
+                "group_by": group_by,
+                "tag_key": tag_key if group_by == "tag" else None,
+                "provider_filter": provider,
+                "period": {"start": start.isoformat(), "end": end.isoformat()},
+                "observation_count": observation_count,
+                "line_item_count": line_item_count,
+                "observed_days": len(observed_dates),
+                "groups": group_items,
+                "currency_reconciliation": currency_reconciliation,
+                "methodology": (
+                    "Actual imported line-item amounts only. Results are grouped independently by provider and currency. "
+                    "Tag reports use the requested source tag; missing or blank values are shown as (untagged). "
+                    "No currency conversion, estimated allocation, or resource mutation is performed."
+                ),
+            }
+            _audit(db, org_id, user["sub"], "spend.allocation_reported", None, {
+                "group_by": group_by,
+                "tag_key": tag_key if group_by == "tag" else None,
+                "provider": provider,
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                "observation_count": observation_count,
+                "line_item_count": line_item_count,
+                "group_count": len(group_items),
+                "currency_count": len(currency_reconciliation),
+            })
+            db.commit()
+            return JSONResponse(
+                content=response_body,
+                headers={
+                    "Cache-Control": "no-store, max-age=0",
+                    "Pragma": "no-cache",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+
+    @app.get("/v1/finops/spend/export.csv")
+    def export_spend_csv(
+        org_id: str = Query(min_length=3, max_length=128),
+        start_date: date | None = None,
+        end_date: date | None = None,
+        provider: str | None = Query(default=None, pattern="^(aws|azure|gcp)$"),
+        user: dict = Depends(get_current_user),
+    ) -> Response:
+        """Export tenant-scoped daily spend with explicit bounds and an audit event."""
+        _require_finops(app, org_id, user, "finops_actual_spend")
+        today = _today(app)
+        start = start_date or (today.replace(day=1) - timedelta(days=365))
+        end = end_date or today
+        if start > end or (end - start).days > 400:
+            raise HTTPException(status_code=422, detail="Spend export range must be ordered and no longer than 400 days")
+
+        try:
+            max_observations = max(1, min(5000, int(os.getenv("FINOPS_EXPORT_MAX_OBSERVATIONS", "5000"))))
+        except (TypeError, ValueError):
+            max_observations = 5000
+        try:
+            max_line_items = max(1, min(100000, int(os.getenv("FINOPS_EXPORT_MAX_LINE_ITEMS", "50000"))))
+        except (TypeError, ValueError):
+            max_line_items = 50000
+
+        with app.state.session_factory() as db:
+            filters = [
+                FinOpsSpendObservation.org_id == org_id,
+                FinOpsSpendObservation.observed_on >= start,
+                FinOpsSpendObservation.observed_on <= end,
+            ]
+            if provider:
+                filters.append(FinOpsSpendObservation.provider == provider)
+
+            # Check row/line limits with COUNT queries before loading child objects. This
+            # prevents a wide export from materializing millions of ORM line items.
+            observation_count = db.scalar(
+                select(func.count()).select_from(FinOpsSpendObservation).where(*filters)
+            ) or 0
+            if observation_count > max_observations:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Export exceeds the {max_observations} daily-observation limit; narrow the date range or provider filter",
+                )
+            line_item_count = db.scalar(
+                select(func.count()).select_from(FinOpsSpendLineItem).join(
+                    FinOpsSpendObservation,
+                    FinOpsSpendObservation.id == FinOpsSpendLineItem.observation_id,
+                ).where(*filters)
+            ) or 0
+            if line_item_count > max_line_items:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Export exceeds the {max_line_items} line-item limit; narrow the date range or provider filter",
+                )
+
+            rows = db.scalars(select(FinOpsSpendObservation).options(
+                selectinload(FinOpsSpendObservation.line_items)
+            ).where(*filters).order_by(
+                FinOpsSpendObservation.observed_on,
+                FinOpsSpendObservation.provider,
+                FinOpsSpendObservation.account_id,
+                FinOpsSpendObservation.region,
+            )).all()
+
+            output = io.StringIO(newline="")
+            writer = csv.writer(output, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
+            writer.writerow((
+                "org_id", "provider", "account_id", "region", "observed_on", "currency",
+                "total_amount", "line_items_json", "source_name", "source_reference",
+                "checksum_sha256", "imported_by_sub", "imported_at",
+            ))
+            for row in rows:
+                line_items = [{
+                    "service_code": line.service_code,
+                    "amount": str(line.amount),
+                    "usage_quantity": str(line.usage_quantity) if line.usage_quantity is not None else None,
+                    "usage_unit": line.usage_unit,
+                    "tags": line.tags_json or {},
+                } for line in row.line_items]
+                writer.writerow((
+                    _csv_safe_text(row.org_id),
+                    _csv_safe_text(row.provider),
+                    _csv_safe_text(row.account_id),
+                    _csv_safe_text(row.region),
+                    row.observed_on.isoformat(),
+                    _csv_safe_text(row.currency),
+                    str(row.total_amount),
+                    json.dumps(line_items, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                    _csv_safe_text(row.source_name),
+                    _csv_safe_text(row.source_reference),
+                    row.checksum_sha256,
+                    _csv_safe_text(row.imported_by_sub),
+                    _iso(row.imported_at) or "",
+                ))
+
+            _audit(db, org_id, user["sub"], "spend.exported", None, {
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                "provider": provider,
+                "observation_count": observation_count,
+                "line_item_count": line_item_count,
+                "format": "csv",
+            })
+            db.commit()
+
+            filename = f"byoc-finops-spend-{start.isoformat()}-to-{end.isoformat()}.csv"
+            return Response(
+                content="\ufeff" + output.getvalue(),
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "Cache-Control": "no-store, max-age=0",
+                    "Pragma": "no-cache",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+
     @app.get("/v1/finops/signals")
     def list_signals(org_id: str = Query(min_length=3, max_length=128),
-                     status: str | None = Query(default=None, pattern="^(open|acknowledged)$"),
+                     status: str | None = Query(default=None, pattern="^(open|acknowledged|resolved)$"),
                      user: dict = Depends(get_current_user)) -> dict:
         _require_finops(app, org_id, user, "finops_dashboard")
         with app.state.session_factory() as db:
@@ -516,6 +894,8 @@ def register_finops_routes(app: FastAPI) -> None:
             signal = db.scalar(select(FinOpsSignal).where(FinOpsSignal.id == signal_id, FinOpsSignal.org_id == org_id).with_for_update())
             if signal is None:
                 raise HTTPException(status_code=404, detail="FinOps signal not found")
+            if signal.status == "resolved":
+                raise HTTPException(status_code=409, detail="A resolved FinOps signal cannot be acknowledged")
             if signal.status != "acknowledged":
                 signal.status = "acknowledged"
                 signal.acknowledged_at = utcnow()

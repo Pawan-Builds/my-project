@@ -182,6 +182,19 @@ class FinOpsSpendLineInput(BaseModel):
     usage_unit: str | None = Field(default=None, max_length=64)
     tags: dict[str, str] = Field(default_factory=dict, max_length=30)
 
+    @model_validator(mode="after")
+    def validate_tag_dimensions(self):
+        for key, value in self.tags.items():
+            if not key or len(key) > 64 or key != key.strip():
+                raise ValueError("Spend tag keys must contain 1 to 64 characters without surrounding whitespace")
+            if any(ord(char) < 32 or ord(char) == 127 for char in key):
+                raise ValueError("Spend tag keys cannot contain control characters")
+            if len(value) > 256:
+                raise ValueError("Spend tag values cannot exceed 256 characters")
+            if any(ord(char) < 32 or ord(char) == 127 for char in value):
+                raise ValueError("Spend tag values cannot contain control characters")
+        return self
+
 
 class FinOpsDailySpendImport(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -1,0 +1,14 @@
+.env.example
+Makefile
+APPLY-v0.42.0.md
+BUILD_STATUS-v0.42.0.md
+BUILD_STATUS.md
+CHANGELOG-v0.42.0.md
+CHANGELOG.md
+PRODUCTION_READINESS-v0.42.0.md
+docs/operations/finops-cost-allocation-v042.md
+services/architecture-advisor-service/app/finops.py
+services/architecture-advisor-service/app/schemas.py
+services/architecture-advisor-service/tests/test_finops.py
+web/dashboard/app/console/finops/page.tsx
+web/dashboard/scripts/check-console-interactivity.mjs

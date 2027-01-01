@@ -227,3 +227,20 @@ Implemented authenticated low-cardinality Prometheus metrics, structured request
 Implemented full-history secret scanning, Trivy filesystem and image scanning, Python and dashboard dependency audits, CycloneDX SBOM generation for immutable local image IDs, full commit-SHA pins across all 12 GitHub workflow files, complete Dependabot coverage for service dependencies and Terraform roots, and a signed independent penetration-test evidence verifier. See `BUILD_STATUS-v0.37.0.md` and `PRODUCTION_READINESS-v0.37.0.md`.
 
 Authoring validation against the v0.35 baseline: 16 platform-common tests, 146 script tests, and 376 service tests passed; one PostgreSQL-only integration test was skipped because the dedicated test database was not configured. Ruff, Python compileall, observability configuration validation, security workflow validation, shell syntax, YAML parsing and `git diff --check` passed. Docker Compose CLI/image builds, Terraform CLI validation, hosted GitHub security scans, dashboard build, live Prometheus/Alertmanager delivery, production cluster scrapes and independent penetration testing were not run in this authoring environment. This is an implementation patch, not production certification.
+
+## v0.39.0 — Interactive console and diagnostics
+
+The console preview now leaves page content interactive and relies on existing server-side entitlement enforcement for paid operations. A new diagnostics page verifies local control behavior and checks all nine `/ready` service endpoints. Source-contract, route and product-surface checks passed. Full dashboard dependency installation/build and live-browser/service acceptance remain to be performed in the user's environment; see `BUILD_STATUS-v0.39.0.md`.
+
+## v0.40.0 — FinOps budget signal lifecycle
+
+Budget alerts now carry current spend evidence, resolve after a correction or policy change removes the triggering condition, and reopen with the same stable ID if triggered again. Acknowledgements remain intact while a condition remains active. The API exposes a `resolved` status and the console labels it explicitly. FinOps reporting dates are injectable for deterministic tests; month-to-date queries continue to exclude prior-month spend. Targeted FinOps regression tests pass. See `BUILD_STATUS-v0.40.0.md` and `PRODUCTION_READINESS-v0.40.0.md`.
+
+
+## v0.41.0 — Audited FinOps CSV exports
+
+Added an authenticated, tenant-scoped CSV export endpoint for daily cloud spend. Exports enforce the same 400-day query window as the JSON spend API, optionally filter by provider, and hard-fail with HTTP 413 when configured observation or line-item caps are exceeded. Textual cells are neutralized against spreadsheet formula injection while numeric negative credits remain numeric. Each completed export is recorded in the FinOps audit log. The dashboard now downloads the active reporting period through the authenticated API. See `BUILD_STATUS-v0.41.0.md` and `PRODUCTION_READINESS-v0.41.0.md`.
+
+## v0.42.0 — FinOps cost allocation and showback
+
+Implemented tenant-scoped, audited read-only showback reporting by service, account, region or exact provider tag. Full Architecture Advisor tests and dashboard source-contract checks passed in the build environment. Ruff, TypeScript production build, Terraform, Docker and live acceptance remain to be validated on the release workstation; see `BUILD_STATUS-v0.42.0.md`.

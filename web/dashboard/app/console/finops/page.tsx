@@ -14,6 +14,19 @@ type Budget = {
 };
 type Signal = { id: string; type: string; severity: string; title: string; summary: string; status: string; created_at: string };
 type Recommendation = { id: string; type: string; priority: string; title: string; basis: string; action: string; estimated_savings: number | null };
+type AllocationGroupBy = "service" | "account" | "region" | "tag";
+type AllocationReport = {
+  group_by: AllocationGroupBy;
+  tag_key: string | null;
+  provider_filter: string | null;
+  period: { start: string; end: string };
+  observation_count: number;
+  line_item_count: number;
+  observed_days: number;
+  groups: Array<{ provider: string; currency: string; dimension_value: string; amount: number }>;
+  currency_reconciliation: Array<{ currency: string; actual_spend: number; line_item_allocated: number; reconciliation_delta: number }>;
+  methodology: string;
+};
 type Overview = {
   period: { start: string; observed_through: string; month_end: string };
   actual_spend_by_currency: Array<{ currency: string; actual_month_to_date: number }>;
@@ -42,6 +55,9 @@ export default function FinOpsPage() {
   const [monthlyLimit, setMonthlyLimit] = useState("500");
   const [thresholds, setThresholds] = useState("50,80,100");
   const [importJson, setImportJson] = useState("");
+  const [allocationGroupBy, setAllocationGroupBy] = useState<AllocationGroupBy>("service");
+  const [allocationTagKey, setAllocationTagKey] = useState("team");
+  const [allocationReport, setAllocationReport] = useState<AllocationReport | null>(null);
 
   const loadOverview = useCallback(async () => {
     if (!activeOrgId) { setOverview(null); return; }
@@ -60,6 +76,7 @@ export default function FinOpsPage() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.detail ?? `FinOps could not be loaded (${response.status})`);
       setOverview(body as Overview);
+      setAllocationReport(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load FinOps data");
     } finally { setLoading(false); }
@@ -138,6 +155,63 @@ export default function FinOpsPage() {
     finally { setBusy(""); }
   }
 
+  async function exportSpendCsv() {
+    if (!activeOrgId || !overview) return;
+    setBusy("export"); setError(""); setNotice("");
+    try {
+      let token = await getAccessToken();
+      if (!token) throw new Error("Your session expired. Sign in again.");
+      const query = new URLSearchParams({
+        org_id: activeOrgId,
+        start_date: overview.period.start,
+        end_date: overview.period.observed_through,
+      });
+      const request = (accessToken: string) => fetch(`${FINOPS_API}/v1/finops/spend/export.csv?${query.toString()}`, {
+        headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store",
+      });
+      let response = await request(token);
+      if (response.status === 401) {
+        token = await getAccessToken({ forceRefresh: true }) ?? "";
+        if (token) response = await request(token);
+      }
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail ?? `CSV export failed (${response.status})`);
+      }
+      const blob = await response.blob();
+      if (!blob.type.includes("text/csv")) throw new Error("The FinOps service returned an unexpected export format.");
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `byoc-finops-spend-${overview.period.start}-to-${overview.period.observed_through}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setNotice("CSV export downloaded. The export event was recorded in the workspace audit log.");
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not export FinOps spend"); }
+    finally { setBusy(""); }
+  }
+
+  async function loadAllocationReport() {
+    if (!activeOrgId || !overview) return;
+    setBusy("allocation"); setError(""); setNotice("");
+    try {
+      const query = new URLSearchParams({
+        org_id: activeOrgId,
+        start_date: overview.period.start,
+        end_date: overview.period.observed_through,
+        group_by: allocationGroupBy,
+      });
+      if (allocationGroupBy === "tag") query.set("tag_key", allocationTagKey.trim());
+      const report = await apiFetch<AllocationReport>(`/v1/finops/allocations?${query.toString()}`, { cache: "no-store" });
+      setAllocationReport(report);
+      setNotice("Cost allocation report refreshed. Access was recorded in the workspace audit log.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load the cost allocation report");
+    } finally { setBusy(""); }
+  }
+
   async function acknowledgeSignal(signalId: string) {
     setBusy(`signal:${signalId}`); setError("");
     try {
@@ -155,7 +229,10 @@ export default function FinOpsPage() {
     <main className="console-page">
       <div className="console-page-heading">
         <div><div className="console-kicker">MEASURE · CONTROL · OPTIMIZE</div><h1>FinOps & budgets</h1><p>Understand actual cloud spend, protect monthly budgets and review evidence-based optimization signals.</p></div>
-        <button className="console-button secondary" type="button" onClick={() => void loadOverview()} disabled={loading}>{loading ? "Refreshing…" : "Refresh data"}</button>
+        <div className="console-studio-actions">
+          <button className="console-button secondary" type="button" onClick={() => void exportSpendCsv()} disabled={!overview || busy !== ""}>{busy === "export" ? "Exporting…" : "Export current period CSV"}</button>
+          <button className="console-button secondary" type="button" onClick={() => void loadOverview()} disabled={loading}>{loading ? "Refreshing…" : "Refresh data"}</button>
+        </div>
       </div>
       <div className="console-page-subheading"><span>Workspace: {activeOrganization?.name ?? "—"}</span><span className="console-status neutral">Imported spend · read-only insights</span></div>
       {error && <div className="console-alert error" role="alert">{error}</div>}
@@ -184,13 +261,55 @@ export default function FinOpsPage() {
           </article>
         </section>
 
+        <section className="console-panel finops-allocation-panel">
+          <div className="console-panel-heading">
+            <div><h2>Cost allocation & showback</h2><p>Attribute imported line-item spend to services, accounts, regions or provider-supplied resource tags.</p></div>
+            <span className="console-status neutral">Read-only report</span>
+          </div>
+          <div className="finops-form">
+            <label>Group costs by
+              <select value={allocationGroupBy} onChange={(event) => { setAllocationGroupBy(event.target.value as AllocationGroupBy); setAllocationReport(null); }}>
+                <option value="service">Cloud service</option>
+                <option value="account">Cloud account / subscription / project</option>
+                <option value="region">Region</option>
+                <option value="tag">Resource tag</option>
+              </select>
+            </label>
+            {allocationGroupBy === "tag" && <label>Resource tag key
+              <input value={allocationTagKey} onChange={(event) => { setAllocationTagKey(event.target.value); setAllocationReport(null); }} minLength={1} maxLength={64} required placeholder="team or cost-center"/>
+            </label>}
+            <div className="console-studio-actions">
+              <button className="console-button primary" type="button" onClick={() => void loadAllocationReport()} disabled={!overview || busy !== "" || (allocationGroupBy === "tag" && !allocationTagKey.trim())}>
+                {busy === "allocation" ? "Building report…" : "Generate showback report"}
+              </button>
+            </div>
+          </div>
+          {allocationReport ? <>
+            <p className="finops-coverage">{allocationReport.period.start} to {allocationReport.period.end} · {allocationReport.observation_count} daily observations · {allocationReport.line_item_count} line items · {allocationReport.observed_days} observed days</p>
+            {allocationReport.currency_reconciliation.length > 0 && <div className="finops-metric-grid">
+              {allocationReport.currency_reconciliation.map((item) => <article className="console-panel finops-metric" key={item.currency}>
+                <span className="console-metric-label">Actual · {item.currency}</span>
+                <strong>{item.actual_spend.toLocaleString(undefined, { maximumFractionDigits: 4 })}</strong>
+                <small>Allocated {item.line_item_allocated.toLocaleString(undefined, { maximumFractionDigits: 4 })} · delta {item.reconciliation_delta.toLocaleString(undefined, { maximumFractionDigits: 4 })}</small>
+              </article>)}
+            </div>}
+            {allocationReport.groups.length ? <div className="finops-signals">
+              {allocationReport.groups.map((item) => <div className="finops-recommendation" key={`${item.provider}:${item.currency}:${item.dimension_value}`}>
+                <div className="finops-budget-top"><strong>{item.dimension_value}</strong><span className="console-status neutral">{item.provider.toUpperCase()} · {item.currency}</span></div>
+                <strong>{item.currency} {item.amount.toLocaleString(undefined, { maximumFractionDigits: 4 })}</strong>
+              </div>)}
+            </div> : <div className="console-empty-inline"><strong>No allocation rows in this period</strong><span>Import reconciled spend line items to generate a showback report.</span></div>}
+            <p className="finops-coverage">{allocationReport.methodology}</p>
+          </> : <div className="console-empty-inline"><strong>No showback report generated</strong><span>Choose a grouping dimension and generate a report for the current reporting period. Resource tag grouping places missing tag values in an explicit “(untagged)” group.</span></div>}
+        </section>
+
         <section className="finops-main-grid">
           <article className="console-panel">
             <div className="console-panel-heading"><div><h2>Create a budget</h2><p>Only workspace owners and admins can create or change budget policies.</p></div></div>
             <form className="finops-form" onSubmit={(event) => void createBudget(event)}>
               <label>Budget name<input value={budgetName} onChange={(event) => setBudgetName(event.target.value)} minLength={2} maxLength={120} required/></label>
               <label>Provider<select value={provider} onChange={(event) => setProvider(event.target.value)}><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option></select></label>
-              <label>Account / subscription / project ID<input value={accountId} onChange={(event) => setAccountId(event.target.value)} placeholder={provider === "aws" ? "12-digit account ID" : "Optional scope"}/></label>
+              <label>Account / subscription / project ID<input value={accountId} onChange={(event) => setAccountId(event.target.value)} placeholder={provider === "aws" ? "12-digit account ID" : provider === "azure" ? "Subscription UUID" : "Google Cloud project ID"}/></label>
               <label>Region<input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="all"/></label>
               <label>Currency<select value={currency} onChange={(event) => setCurrency(event.target.value)}><option>USD</option><option>INR</option><option>EUR</option><option>GBP</option><option>AUD</option><option>CAD</option></select></label>
               <label>Monthly limit<input type="number" value={monthlyLimit} onChange={(event) => setMonthlyLimit(event.target.value)} min="0.01" max="1000000000000" step="0.01" required/></label>
@@ -199,12 +318,12 @@ export default function FinOpsPage() {
             </form>
           </article>
           <article className="console-panel">
-            <div className="console-panel-heading"><div><h2>Import daily actual spend</h2><p>Use a normalized daily export from your cloud cost/billing report.</p></div><span className="console-status pending">Customer-supplied data</span></div>
+            <div className="console-panel-heading"><div><h2>Import daily actual spend</h2><p>Import customer-authorized AWS, Azure or Google Cloud billing data. Provider credentials stay in your own cloud CLI session.</p></div><span className="console-status pending">Customer-supplied data</span></div>
             <form onSubmit={(event) => void importSpend(event)}>
               <label className="finops-import-label">Daily observation JSON<textarea className="finops-json" value={importJson} onChange={(event) => setImportJson(event.target.value)} rows={15} spellCheck={false}/></label>
               <div className="console-studio-actions"><button className="console-button primary" type="submit" disabled={busy !== ""}>{busy === "import" ? "Importing…" : "Import spend observation"}</button></div>
             </form>
-            <p className="finops-coverage">Paste one daily JSON object or an array of up to 400 observations exported by the included AWS Cost Explorer helper. The active workspace ID is applied by the dashboard. Line items must reconcile to each day's total. Corrected dates replace prior observations; identical imports are idempotent.</p>
+            <p className="finops-coverage">Paste one daily JSON object or an array of up to 400 observations. Export helpers are available for AWS Cost Explorer, Azure Cost Management and Google Cloud Billing BigQuery; the authenticated CLI importer can also send these files directly over HTTPS. The active workspace ID is applied by the dashboard. Line items must reconcile to each day's total. Corrected dates replace prior observations; identical imports are idempotent. See docs/operations/finops-provider-import-v038.md for provider access and safe import commands.</p>
           </article>
         </section>
 
@@ -214,8 +333,8 @@ export default function FinOpsPage() {
             {overview?.recommendations.length ? <div className="finops-signals">{overview.recommendations.map((item) => <div className="finops-recommendation" key={item.id}><div className="finops-budget-top"><strong>{item.title}</strong><span className={`console-status ${item.priority === "high" ? "error" : "pending"}`}>{item.priority}</span></div><p>{item.basis}</p><small>{item.action}</small><span className="finops-no-savings">Savings are not estimated without verified utilization and pricing evidence.</span></div>)}</div> : <div className="console-empty-inline"><strong>No recommendations yet</strong><span>Recommendations appear when there is enough imported cost evidence.</span></div>}
           </article>
           <article className="console-panel">
-            <div className="console-panel-heading"><div><h2>Budget alerts & cost signals</h2><p>Persistent signals are deduplicated by budget period or observation day.</p></div><span className="console-count-pill">{openSignals.length}</span></div>
-            {overview?.signals.length ? <div className="finops-signals">{overview.signals.slice(0, 30).map((signal) => <div className="finops-signal" key={signal.id}><div className="finops-budget-top"><strong>{signal.title}</strong><span className={`console-status ${signal.severity === "critical" ? "error" : signal.status === "acknowledged" ? "neutral" : "pending"}`}>{signal.status === "acknowledged" ? "Acknowledged" : signal.severity}</span></div><p>{signal.summary}</p>{signal.status === "open" && <button className="console-button secondary" type="button" onClick={() => void acknowledgeSignal(signal.id)} disabled={busy !== ""}>{busy === `signal:${signal.id}` ? "Saving…" : "Acknowledge"}</button>}</div>)}</div> : <div className="console-empty-inline"><strong>No alerts</strong><span>Threshold and anomaly signals will appear here when conditions are met.</span></div>}
+            <div className="console-panel-heading"><div><h2>Budget alerts & cost signals</h2><p>Signals refresh with corrected spend, resolve when conditions clear and reopen if triggered again.</p></div><span className="console-count-pill">{openSignals.length}</span></div>
+            {overview?.signals.length ? <div className="finops-signals">{overview.signals.slice(0, 30).map((signal) => <div className="finops-signal" key={signal.id}><div className="finops-budget-top"><strong>{signal.title}</strong><span className={`console-status ${signal.status === "resolved" || signal.status === "acknowledged" ? "neutral" : signal.severity === "critical" ? "error" : "pending"}`}>{signal.status === "resolved" ? "Resolved" : signal.status === "acknowledged" ? "Acknowledged" : signal.severity}</span></div><p>{signal.summary}</p>{signal.status === "open" && <button className="console-button secondary" type="button" onClick={() => void acknowledgeSignal(signal.id)} disabled={busy !== ""}>{busy === `signal:${signal.id}` ? "Saving…" : "Acknowledge"}</button>}</div>)}</div> : <div className="console-empty-inline"><strong>No alerts</strong><span>Threshold and anomaly signals will appear here when conditions are met.</span></div>}
           </article>
         </section>
 

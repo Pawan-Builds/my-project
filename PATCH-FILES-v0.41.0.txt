@@ -1,0 +1,17 @@
+Cumulative source overlay for the v0.39 checkout. Includes the v0.40 calendar-boundary and signal-lifecycle fix plus the v0.41 FinOps CSV export.
+
+Makefile
+CHANGELOG.md
+CHANGELOG-v0.40.0.md
+CHANGELOG-v0.41.0.md
+BUILD_STATUS.md
+BUILD_STATUS-v0.40.0.md
+BUILD_STATUS-v0.41.0.md
+PRODUCTION_READINESS-v0.40.0.md
+PRODUCTION_READINESS-v0.41.0.md
+APPLY-v0.41.0.md
+services/architecture-advisor-service/app/finops.py
+services/architecture-advisor-service/tests/test_finops.py
+web/dashboard/app/console/finops/page.tsx
+docs/operations/finops-signal-lifecycle-v040.md
+docs/operations/finops-export-v041.md

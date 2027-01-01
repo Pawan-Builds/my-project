@@ -96,8 +96,8 @@ export default function OverviewPage() {
           <div className="console-panel-heading"><div><h2>Projects</h2><p>Projects belong to this workspace.</p></div><span className="console-count-pill">{projects.length}</span></div>
           <form className="console-inline-form" onSubmit={createProject}>
             <label className="sr-only" htmlFor="new-project-name">New project name</label>
-            <input id="new-project-name" value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="New project name" minLength={2} maxLength={120} required disabled={!activeOrgId} />
-            <button className="console-button primary" type="submit" disabled={!activeOrgId || creatingProject}>{creatingProject ? "Creating…" : "Create project"}</button>
+            <input data-testid="new-project-name" id="new-project-name" value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="New project name" minLength={2} maxLength={120} required />
+            <button data-testid="create-project" className="console-button primary" type="submit" disabled={creatingProject}>{creatingProject ? "Creating…" : "Create project"}</button>
           </form>
           {projectMessage && <div className="console-alert success" role="status">{projectMessage}</div>}
           {projectError && <div className="console-alert error" role="alert">{projectError}</div>}

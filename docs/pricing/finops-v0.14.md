@@ -105,3 +105,7 @@ Feature entitlements: `finops_dashboard`, `finops_budgets`, `finops_actual_spend
 Before customer production use, complete: full Next.js production build and browser e2e; migration rehearsal against a restored v0.13 database; concurrency and duplicate-replay tests on PostgreSQL; AWS Cost Explorer test from the dedicated SSO role and exact account; Azure/GCP cost export validation; review of data currency/credit/tax semantics; alert delivery/on-call integration; backup/restore and data-retention controls; independent authorization and penetration review; rate/usage anomaly threshold tuning; load tests; and reconciliation against provider billing reports.
 
 This is a cost visibility and guardrail milestone, not a payment/billing ledger, provider-native budget manager or automatic cost-remediation engine. It is not production-certified solely by passing application tests.
+
+## v0.38 provider collection addendum
+
+The original v0.14 AWS-only collection helper is extended in v0.38 with customer-run Azure Cost Management and Google Cloud Billing BigQuery exporters, plus one authenticated CLI importer. See `docs/operations/finops-provider-import-v038.md` for provider permissions, metric semantics, commands, and staging acceptance. The original manual JSON import path remains supported.

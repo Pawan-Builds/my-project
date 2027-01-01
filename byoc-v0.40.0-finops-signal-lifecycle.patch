@@ -1,0 +1,595 @@
+--- a/Makefile
++++ b/Makefile
+@@ -579,3 +579,13 @@
+ 
+ test-release-v039: test-release-v038 test-console-ui-v039 dashboard-check
+ 	python -m compileall -q services packages scripts
++
++
++.PHONY: test-finops-signal-lifecycle-v040 test-release-v040
++
++test-finops-signal-lifecycle-v040:
++	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py
++
++test-release-v040: test-release-v039 test-finops-signal-lifecycle-v040
++	python -m compileall -q services packages scripts
++	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,13 @@
+ # Changelog
+ 
++## v0.40.0 — FinOps budget signal lifecycle
++
++- Corrected calendar-boundary test assumptions while preserving month-to-date production calculations.
++- Budget threshold/forecast evidence now refreshes after imports and corrections; alerts resolve when their conditions clear, reopen on retrigger, and preserve acknowledgement while still active.
++- Paused budgets and removed thresholds resolve obsolete budget signals. Resolved alerts are filterable and cannot be acknowledged.
++- Concurrent duplicate signal insertion is isolated with a savepoint so it does not roll back the surrounding spend import.
++- No schema migration is required. See `BUILD_STATUS-v0.40.0.md` and `docs/operations/finops-signal-lifecycle-v040.md`.
++
+ ## v0.35.0 — Offsite database backup and restore assurance
+ 
+ - Added encrypted, versioned backup sets for all eight platform PostgreSQL databases.
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -231,3 +231,8 @@
+ ## v0.39.0 — Interactive console and diagnostics
+ 
+ The console preview now leaves page content interactive and relies on existing server-side entitlement enforcement for paid operations. A new diagnostics page verifies local control behavior and checks all nine `/ready` service endpoints. Source-contract, route and product-surface checks passed. Full dashboard dependency installation/build and live-browser/service acceptance remain to be performed in the user's environment; see `BUILD_STATUS-v0.39.0.md`.
++
++## v0.40.0 — FinOps budget signal lifecycle
++
++Budget alerts now carry current spend evidence, resolve after a correction or policy change removes the triggering condition, and reopen with the same stable ID if triggered again. Acknowledgements remain intact while a condition remains active. The API exposes a `resolved` status and the console labels it explicitly. FinOps reporting dates are injectable for deterministic tests; month-to-date queries continue to exclude prior-month spend. Targeted FinOps regression tests pass. See `BUILD_STATUS-v0.40.0.md` and `PRODUCTION_READINESS-v0.40.0.md`.
++
+--- a/services/architecture-advisor-service/app/finops.py
++++ b/services/architecture-advisor-service/app/finops.py
+@@ -28,6 +28,17 @@
+ RoleChecker = Callable[[str, str], str | None]
+ 
+ 
++def _today(app: FastAPI) -> date:
++    """Return the FinOps reporting date, with a test seam and strict validation."""
++    provider = getattr(app.state, "finops_today_provider", date.today)
++    current = provider()
++    if isinstance(current, datetime):
++        current = current.date()
++    if not isinstance(current, date):
++        raise RuntimeError("The FinOps reporting date provider must return a date")
++    return current
++
++
+ def month_bounds(day: date) -> tuple[date, date, int]:
+     start = day.replace(day=1)
+     last_day = calendar.monthrange(day.year, day.month)[1]
+@@ -125,59 +136,123 @@
+     }
+ 
+ 
++def _refresh_signal(signal: FinOpsSignal, *, severity: str, title: str, summary: str, details: dict) -> None:
++    """Refresh evidence without losing an acknowledgement; reopen resolved alerts."""
++    signal.severity = severity
++    signal.title = title
++    signal.summary = summary
++    signal.details_json = details
++    if signal.status == "resolved":
++        signal.status = "open"
++        signal.acknowledged_at = None
++        signal.acknowledged_by_sub = None
++
++
+ def _create_signal(db: Session, *, org_id: str, signal_type: str, severity: str, title: str,
+                    summary: str, fingerprint: str, details: dict) -> bool:
+-    exists = db.scalar(select(FinOpsSignal.id).where(
++    existing = db.scalar(select(FinOpsSignal).where(
+         FinOpsSignal.org_id == org_id, FinOpsSignal.fingerprint == fingerprint
+-    ))
+-    if exists:
++    ).with_for_update())
++    if existing is not None:
++        _refresh_signal(existing, severity=severity, title=title, summary=summary, details=details)
+         return False
+-    db.add(FinOpsSignal(
++
++    signal = FinOpsSignal(
+         id=str(uuid.uuid4()), org_id=org_id, signal_type=signal_type, severity=severity,
+         title=title, summary=summary, fingerprint=fingerprint, details_json=details,
+         status="open", created_at=utcnow(),
+-    ))
+-    return True
++    )
++    try:
++        # A duplicate fingerprint can be created by two simultaneous imports. Isolate
++        # that unique-key race in a savepoint so it does not roll back the spend ledger.
++        with db.begin_nested():
++            db.add(signal)
++            db.flush()
++        return True
++    except IntegrityError:
++        existing = db.scalar(select(FinOpsSignal).where(
++            FinOpsSignal.org_id == org_id, FinOpsSignal.fingerprint == fingerprint
++        ).with_for_update())
++        if existing is None:
++            raise
++        _refresh_signal(existing, severity=severity, title=title, summary=summary, details=details)
++        return False
++
++
++def _resolve_stale_budget_signals(
++    db: Session, budget: FinOpsBudget, period_key: str, active_fingerprints: set[str], reason: str
++) -> None:
++    """Resolve current-period budget alerts whose triggering condition no longer holds."""
++    rows = db.scalars(select(FinOpsSignal).where(
++        FinOpsSignal.org_id == budget.org_id,
++        FinOpsSignal.signal_type.in_(("budget_threshold", "budget_forecast")),
++        FinOpsSignal.status.in_(("open", "acknowledged")),
++    ).with_for_update()).all()
++    resolved_at = _iso(utcnow())
++    for signal in rows:
++        details = signal.details_json or {}
++        if details.get("budget_id") != budget.id or details.get("period") != period_key:
++            continue
++        if signal.fingerprint in active_fingerprints:
++            continue
++        signal.status = "resolved"
++        signal.details_json = {
++            **details,
++            "resolution_reason": reason,
++            "resolved_at": resolved_at,
++        }
+ 
+ 
+ def _evaluate_budgets(db: Session, org_id: str, provider: str, account_id: str, today: date) -> None:
+     budgets = db.scalars(select(FinOpsBudget).where(
+-        FinOpsBudget.org_id == org_id, FinOpsBudget.provider == provider, FinOpsBudget.active.is_(True)
++        FinOpsBudget.org_id == org_id, FinOpsBudget.provider == provider
+     )).all()
+-    start, _end, _days = month_bounds(today)
+     period_key = f"{today.year:04d}-{today.month:02d}"
+     for budget in budgets:
+         if budget.account_id and budget.account_id != account_id:
+             continue
++        if not budget.active:
++            _resolve_stale_budget_signals(db, budget, period_key, set(), "budget_inactive")
++            continue
++
+         metrics = _budget_metrics(db, budget, today)
+         actual = Decimal(str(metrics["actual_month_to_date"]))
+         limit = Decimal(budget.monthly_limit)
++        active_fingerprints: set[str] = set()
+         for threshold in budget.thresholds_pct:
++            fingerprint = f"budget:{budget.id}:{period_key}:{int(threshold)}"
+             required = limit * Decimal(int(threshold)) / Decimal("100")
+             if actual >= required:
++                active_fingerprints.add(fingerprint)
+                 _create_signal(
+                     db, org_id=org_id, signal_type="budget_threshold",
+                     severity="critical" if int(threshold) >= 100 else "warning",
+                     title=f"{budget.name}: {threshold}% of monthly budget reached",
+                     summary=f"Month-to-date spend is {budget.currency} {actual:.2f}, against a monthly limit of {budget.currency} {limit:.2f}.",
+-                    fingerprint=f"budget:{budget.id}:{period_key}:{int(threshold)}",
++                    fingerprint=fingerprint,
+                     details={"budget_id": budget.id, "budget_name": budget.name, "provider": provider,
+                              "currency": budget.currency, "actual_month_to_date": str(actual),
+                              "monthly_limit": str(limit), "threshold_pct": int(threshold),
+                              "period": period_key, "account_id": budget.account_id or account_id},
+                 )
++
+         if metrics["forecast_over_limit"]:
+             projected = Decimal(str(metrics["forecast_month_end"]))
++            fingerprint = f"forecast:{budget.id}:{period_key}"
++            active_fingerprints.add(fingerprint)
+             _create_signal(
+                 db, org_id=org_id, signal_type="budget_forecast", severity="warning",
+                 title=f"{budget.name}: forecast exceeds monthly budget",
+                 summary=f"Based on {metrics['observed_days']} observed days, month-end spend projects to {budget.currency} {projected:.2f} against a {budget.currency} {limit:.2f} budget.",
+-                fingerprint=f"forecast:{budget.id}:{period_key}",
++                fingerprint=fingerprint,
+                 details={"budget_id": budget.id, "budget_name": budget.name, "currency": budget.currency,
+                          "forecast_month_end": str(projected), "monthly_limit": str(limit),
+                          "observed_days": metrics["observed_days"], "period": period_key},
+             )
+ 
++        _resolve_stale_budget_signals(
++            db, budget, period_key, active_fingerprints, "budget_conditions_no_longer_met"
++        )
+ 
+ def _detect_daily_anomaly(db: Session, observation: FinOpsSpendObservation) -> None:
+     previous = db.scalars(select(FinOpsSpendObservation).where(
+@@ -319,14 +394,14 @@
+     def finops_overview(org_id: str = Query(min_length=3, max_length=128), user: dict = Depends(get_current_user)) -> dict:
+         _require_finops(app, org_id, user, "finops_dashboard")
+         with app.state.session_factory() as db:
+-            return _build_overview(db, org_id, date.today())
++            return _build_overview(db, org_id, _today(app))
+ 
+     @app.get("/v1/finops/budgets")
+     def list_budgets(org_id: str = Query(min_length=3, max_length=128), user: dict = Depends(get_current_user)) -> dict:
+         _require_finops(app, org_id, user, "finops_budgets")
+         with app.state.session_factory() as db:
+             rows = db.scalars(select(FinOpsBudget).where(FinOpsBudget.org_id == org_id).order_by(FinOpsBudget.created_at)).all()
+-            return {"items": [_budget_json(db, row, date.today()) for row in rows], "count": len(rows)}
++            return {"items": [_budget_json(db, row, _today(app)) for row in rows], "count": len(rows)}
+ 
+     @app.post("/v1/finops/budgets", status_code=201)
+     def create_budget(payload: FinOpsBudgetCreate, user: dict = Depends(get_current_user)) -> dict:
+@@ -341,13 +416,14 @@
+         with app.state.session_factory() as db:
+             db.add(row)
+             db.flush()
+-            start, _month_end, _days = month_bounds(date.today())
++            today = _today(app)
++            start, _month_end, _days = month_bounds(today)
+             accounts = [row.account_id] if row.account_id else db.scalars(select(FinOpsSpendObservation.account_id).where(
+                 FinOpsSpendObservation.org_id == row.org_id, FinOpsSpendObservation.provider == row.provider,
+                 FinOpsSpendObservation.observed_on >= start,
+             ).distinct()).all()
+             for account in accounts:
+-                _evaluate_budgets(db, row.org_id, row.provider, account, date.today())
++                _evaluate_budgets(db, row.org_id, row.provider, account, today)
+             _audit(db, payload.org_id, user["sub"], "budget.created", row.id,
+                    {"provider": row.provider, "currency": row.currency, "monthly_limit": str(row.monthly_limit)})
+             try:
+@@ -356,7 +432,7 @@
+                 db.rollback()
+                 raise HTTPException(status_code=409, detail="A budget with this name already exists in the workspace") from exc
+             db.refresh(row)
+-            return _budget_json(db, row, date.today())
++            return _budget_json(db, row, _today(app))
+ 
+     @app.patch("/v1/finops/budgets/{budget_id}")
+     def update_budget(budget_id: str, payload: FinOpsBudgetUpdate,
+@@ -379,13 +455,14 @@
+                 row.active = changes["active"]
+             row.updated_at = utcnow()
+             db.flush()
+-            start, _month_end, _days = month_bounds(date.today())
++            today = _today(app)
++            start, _month_end, _days = month_bounds(today)
+             accounts = [row.account_id] if row.account_id else db.scalars(select(FinOpsSpendObservation.account_id).where(
+                 FinOpsSpendObservation.org_id == row.org_id, FinOpsSpendObservation.provider == row.provider,
+                 FinOpsSpendObservation.observed_on >= start,
+             ).distinct()).all()
+             for account in accounts:
+-                _evaluate_budgets(db, row.org_id, row.provider, account, date.today())
++                _evaluate_budgets(db, row.org_id, row.provider, account, today)
+             _audit(db, org_id, user["sub"], "budget.updated", row.id, {"changed_fields": sorted(changes)})
+             try:
+                 db.commit()
+@@ -393,7 +470,7 @@
+                 db.rollback()
+                 raise HTTPException(status_code=409, detail="The budget name is already used in this workspace") from exc
+             db.refresh(row)
+-            return _budget_json(db, row, date.today())
++            return _budget_json(db, row, _today(app))
+ 
+     @app.post("/v1/finops/spend/daily", status_code=201)
+     def import_daily_spend(payload: FinOpsDailySpendImport, user: dict = Depends(get_current_user)) -> dict:
+@@ -402,7 +479,7 @@
+         if role not in {"owner", "admin", "developer"}:
+             raise HTTPException(status_code=403, detail="Your organization role cannot import cost observations")
+         max_age_days = max(30, min(800, int(os.getenv("FINOPS_MAX_IMPORT_AGE_DAYS", "400"))))
+-        if payload.observed_on < date.today() - timedelta(days=max_age_days):
++        if payload.observed_on < _today(app) - timedelta(days=max_age_days):
+             raise HTTPException(status_code=422, detail=f"Spend observations older than {max_age_days} days are outside the accepted retention window")
+         payload_data = payload.model_dump(mode="json")
+         canonical = json.dumps(payload_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+@@ -453,7 +530,7 @@
+                            "checksum_sha256": checksum})
+             try:
+                 db.flush()
+-                _evaluate_budgets(db, payload.org_id, payload.provider, payload.account_id, date.today())
++                _evaluate_budgets(db, payload.org_id, payload.provider, payload.account_id, _today(app))
+                 _detect_daily_anomaly(db, row)
+                 db.commit()
+             except IntegrityError as exc:
+@@ -469,8 +546,9 @@
+                    provider: str | None = Query(default=None, pattern="^(aws|azure|gcp)$"),
+                    user: dict = Depends(get_current_user)) -> dict:
+         _require_finops(app, org_id, user, "finops_actual_spend")
+-        start = start_date or (date.today().replace(day=1) - timedelta(days=365))
+-        end = end_date or date.today()
++        today = _today(app)
++        start = start_date or (today.replace(day=1) - timedelta(days=365))
++        end = end_date or today
+         if start > end or (end - start).days > 400:
+             raise HTTPException(status_code=422, detail="Spend query range must be ordered and no longer than 400 days")
+         with app.state.session_factory() as db:
+@@ -495,7 +573,7 @@
+ 
+     @app.get("/v1/finops/signals")
+     def list_signals(org_id: str = Query(min_length=3, max_length=128),
+-                     status: str | None = Query(default=None, pattern="^(open|acknowledged)$"),
++                     status: str | None = Query(default=None, pattern="^(open|acknowledged|resolved)$"),
+                      user: dict = Depends(get_current_user)) -> dict:
+         _require_finops(app, org_id, user, "finops_dashboard")
+         with app.state.session_factory() as db:
+@@ -516,6 +594,8 @@
+             signal = db.scalar(select(FinOpsSignal).where(FinOpsSignal.id == signal_id, FinOpsSignal.org_id == org_id).with_for_update())
+             if signal is None:
+                 raise HTTPException(status_code=404, detail="FinOps signal not found")
++            if signal.status == "resolved":
++                raise HTTPException(status_code=409, detail="A resolved FinOps signal cannot be acknowledged")
+             if signal.status != "acknowledged":
+                 signal.status = "acknowledged"
+                 signal.acknowledged_at = utcnow()
+--- a/services/architecture-advisor-service/tests/test_finops.py
++++ b/services/architecture-advisor-service/tests/test_finops.py
+@@ -27,10 +27,12 @@
+     return "owner" if subject == "owner_test" else "viewer"
+ 
+ 
+-def client(monkeypatch, subject: str = "owner_test", entitlement_checker=allow_entitlement, membership_checker=allow_membership, role_checker=role_for):
++def client(monkeypatch, subject: str = "owner_test", entitlement_checker=allow_entitlement, membership_checker=allow_membership, role_checker=role_for, today_provider=None):
+     monkeypatch.setenv("APP_ENV", "test")
+     monkeypatch.setenv("FINOPS_FORECAST_MIN_DAYS", "7")
+     app = create_app(entitlement_checker, membership_checker, database_url="sqlite://", role_checker=role_checker)
++    if today_provider is not None:
++        app.state.finops_today_provider = today_provider
+     app.dependency_overrides[get_current_user] = lambda: {"sub": subject, "email": "finops@example.test"}
+     return TestClient(app)
+ 
+@@ -98,8 +100,9 @@
+ 
+ 
+ def test_budget_threshold_and_forecast_signals_are_deduplicated(monkeypatch):
+-    today = date.today()
+-    with client(monkeypatch) as api:
++    # Keep all observations in one reporting month, regardless of the machine date.
++    today = date(2026, 12, 15)
++    with client(monkeypatch, today_provider=lambda: today) as api:
+         budget = create_budget(api, "150.00", [50, 80, 100])
+         assert budget.status_code == 201, budget.text
+         for offset in range(7, -1, -1):
+@@ -160,19 +163,23 @@
+ 
+ 
+ def test_budget_update_audit_and_acknowledge_signal(monkeypatch):
+-    with client(monkeypatch) as api:
++    today = date(2026, 12, 15)
++    with client(monkeypatch, today_provider=lambda: today) as api:
+         budget = create_budget(api)
+         updated = api.patch(f"/v1/finops/budgets/{budget.json()['id']}", params={"org_id": "org_test"}, json={"monthly_limit": "200.00"})
+-        today = date.today()
+         for offset in range(8, -1, -1):
+             api.post("/v1/finops/spend/daily", json=spend_payload(today - timedelta(days=offset), "30.00"))
+         signals = api.get("/v1/finops/signals", params={"org_id": "org_test"}).json()["items"]
+         assert signals
+         signal_id = signals[0]["id"]
+         acknowledged = api.post(f"/v1/finops/signals/{signal_id}/acknowledge", params={"org_id": "org_test"})
++        paused = api.patch(f"/v1/finops/budgets/{budget.json()['id']}", params={"org_id": "org_test"}, json={"active": False})
++        resolved = api.get("/v1/finops/signals", params={"org_id": "org_test", "status": "resolved"})
+         audit = api.get("/v1/finops/audit", params={"org_id": "org_test"})
+     assert updated.status_code == 200 and updated.json()["monthly_limit"] == 200.0
+     assert acknowledged.status_code == 200 and acknowledged.json()["status"] == "acknowledged"
++    assert paused.status_code == 200 and paused.json()["active"] is False
++    assert any(item["id"] == signal_id for item in resolved.json()["items"])
+     event_types = [item["event_type"] for item in audit.json()["items"]]
+     assert "budget.created" in event_types
+     assert "budget.updated" in event_types
+@@ -234,3 +241,113 @@
+     assert gcp_result.status_code == 201, gcp_result.text
+     assert azure_result.json()["status"] == "imported"
+     assert gcp_result.json()["status"] == "imported"
++
++
++def test_budget_period_excludes_previous_month_at_month_boundary(monkeypatch):
++    today = date(2027, 1, 1)
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        create_budget(api, "1000.00", [50])
++        for observed_on in (date(2026, 12, 30), date(2026, 12, 31), today):
++            response = api.post("/v1/finops/spend/daily", json=spend_payload(observed_on, "20.00"))
++            assert response.status_code == 201, response.text
++        overview = api.get("/v1/finops/overview", params={"org_id": "org_test"})
++
++    assert overview.status_code == 200
++    budget = overview.json()["budgets"][0]
++    assert budget["period_start"] == "2027-01-01"
++    assert budget["period_end"] == "2027-01-01"
++    assert budget["actual_month_to_date"] == 20.0
++    assert budget["observed_days"] == 1
++    assert budget["forecast_month_end"] is None
++
++
++def test_budget_signals_resolve_after_correction_and_reopen_when_retriggered(monkeypatch):
++    today = date(2026, 12, 15)
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        created = create_budget(api, "100.00", [50, 80, 100])
++        assert created.status_code == 201, created.text
++        observed_days = [today - timedelta(days=offset) for offset in range(7, -1, -1)]
++        for observed_on in observed_days:
++            result = api.post("/v1/finops/spend/daily", json=spend_payload(observed_on, "20.00"))
++            assert result.status_code == 201, result.text
++        initial = api.get("/v1/finops/signals", params={"org_id": "org_test"}).json()["items"]
++        initial_budget_signals = [item for item in initial if item["type"].startswith("budget_")]
++        assert len(initial_budget_signals) == 4
++
++        for observed_on in observed_days:
++            corrected = api.post("/v1/finops/spend/daily", json=spend_payload(observed_on, "1.00"))
++            assert corrected.status_code == 201, corrected.text
++        resolved_response = api.get("/v1/finops/signals", params={"org_id": "org_test", "status": "resolved"})
++        resolved = [item for item in resolved_response.json()["items"] if item["type"].startswith("budget_")]
++
++        retriggered = api.post("/v1/finops/spend/daily", json=spend_payload(observed_days[-1], "120.00"))
++        assert retriggered.status_code == 201, retriggered.text
++        reopened_response = api.get("/v1/finops/signals", params={"org_id": "org_test", "status": "open"})
++        reopened = [item for item in reopened_response.json()["items"] if item["type"].startswith("budget_")]
++
++    assert len(resolved) == 4
++    assert {item["status"] for item in resolved} == {"resolved"}
++    assert len(reopened) == 4
++    assert {item["id"] for item in reopened} == {item["id"] for item in initial_budget_signals}
++    assert {item["status"] for item in reopened} == {"open"}
++
++
++def test_signal_refresh_updates_evidence_without_duplicating_or_dropping_ack(monkeypatch):
++    today = date(2026, 12, 15)
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        created = create_budget(api, "100.00", [50])
++        assert created.status_code == 201, created.text
++        first = api.post("/v1/finops/spend/daily", json=spend_payload(today - timedelta(days=1), "60.00"))
++        assert first.status_code == 201, first.text
++        signal = api.get("/v1/finops/signals", params={"org_id": "org_test"}).json()["items"][0]
++        acknowledged = api.post(
++            f"/v1/finops/signals/{signal['id']}/acknowledge", params={"org_id": "org_test"}
++        )
++        assert acknowledged.status_code == 200, acknowledged.text
++        second = api.post("/v1/finops/spend/daily", json=spend_payload(today, "10.00"))
++        signals = api.get("/v1/finops/signals", params={"org_id": "org_test"}).json()["items"]
++
++    assert second.status_code == 201, second.text
++    assert len(signals) == 1
++    assert signals[0]["id"] == signal["id"]
++    assert signals[0]["status"] == "acknowledged"
++    assert float(signals[0]["details"]["actual_month_to_date"]) == 70.0
++
++
++def test_resolved_signal_cannot_be_acknowledged(monkeypatch):
++    today = date(2026, 12, 15)
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        create_budget(api, "100.00", [50])
++        observed_on = today - timedelta(days=1)
++        api.post("/v1/finops/spend/daily", json=spend_payload(observed_on, "60.00"))
++        signal = api.get("/v1/finops/signals", params={"org_id": "org_test"}).json()["items"][0]
++        api.post("/v1/finops/spend/daily", json=spend_payload(observed_on, "10.00"))
++        response = api.post(
++            f"/v1/finops/signals/{signal['id']}/acknowledge", params={"org_id": "org_test"}
++        )
++
++    assert response.status_code == 409
++    assert "resolved" in response.json()["detail"].lower()
++
++
++def test_removing_budget_threshold_resolves_obsolete_threshold_signals(monkeypatch):
++    today = date(2026, 12, 15)
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        created = create_budget(api, "100.00", [50, 80, 100])
++        assert created.status_code == 201, created.text
++        imported = api.post("/v1/finops/spend/daily", json=spend_payload(today, "110.00"))
++        assert imported.status_code == 201, imported.text
++        updated = api.patch(
++            f"/v1/finops/budgets/{created.json()['id']}",
++            params={"org_id": "org_test"},
++            json={"thresholds_pct": [50]},
++        )
++        open_signals = api.get("/v1/finops/signals", params={"org_id": "org_test", "status": "open"}).json()["items"]
++        resolved_signals = api.get("/v1/finops/signals", params={"org_id": "org_test", "status": "resolved"}).json()["items"]
++
++    assert updated.status_code == 200, updated.text
++    assert [item["details"]["threshold_pct"] for item in open_signals if item["type"] == "budget_threshold"] == [50]
++    resolved_thresholds = {
++        item["details"]["threshold_pct"] for item in resolved_signals if item["type"] == "budget_threshold"
++    }
++    assert resolved_thresholds == {80, 100}
+--- a/web/dashboard/app/console/finops/page.tsx
++++ b/web/dashboard/app/console/finops/page.tsx
+@@ -214,8 +214,8 @@
+             {overview?.recommendations.length ? <div className="finops-signals">{overview.recommendations.map((item) => <div className="finops-recommendation" key={item.id}><div className="finops-budget-top"><strong>{item.title}</strong><span className={`console-status ${item.priority === "high" ? "error" : "pending"}`}>{item.priority}</span></div><p>{item.basis}</p><small>{item.action}</small><span className="finops-no-savings">Savings are not estimated without verified utilization and pricing evidence.</span></div>)}</div> : <div className="console-empty-inline"><strong>No recommendations yet</strong><span>Recommendations appear when there is enough imported cost evidence.</span></div>}
+           </article>
+           <article className="console-panel">
+-            <div className="console-panel-heading"><div><h2>Budget alerts & cost signals</h2><p>Persistent signals are deduplicated by budget period or observation day.</p></div><span className="console-count-pill">{openSignals.length}</span></div>
+-            {overview?.signals.length ? <div className="finops-signals">{overview.signals.slice(0, 30).map((signal) => <div className="finops-signal" key={signal.id}><div className="finops-budget-top"><strong>{signal.title}</strong><span className={`console-status ${signal.severity === "critical" ? "error" : signal.status === "acknowledged" ? "neutral" : "pending"}`}>{signal.status === "acknowledged" ? "Acknowledged" : signal.severity}</span></div><p>{signal.summary}</p>{signal.status === "open" && <button className="console-button secondary" type="button" onClick={() => void acknowledgeSignal(signal.id)} disabled={busy !== ""}>{busy === `signal:${signal.id}` ? "Saving…" : "Acknowledge"}</button>}</div>)}</div> : <div className="console-empty-inline"><strong>No alerts</strong><span>Threshold and anomaly signals will appear here when conditions are met.</span></div>}
++            <div className="console-panel-heading"><div><h2>Budget alerts & cost signals</h2><p>Signals refresh with corrected spend, resolve when conditions clear and reopen if triggered again.</p></div><span className="console-count-pill">{openSignals.length}</span></div>
++            {overview?.signals.length ? <div className="finops-signals">{overview.signals.slice(0, 30).map((signal) => <div className="finops-signal" key={signal.id}><div className="finops-budget-top"><strong>{signal.title}</strong><span className={`console-status ${signal.status === "resolved" || signal.status === "acknowledged" ? "neutral" : signal.severity === "critical" ? "error" : "pending"}`}>{signal.status === "resolved" ? "Resolved" : signal.status === "acknowledged" ? "Acknowledged" : signal.severity}</span></div><p>{signal.summary}</p>{signal.status === "open" && <button className="console-button secondary" type="button" onClick={() => void acknowledgeSignal(signal.id)} disabled={busy !== ""}>{busy === `signal:${signal.id}` ? "Saving…" : "Acknowledge"}</button>}</div>)}</div> : <div className="console-empty-inline"><strong>No alerts</strong><span>Threshold and anomaly signals will appear here when conditions are met.</span></div>}
+           </article>
+         </section>
+ 
+--- /dev/null
++++ b/CHANGELOG-v0.40.0.md
+@@ -0,0 +1,17 @@
++# BYOC v0.40.0 — FinOps budget signal lifecycle
++
++## Fixed
++
++- Removed calendar-boundary assumptions from FinOps regression tests. Test clocks are injectable; reporting periods remain scoped to the actual reporting month.
++- Budget threshold and forecast signals now refresh their evidence when spend is imported or corrected instead of retaining stale amounts.
++- Budget signals resolve when corrected spend falls below the trigger, when a threshold is removed, or when a budget is paused.
++- A resolved signal reopens with fresh evidence if its condition is triggered again in the same month. Acknowledged state is preserved while the condition remains active.
++- Signal insertion uses a savepoint around the unique fingerprint so a concurrent duplicate signal cannot roll back an otherwise valid daily spend import.
++- Resolved signals are queryable and cannot be acknowledged again.
++- FinOps console explicitly labels resolved alerts.
++
++## Compatibility
++
++- No database schema migration is required. The existing `status` column stores the additional `resolved` state.
++- Existing signal IDs and per-budget/per-period fingerprints remain stable.
++- Provider billing metrics, currencies, entitlement checks, role checks and infrastructure approval boundaries are unchanged.
+--- /dev/null
++++ b/BUILD_STATUS-v0.40.0.md
+@@ -0,0 +1,18 @@
++# BYOC v0.40.0 build status — FinOps signal lifecycle
++
++## Scope
++
++- Corrected the two v0.39 test failures by freezing the FinOps reporting date in regression tests. This preserves the production rule that monthly spend excludes prior-month observations.
++- Added an injectable reporting-date provider used by FinOps routes, allowing deterministic period tests without changing the default runtime clock.
++- Added budget signal refresh, stale-signal resolution and automatic reopening when a condition is triggered again.
++- Preserved acknowledgement while a signal remains active, but reset acknowledgement when a resolved signal is reopened.
++- Added savepoint-protected signal insertions to isolate fingerprint uniqueness races from spend-ledger transactions.
++- Updated signal filtering and the console status label to support `resolved`.
++
++## Validation
++
++Run `make test-finops-signal-lifecycle-v040` for the targeted service tests and `make test-release-v040` for the full inherited release gate plus v0.40 checks.
++
++## Release boundary
++
++This patch does not claim live AWS/Azure/GCP billing acceptance, a production database concurrency test, a live browser deployment, or production rollout. Validate those in the customer's staging environment before enabling the workflow.
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.40.0.md
+@@ -0,0 +1,24 @@
++# v0.40.0 production-readiness boundaries
++
++## Implemented in source
++
++- Monthly budget evaluation remains period-scoped; dates from the prior month do not contribute to the current month's actual or forecast.
++- Budget signal evidence is refreshed on repeated evaluations. Corrections can resolve conditions, and a later trigger reopens the same deduplicated signal.
++- Acknowledged signals stay acknowledged while their triggering condition remains active.
++- Concurrent duplicate signal insertion is isolated with a database savepoint and does not intentionally abort the enclosing spend import.
++- The API accepts `open`, `acknowledged`, and `resolved` signal filters. Resolved signals reject acknowledgement with HTTP 409.
++
++## Required before promotion
++
++1. Run `make test-release-v040` in the complete development environment.
++2. Run the architecture-advisor test suite against the target PostgreSQL version, not only SQLite test fixtures.
++3. Exercise simultaneous imports for the same organization/provider/account/region/day and simultaneous threshold crossings in staging.
++4. Verify updated, acknowledged, resolved and reopened alert behavior in a signed-in workspace.
++5. Confirm FinOps provider metrics and imported totals against customer billing exports before enabling budget alert operations.
++6. Verify the deployed dashboard build and all nine service readiness endpoints.
++
++## Not claimed
++
++- No cloud billing statement reconciliation, accounting certification or FX conversion is provided.
++- The patch does not automatically change customer infrastructure or cloud resources.
++- Unit tests do not establish production database concurrency behavior or live browser acceptance.
+--- /dev/null
++++ b/docs/operations/finops-signal-lifecycle-v040.md
+@@ -0,0 +1,29 @@
++# FinOps budget signal lifecycle (v0.40)
++
++## Signal identity
++
++Budget threshold signals keep the existing fingerprint `budget:<budget-id>:<YYYY-MM>:<threshold>`. Forecast signals keep `forecast:<budget-id>:<YYYY-MM>`. Re-importing or correcting spend therefore updates the existing signal rather than creating duplicates.
++
++## State transitions
++
++- `open` → `acknowledged`: an authorized workspace member acknowledges an active signal.
++- `open` or `acknowledged` → `resolved`: the current reporting-period condition no longer holds, the threshold is removed, or the budget is paused.
++- `resolved` → `open`: a later evaluation in the same reporting period crosses the condition again. The same signal ID is reused and the old acknowledgement is cleared.
++- An active acknowledged signal stays acknowledged while its evidence is refreshed.
++
++Resolved signals can be listed with `GET /v1/finops/signals?org_id=<id>&status=resolved`. Attempting to acknowledge a resolved signal returns HTTP 409.
++
++## Period boundary
++
++Monthly actual and forecast metrics include observations from the first calendar day of the reporting month through the reporting date. Previous-month cost observations remain visible in spend history but do not contribute to the current month's budget calculations. Tests inject a reporting date to cover boundaries such as December 31 → January 1 without relying on the host clock.
++
++## Operational checks
++
++Run:
++
++```bash
++make test-finops-signal-lifecycle-v040
++make test-release-v040
++```
++
++Before production promotion, also test the insert race and observation replacement behavior using the actual PostgreSQL deployment version.

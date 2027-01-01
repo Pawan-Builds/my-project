@@ -125,7 +125,10 @@ export default function IntegrationsPage() {
   }, [loadConnections]);
 
   async function connectGitHub() {
-    if (!activeOrgId) return;
+    if (!activeOrgId) {
+      setError("Create or select a workspace before connecting GitHub.");
+      return;
+    }
     setBusy("connect");
     setError("");
     setNotice("");
@@ -205,7 +208,7 @@ export default function IntegrationsPage() {
           </span>
         </div>
         <div className="console-github-actions">
-          <button className="console-button primary" onClick={connectGitHub} disabled={busy === "connect" || !activeOrgId}>
+          <button className="console-button primary" onClick={connectGitHub} disabled={busy === "connect"}>
             {busy === "connect" ? "Opening GitHub…" : installations.length ? "Add GitHub installation" : "Connect GitHub"}
           </button>
           <button className="console-button secondary" onClick={() => void loadConnections()} disabled={loading}>Refresh connections</button>

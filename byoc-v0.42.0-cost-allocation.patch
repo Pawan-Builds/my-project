@@ -1,0 +1,713 @@
+--- a/.env.example
++++ b/.env.example
+@@ -148,6 +148,7 @@
+ FINOPS_ANOMALY_MULTIPLIER=2.0
+ FINOPS_FORECAST_MIN_DAYS=7
+ FINOPS_MAX_IMPORT_AGE_DAYS=400
++FINOPS_ALLOCATION_MAX_LINE_ITEMS=50000
+ 
+ # --- v0.36 observability (generate strong unique values; never commit real secrets) ---
+ BYOC_METRICS_TOKEN=
+
+--- a/Makefile
++++ b/Makefile
+@@ -600,3 +600,16 @@
+ test-release-v041: test-release-v040 test-finops-spend-export-v041
+ 	python -m compileall -q services packages scripts
+ 	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
++
++
++# v0.42.0: audited, bounded FinOps cost allocation and showback reports.
++.PHONY: test-finops-cost-allocation-v042 test-release-v042
++
++test-finops-cost-allocation-v042:
++	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py
++	python -m compileall -q services/architecture-advisor-service/app services/architecture-advisor-service/tests
++
++test-release-v042: test-release-v041 test-finops-cost-allocation-v042
++	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/app/schemas.py services/architecture-advisor-service/tests/test_finops.py
++	python -m compileall -q services packages scripts
++	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
+
+--- a/APPLY-v0.42.0.md
++++ b/APPLY-v0.42.0.md
+@@ -0,0 +1,41 @@
++# Apply BYOC v0.42.0 — FinOps cost allocation and showback
++
++This is an incremental source overlay for a checkout that has successfully applied and validated v0.41.0. It adds read-only cost allocation reports to the existing FinOps ledger and console. It does not include customer data, credentials, `.env` secrets, virtual environments, node_modules, Terraform state, or Docker volumes.
++
++## 1. Back up the v0.41 checkout
++
++```bash
++cd /mnt/d/startup.v2/startupv2
++git status --short
++git add -A
++git commit -m "checkpoint before BYOC v0.42.0"
++```
++
++## 2. Extract the ZIP at the repository root
++
++```bash
++unzip -o byoc-v0.42.0-finops-cost-allocation.zip -d .
++```
++
++Review `PATCH-FILES-v0.42.0.txt` first when you have local changes to an included file.
++
++## 3. Run focused tests
++
++```bash
++source .venv/bin/activate
++make test-finops-cost-allocation-v042
++```
++
++## 4. Run the complete inherited release gate
++
++```bash
++make test-release-v042
++```
++
++The v0.42 target inherits `test-release-v041` and adds the full FinOps regression suite, Ruff checks for the changed API/schema/tests, Python compilation, and dashboard route/product/interactivity checks. The inherited v0.41 release gate includes the broader service tests, dashboard production build, Terraform validation and Docker Compose build shown in your successful v0.41 log.
++
++## Feature and behavior
++
++The FinOps page now supports service, account, region and resource-tag showback. API: `GET /v1/finops/allocations`. Reports use line-item actuals only; group by provider and currency; preserve negative credits; show missing tag assignments as `(untagged)`; return observation-vs-line-item reconciliation; enforce organization membership and `finops_actual_spend`; apply a bounded line-item limit; disable HTTP caching; and audit every successful report. There is no database migration.
++
++Default cap: `FINOPS_ALLOCATION_MAX_LINE_ITEMS=50000`. Set this consistently across Architecture Advisor replicas. See `docs/operations/finops-cost-allocation-v042.md` for the contract, limits and operating guidance.
+
+--- a/BUILD_STATUS-v0.42.0.md
++++ b/BUILD_STATUS-v0.42.0.md
+@@ -0,0 +1,34 @@
++# BYOC v0.42.0 build status — FinOps cost allocation and showback
++
++## Implemented
++
++- Added authenticated, organization-scoped `GET /v1/finops/allocations`.
++- Added service, account, region and exact resource-tag grouping.
++- Preserved separation by provider and currency and retained negative credit values.
++- Added actual observation total vs allocated line-item reconciliation per currency.
++- Added explicit `(untagged)` groups; no tag inference or silent allocation.
++- Added a configurable, hard-failing line-item limit (`FINOPS_ALLOCATION_MAX_LINE_ITEMS`, default 50000; clamped 1–100000).
++- Added date, group and tag-key validation; bounded incoming tag key/value lengths and rejected control characters.
++- Bounded display labels for oversized legacy tag values with a deterministic hash suffix.
++- Added no-store response headers and `spend.allocation_reported` audit evidence without raw tag values.
++- Added interactive showback controls to the FinOps console.
++- Added source-contract validation for the new FinOps UI action.
++- No schema migration or provider credential is required; no cloud resource is mutated.
++
++## Validation performed in the build environment
++
++- `services/architecture-advisor-service/tests`: **46 passed**.
++- FinOps API tests (included above): **26 passed**.
++- Dashboard route validation: passed (23 internal destinations checked).
++- Dashboard product-surface validation: passed.
++- Dashboard interactivity validation: passed, including the new allocation action contract.
++- Python bytecode compilation: passed.
++- ZIP integrity and SHA-256 verification: performed when packaging.
++
++## Validation not performed here
++
++The isolated build environment did not contain Ruff, Terraform, Docker, or the dashboard node_modules cache, and network access prevented installing missing packages. Therefore the changed-file Ruff invocation, TypeScript production compile, full inherited `make test-release-v042` (including Next production build/Terraform/Docker), and live database/browser/provider acceptance were not run here. Your v0.41 log shows those full release prerequisites passed on your machine before this incremental change; run `make test-release-v042` after applying this patch to validate the combined checkout. Do not treat the v0.41 success log as a v0.42 release result.
++
++## Release status
++
++Feature implementation and local API regression tests passed. Full v0.42 release acceptance remains pending the target environment's inherited release gate and live acceptance. No claim of production certification is made until those checks pass.
+
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -240,3 +240,7 @@
+ ## v0.41.0 — Audited FinOps CSV exports
+ 
+ Added an authenticated, tenant-scoped CSV export endpoint for daily cloud spend. Exports enforce the same 400-day query window as the JSON spend API, optionally filter by provider, and hard-fail with HTTP 413 when configured observation or line-item caps are exceeded. Textual cells are neutralized against spreadsheet formula injection while numeric negative credits remain numeric. Each completed export is recorded in the FinOps audit log. The dashboard now downloads the active reporting period through the authenticated API. See `BUILD_STATUS-v0.41.0.md` and `PRODUCTION_READINESS-v0.41.0.md`.
++
++## v0.42.0 — FinOps cost allocation and showback
++
++Implemented tenant-scoped, audited read-only showback reporting by service, account, region or exact provider tag. Full Architecture Advisor tests and dashboard source-contract checks passed in the build environment. Ruff, TypeScript production build, Terraform, Docker and live acceptance remain to be validated on the release workstation; see `BUILD_STATUS-v0.42.0.md`.
+
+--- a/CHANGELOG-v0.42.0.md
++++ b/CHANGELOG-v0.42.0.md
+@@ -0,0 +1,9 @@
++# BYOC v0.42.0 — FinOps cost allocation and showback
++
++- Added read-only FinOps showback grouped by cloud service, account/subscription/project, region, or an exact resource tag key.
++- Kept amounts separated by provider and currency; negative credits are preserved and no FX conversion is implied.
++- Added explicit untagged grouping and per-currency reconciliation between imported observation totals and allocated line items.
++- Enforced organization membership, active subscription and `finops_actual_spend` entitlement.
++- Added date and tag validation, a configurable line-item cap with HTTP 413 on overflow, no-store response headers and access audit records.
++- Added an interactive allocation report section to the FinOps console and source-contract validation.
++- Added operations documentation and `make test-release-v042`; no schema migration required.
+
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -217,3 +217,7 @@
+ - Kept API-side entitlement and role checks in force.
+ - Added a dashboard control self-test and real readiness checks for all nine API services at `/console/diagnostics`.
+ - Added automated source-contract checks for interactivity and improved missing-workspace feedback.
++
++## v0.42.0 — FinOps cost allocation and showback
++
++Added read-only service/account/region/resource-tag showback from imported daily line items, with provider/currency separation, credit preservation, explicit untagged groups and per-currency reconciliation. Added bounded query execution, membership/entitlement enforcement, tag validation, no-store headers, audit evidence and dashboard controls. No database migration is required; see `BUILD_STATUS-v0.42.0.md` and `PRODUCTION_READINESS-v0.42.0.md`.
+
+--- a/PRODUCTION_READINESS-v0.42.0.md
++++ b/PRODUCTION_READINESS-v0.42.0.md
+@@ -0,0 +1,25 @@
++# v0.42.0 production-readiness notes
++
++## Controls included
++
++- Organization membership and paid-feature entitlement enforcement reuse the existing FinOps spend API guard.
++- Reports are read-only with respect to cloud resources and billing accounts.
++- Aggregation is performed from reconciled imported line items; provider and currency are independent grouping keys.
++- Credits are retained as negative amounts; currency conversion is intentionally absent.
++- Unmatched tag values are explicit and are not guessed.
++- Date interval and line-item counts are bounded; oversized requests fail with HTTP 413 rather than returning partial results.
++- Resource tag keys and values have explicit length/control-character validation; oversized legacy tag display labels use a bounded prefix plus deterministic hash suffix.
++- Successful reports are no-store and create a minimal audit record.
++- No raw tag values are copied into audit details.
++- No database schema migration is introduced.
++
++## Required deployment acceptance
++
++1. Run `make test-release-v042` on the release workstation with the same locked Python, Node, Terraform and Docker dependencies used for v0.41.
++2. Confirm that all Python service tests, Ruff, TypeScript, Next.js production build, Terraform checks and Compose builds pass.
++3. In a staging workspace, import a provider billing file containing multiple services, at least two resource-tag values, an untagged item and a credit. Compare every currency's `actual_spend`, `line_item_allocated` and `reconciliation_delta` with the source file.
++4. Verify that a non-member gets the generic 404, a member without the FinOps entitlement is denied, and a valid member receives no-store headers.
++5. Verify `spend.allocation_reported` audit entries and confirm that they contain filters/counts, not raw tag values.
++6. Configure the allocation line-item cap consistently across all Architecture Advisor replicas and monitor 413 rates before changing it.
++
++The implementation is locally regression-tested but not production-certified by itself. Cloud credentials, provider billing account canaries, a production database and a live browser session are not available in this build environment.
+
+--- a/docs/operations/finops-cost-allocation-v042.md
++++ b/docs/operations/finops-cost-allocation-v042.md
+@@ -0,0 +1,52 @@
++# FinOps cost allocation and showback — v0.42.0
++
++## Purpose and safety boundary
++
++The allocation endpoint provides read-only showback from the provider-supplied line items already stored in the FinOps spend ledger. It does not create invoices, move money, change cloud resources, estimate savings, or convert currencies. It is intended to help workspace members understand where imported costs are recorded before they make a separately reviewed infrastructure or financial decision.
++
++Every result is grouped independently by cloud provider and ISO currency. Credits remain negative. No cross-currency totals are calculated. Tag reports use only the exact tag key selected by the caller; missing or blank tag values are grouped as `(untagged)`. No missing tag is guessed from a resource name, service, account, or region.
++
++## API
++
++`GET /v1/finops/allocations`
++
++Required query parameter:
++
++- `org_id`: active organization identifier.
++
++Optional query parameters:
++
++- `start_date`, `end_date`: ISO calendar dates. Defaults to the current reporting month through the FinOps reporting date. The interval must be ordered and cannot exceed 400 days.
++- `provider`: `aws`, `azure`, or `gcp`.
++- `group_by`: `service` (default), `account`, `region`, or `tag`.
++- `tag_key`: required only with `group_by=tag`; 1–64 printable characters, with no surrounding whitespace.
++
++The caller must be a member of the organization, have an active verified subscription, and have the `finops_actual_spend` entitlement. The endpoint uses the same membership/entitlement boundary as the existing spend APIs. It does not require an owner role because it is a read-only report; the access itself is audited.
++
++Example:
++
++```bash
++curl --fail-with-body --silent --show-error \
++  -H "Authorization: Bearer ${BYOC_ACCESS_TOKEN}" \
++  "${BYOC_FINOPS_API_BASE_URL}/v1/finops/allocations?org_id=${FINOPS_ORG_ID}&group_by=tag&tag_key=team&start_date=2026-12-01&end_date=2026-12-31"
++```
++
++The response includes groups with `provider`, `currency`, `dimension_value`, and `amount`; counts for observations, line items and observed days; and per-currency reconciliation between imported observation totals and allocated line-item totals. Imports are accepted with up to one cent of line-item reconciliation tolerance, so consumers must inspect `reconciliation_delta` rather than assuming exact equality. The report is served with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
++
++## Limits and errors
++
++`FINOPS_ALLOCATION_MAX_LINE_ITEMS` defaults to `50000` and is clamped to a safe range of 1–100000. The endpoint counts matching line items before aggregation and responds with HTTP 413 when the configured cap is exceeded; it never silently truncates a report. Invalid date windows or grouping/tag combinations return HTTP 422. Missing membership is returned as HTTP 404 to avoid exposing organization existence; missing entitlement returns HTTP 403 (or HTTP 402 for an inactive subscription).
++
++Newly imported resource tag keys are limited to 64 characters and tag values to 256 characters. Tag keys and values cannot contain control characters. For pre-v0.42 records with a longer tag value, the report label is bounded to a 240-character prefix plus a short SHA-256 suffix so that large legacy labels cannot create unbounded responses or merge different values silently.
++
++## Audit evidence
++
++Each successfully completed report writes `spend.allocation_reported` to `finops_audit_events`, including the grouping dimension, selected tag key, provider/date filters, observation count, line-item count, group count and currency count. Raw tag values and individual line-item contents are not copied into the audit event. Failed/over-limit requests do not emit a completed-report audit event.
++
++## Operations
++
++No database migration is required; the feature reads `finops_spend_observations` and `finops_spend_line_items`, and writes to the existing FinOps audit table. Deploy the Architecture Advisor service and dashboard together so the UI controls match the API contract. Configure `FINOPS_ALLOCATION_MAX_LINE_ITEMS` consistently across service replicas. Monitor `spend.allocation_reported` audit volume and HTTP 413 responses; reduce the query date range or provider scope before increasing a cap.
++
++## Acceptance
++
++Run `make test-finops-cost-allocation-v042` for the full FinOps API regression suite, then `make test-release-v042` for the inherited v0.41 release gate plus v0.42 tests, changed-file Ruff checks, compilation, and dashboard source-contract checks. The release gate does not replace a live browser acceptance test or production database/cloud canary.
+
+--- a/services/architecture-advisor-service/app/finops.py
++++ b/services/architecture-advisor-service/app/finops.py
+@@ -12,6 +12,7 @@
+ from typing import Callable
+ 
+ from fastapi import Depends, FastAPI, HTTPException, Query, Response
++from fastapi.responses import JSONResponse
+ from sqlalchemy import desc, func, select
+ from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm import Session, selectinload
+@@ -586,6 +587,172 @@
+                                 "tags": line.tags_json} for line in row.line_items],
+             } for row in rows], "count": len(rows), "start_date": start.isoformat(), "end_date": end.isoformat()}
+ 
++    @app.get("/v1/finops/allocations")
++    def finops_cost_allocations(
++        org_id: str = Query(min_length=3, max_length=128),
++        start_date: date | None = None,
++        end_date: date | None = None,
++        provider: str | None = Query(default=None, pattern="^(aws|azure|gcp)$"),
++        group_by: str = Query(default="service", pattern="^(service|account|region|tag)$"),
++        tag_key: str | None = Query(default=None, min_length=1, max_length=64),
++        user: dict = Depends(get_current_user),
++    ) -> JSONResponse:
++        """Return tenant-scoped, read-only showback from reconciled spend line items.
++
++        Amounts remain separated by provider and currency. Tag allocation is based
++        only on provider-supplied line-item tags; missing values are reported as
++        `(untagged)` rather than inferred or redistributed.
++        """
++        _require_finops(app, org_id, user, "finops_actual_spend")
++        if group_by == "tag":
++            if not tag_key:
++                raise HTTPException(status_code=422, detail="tag_key is required when group_by=tag")
++            if tag_key != tag_key.strip() or any(ord(char) < 32 or ord(char) == 127 for char in tag_key):
++                raise HTTPException(status_code=422, detail="tag_key must be a printable tag name without surrounding whitespace")
++        elif tag_key is not None:
++            raise HTTPException(status_code=422, detail="tag_key can only be provided when group_by=tag")
++
++        today = _today(app)
++        start = start_date or today.replace(day=1)
++        end = end_date or today
++        if start > end or (end - start).days > 400:
++            raise HTTPException(status_code=422, detail="Allocation report range must be ordered and no longer than 400 days")
++
++        try:
++            max_line_items = max(1, min(100000, int(os.getenv("FINOPS_ALLOCATION_MAX_LINE_ITEMS", "50000"))))
++        except (TypeError, ValueError):
++            max_line_items = 50000
++
++        with app.state.session_factory() as db:
++            filters = [
++                FinOpsSpendObservation.org_id == org_id,
++                FinOpsSpendObservation.observed_on >= start,
++                FinOpsSpendObservation.observed_on <= end,
++            ]
++            if provider:
++                filters.append(FinOpsSpendObservation.provider == provider)
++
++            statement = select(
++                FinOpsSpendObservation.id.label("observation_id"),
++                FinOpsSpendObservation.provider.label("provider"),
++                FinOpsSpendObservation.account_id.label("account_id"),
++                FinOpsSpendObservation.region.label("region"),
++                FinOpsSpendObservation.currency.label("currency"),
++                FinOpsSpendObservation.observed_on.label("observed_on"),
++                FinOpsSpendObservation.total_amount.label("observation_total"),
++                FinOpsSpendLineItem.service_code.label("service_code"),
++                FinOpsSpendLineItem.amount.label("line_amount"),
++                FinOpsSpendLineItem.tags_json.label("tags"),
++            ).join(
++                FinOpsSpendLineItem,
++                FinOpsSpendLineItem.observation_id == FinOpsSpendObservation.id,
++            ).where(*filters).order_by(
++                FinOpsSpendObservation.observed_on,
++                FinOpsSpendObservation.provider,
++                FinOpsSpendObservation.account_id,
++                FinOpsSpendLineItem.service_code,
++            ).limit(max_line_items + 1)
++            records = db.execute(statement).all()
++            if len(records) > max_line_items:
++                raise HTTPException(
++                    status_code=413,
++                    detail=f"Allocation report exceeds the {max_line_items} line-item limit; narrow the date range or provider filter",
++                )
++            line_item_count = len(records)
++            observation_count = len({record.observation_id for record in records})
++
++            groups: dict[tuple[str, str, str], Decimal] = {}
++            observation_totals: dict[str, tuple[str, Decimal]] = {}
++            observed_dates: set[date] = set()
++            for record in records:
++                observation_totals.setdefault(
++                    record.observation_id,
++                    (record.currency, Decimal(record.observation_total)),
++                )
++                observed_dates.add(record.observed_on)
++                if group_by == "service":
++                    dimension_value = record.service_code
++                elif group_by == "account":
++                    dimension_value = record.account_id
++                elif group_by == "region":
++                    dimension_value = record.region
++                else:
++                    tag_value = (record.tags or {}).get(tag_key)
++                    dimension_value = tag_value if isinstance(tag_value, str) and tag_value.strip() else "(untagged)"
++                    # Legacy observations may predate the v0.42 tag-size validator.
++                    # Keep their report labels bounded without merging distinct values.
++                    if len(dimension_value) > 256:
++                        suffix = hashlib.sha256(dimension_value.encode("utf-8")).hexdigest()[:12]
++                        dimension_value = f"{dimension_value[:240]}…#{suffix}"
++
++                group_key = (record.provider, record.currency, dimension_value)
++                groups[group_key] = groups.get(group_key, Decimal("0")) + Decimal(record.line_amount)
++
++            actual_by_currency: dict[str, Decimal] = {}
++            for currency_code, amount in observation_totals.values():
++                actual_by_currency[currency_code] = actual_by_currency.get(currency_code, Decimal("0")) + amount
++
++            allocated_by_currency: dict[str, Decimal] = {}
++            for (_provider, currency_code, _dimension), amount in groups.items():
++                allocated_by_currency[currency_code] = allocated_by_currency.get(currency_code, Decimal("0")) + amount
++
++            all_currencies = sorted(set(actual_by_currency) | set(allocated_by_currency))
++            currency_reconciliation = [{
++                "currency": currency_code,
++                "actual_spend": _as_float(actual_by_currency.get(currency_code, Decimal("0"))),
++                "line_item_allocated": _as_float(allocated_by_currency.get(currency_code, Decimal("0"))),
++                "reconciliation_delta": _as_float(
++                    actual_by_currency.get(currency_code, Decimal("0")) - allocated_by_currency.get(currency_code, Decimal("0"))
++                ),
++            } for currency_code in all_currencies]
++
++            group_items = [{
++                "provider": group_provider,
++                "currency": currency_code,
++                "dimension_value": dimension_value,
++                "amount": _as_float(amount),
++            } for (group_provider, currency_code, dimension_value), amount in sorted(
++                groups.items(), key=lambda item: (-item[1], item[0][0], item[0][1], item[0][2])
++            )]
++
++            response_body = {
++                "org_id": org_id,
++                "group_by": group_by,
++                "tag_key": tag_key if group_by == "tag" else None,
++                "provider_filter": provider,
++                "period": {"start": start.isoformat(), "end": end.isoformat()},
++                "observation_count": observation_count,
++                "line_item_count": line_item_count,
++                "observed_days": len(observed_dates),
++                "groups": group_items,
++                "currency_reconciliation": currency_reconciliation,
++                "methodology": (
++                    "Actual imported line-item amounts only. Results are grouped independently by provider and currency. "
++                    "Tag reports use the requested source tag; missing or blank values are shown as (untagged). "
++                    "No currency conversion, estimated allocation, or resource mutation is performed."
++                ),
++            }
++            _audit(db, org_id, user["sub"], "spend.allocation_reported", None, {
++                "group_by": group_by,
++                "tag_key": tag_key if group_by == "tag" else None,
++                "provider": provider,
++                "start_date": start.isoformat(),
++                "end_date": end.isoformat(),
++                "observation_count": observation_count,
++                "line_item_count": line_item_count,
++                "group_count": len(group_items),
++                "currency_count": len(currency_reconciliation),
++            })
++            db.commit()
++            return JSONResponse(
++                content=response_body,
++                headers={
++                    "Cache-Control": "no-store, max-age=0",
++                    "Pragma": "no-cache",
++                    "X-Content-Type-Options": "nosniff",
++                },
++            )
++
+     @app.get("/v1/finops/spend/export.csv")
+     def export_spend_csv(
+         org_id: str = Query(min_length=3, max_length=128),
+
+--- a/services/architecture-advisor-service/app/schemas.py
++++ b/services/architecture-advisor-service/app/schemas.py
+@@ -181,6 +181,19 @@
+     usage_quantity: Decimal | None = Field(default=None, ge=0, le=Decimal("1000000000000"))
+     usage_unit: str | None = Field(default=None, max_length=64)
+     tags: dict[str, str] = Field(default_factory=dict, max_length=30)
++
++    @model_validator(mode="after")
++    def validate_tag_dimensions(self):
++        for key, value in self.tags.items():
++            if not key or len(key) > 64 or key != key.strip():
++                raise ValueError("Spend tag keys must contain 1 to 64 characters without surrounding whitespace")
++            if any(ord(char) < 32 or ord(char) == 127 for char in key):
++                raise ValueError("Spend tag keys cannot contain control characters")
++            if len(value) > 256:
++                raise ValueError("Spend tag values cannot exceed 256 characters")
++            if any(ord(char) < 32 or ord(char) == 127 for char in value):
++                raise ValueError("Spend tag values cannot contain control characters")
++        return self
+ 
+ 
+ class FinOpsDailySpendImport(BaseModel):
+
+--- a/services/architecture-advisor-service/tests/test_finops.py
++++ b/services/architecture-advisor-service/tests/test_finops.py
+@@ -442,3 +442,134 @@
+             "org_id": "org_test", "start_date": day.isoformat(), "end_date": day.isoformat(),
+         })
+     assert response.status_code == 403
++
++
++def test_cost_allocation_groups_service_account_and_region_with_audit(monkeypatch):
++    today = stable_reporting_day()
++    line_items = [
++        {"service_code": "AmazonEC2", "amount": "70.00", "tags": {"team": "platform", "environment": "production"}},
++        {"service_code": "AmazonS3", "amount": "30.00", "tags": {"team": "data", "environment": "production"}},
++    ]
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        imported = api.post("/v1/finops/spend/daily", json=spend_payload(today, "100.00", line_items=line_items))
++        service = api.get("/v1/finops/allocations", params={"org_id": "org_test", "group_by": "service"})
++        account = api.get("/v1/finops/allocations", params={"org_id": "org_test", "group_by": "account"})
++        region = api.get("/v1/finops/allocations", params={"org_id": "org_test", "group_by": "region"})
++        audit = api.get("/v1/finops/audit", params={"org_id": "org_test"})
++
++    assert imported.status_code == 201, imported.text
++    assert service.status_code == account.status_code == region.status_code == 200
++    service_body = service.json()
++    assert [(row["dimension_value"], row["amount"]) for row in service_body["groups"]] == [
++        ("AmazonEC2", 70.0), ("AmazonS3", 30.0),
++    ]
++    assert account.json()["groups"] == [{
++        "provider": "aws", "currency": "USD", "dimension_value": "123456789012", "amount": 100.0,
++    }]
++    assert region.json()["groups"][0]["dimension_value"] == "all"
++    assert service_body["currency_reconciliation"] == [{
++        "currency": "USD", "actual_spend": 100.0, "line_item_allocated": 100.0, "reconciliation_delta": 0.0,
++    }]
++    assert service_body["observation_count"] == 1
++    assert service_body["line_item_count"] == 2
++    assert service.headers["cache-control"].startswith("no-store")
++    assert any(item["event_type"] == "spend.allocation_reported" for item in audit.json()["items"])
++
++
++def test_cost_allocation_tag_groups_missing_values_and_validates_tag_key(monkeypatch):
++    today = stable_reporting_day()
++    line_items = [
++        {"service_code": "AmazonEC2", "amount": "70.00", "tags": {"team": "platform"}},
++        {"service_code": "AmazonS3", "amount": "30.00", "tags": {"environment": "production"}},
++    ]
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        imported = api.post("/v1/finops/spend/daily", json=spend_payload(today, "100.00", line_items=line_items))
++        report = api.get("/v1/finops/allocations", params={"org_id": "org_test", "group_by": "tag", "tag_key": "team"})
++        missing_key = api.get("/v1/finops/allocations", params={"org_id": "org_test", "group_by": "tag"})
++        unexpected_key = api.get("/v1/finops/allocations", params={"org_id": "org_test", "group_by": "service", "tag_key": "team"})
++        invalid_key = api.get("/v1/finops/allocations", params={"org_id": "org_test", "group_by": "tag", "tag_key": " team "})
++        invalid_tag_import = api.post("/v1/finops/spend/daily", json=spend_payload(
++            today - timedelta(days=1), "1.00",
++            line_items=[{"service_code": "AmazonEC2", "amount": "1.00", "tags": {"team": "x" * 257}}],
++        ))
++
++    assert imported.status_code == 201, imported.text
++    assert report.status_code == 200, report.text
++    assert {(row["dimension_value"], row["amount"]) for row in report.json()["groups"]} == {
++        ("platform", 70.0), ("(untagged)", 30.0),
++    }
++    assert report.json()["tag_key"] == "team"
++    assert missing_key.status_code == 422
++    assert unexpected_key.status_code == 422
++    assert invalid_key.status_code == 422
++    assert invalid_tag_import.status_code == 422
++
++
++def test_cost_allocation_keeps_currencies_separate_and_preserves_credits(monkeypatch):
++    today = stable_reporting_day()
++    usd_payload = spend_payload(today, "100.00")
++    eur_payload = spend_payload(today, "-10.00", account_id="123456789013", currency="EUR",
++                                line_items=[{"service_code": "AmazonEC2", "amount": "-10.00", "tags": {}}])
++    azure_payload = spend_payload(
++        today, "20.00", provider="azure", account_id="00000000-0000-4000-8000-000000000000",
++        region="eastus", currency="USD",
++        line_items=[{"service_code": "AzureStorage", "amount": "20.00", "tags": {}}],
++    )
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        usd = api.post("/v1/finops/spend/daily", json=usd_payload)
++        eur = api.post("/v1/finops/spend/daily", json=eur_payload)
++        azure = api.post("/v1/finops/spend/daily", json=azure_payload)
++        report = api.get("/v1/finops/allocations", params={
++            "org_id": "org_test", "group_by": "service", "start_date": today.isoformat(), "end_date": today.isoformat(),
++        })
++        filtered = api.get("/v1/finops/allocations", params={
++            "org_id": "org_test", "group_by": "service", "provider": "aws",
++            "start_date": today.isoformat(), "end_date": today.isoformat(),
++        })
++        azure_filtered = api.get("/v1/finops/allocations", params={
++            "org_id": "org_test", "group_by": "service", "provider": "azure",
++            "start_date": today.isoformat(), "end_date": today.isoformat(),
++        })
++
++    assert usd.status_code == eur.status_code == azure.status_code == 201
++    assert report.status_code == filtered.status_code == azure_filtered.status_code == 200
++    assert {row["currency"] for row in report.json()["groups"]} == {"USD", "EUR"}
++    reconciliation = {row["currency"]: row for row in report.json()["currency_reconciliation"]}
++    assert reconciliation["USD"]["actual_spend"] == 120.0
++    assert reconciliation["EUR"]["actual_spend"] == -10.0
++    assert reconciliation["EUR"]["line_item_allocated"] == -10.0
++    assert len(filtered.json()["groups"]) == 2
++    assert all(row["provider"] == "aws" for row in filtered.json()["groups"])
++    assert [row["dimension_value"] for row in azure_filtered.json()["groups"]] == ["AzureStorage"]
++
++
++def test_cost_allocation_enforces_ranges_and_line_item_limits(monkeypatch):
++    today = stable_reporting_day()
++    monkeypatch.setenv("FINOPS_ALLOCATION_MAX_LINE_ITEMS", "1")
++    line_items = [
++        {"service_code": "AmazonEC2", "amount": "5.00", "tags": {}},
++        {"service_code": "AmazonS3", "amount": "5.00", "tags": {}},
++    ]
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        imported = api.post("/v1/finops/spend/daily", json=spend_payload(today, "10.00", line_items=line_items))
++        oversized = api.get("/v1/finops/allocations", params={"org_id": "org_test"})
++        invalid_range = api.get("/v1/finops/allocations", params={
++            "org_id": "org_test", "start_date": today.isoformat(), "end_date": (today - timedelta(days=401)).isoformat(),
++        })
++
++    assert imported.status_code == 201, imported.text
++    assert oversized.status_code == 413
++    assert invalid_range.status_code == 422
++
++
++def test_cost_allocation_requires_membership_and_actual_spend_entitlement(monkeypatch):
++    def no_spend_entitlement(org_id: str) -> dict:
++        return {"is_active": True, "features": {"finops_actual_spend": False}}
++
++    with client(monkeypatch, subject="owner_test", entitlement_checker=no_spend_entitlement) as api:
++        no_entitlement = api.get("/v1/finops/allocations", params={"org_id": "org_test"})
++    with client(monkeypatch, subject="unknown_user") as api:
++        no_membership = api.get("/v1/finops/allocations", params={"org_id": "org_test"})
++
++    assert no_entitlement.status_code == 403
++    assert no_membership.status_code == 404
+
+--- a/web/dashboard/app/console/finops/page.tsx
++++ b/web/dashboard/app/console/finops/page.tsx
+@@ -14,6 +14,19 @@
+ };
+ type Signal = { id: string; type: string; severity: string; title: string; summary: string; status: string; created_at: string };
+ type Recommendation = { id: string; type: string; priority: string; title: string; basis: string; action: string; estimated_savings: number | null };
++type AllocationGroupBy = "service" | "account" | "region" | "tag";
++type AllocationReport = {
++  group_by: AllocationGroupBy;
++  tag_key: string | null;
++  provider_filter: string | null;
++  period: { start: string; end: string };
++  observation_count: number;
++  line_item_count: number;
++  observed_days: number;
++  groups: Array<{ provider: string; currency: string; dimension_value: string; amount: number }>;
++  currency_reconciliation: Array<{ currency: string; actual_spend: number; line_item_allocated: number; reconciliation_delta: number }>;
++  methodology: string;
++};
+ type Overview = {
+   period: { start: string; observed_through: string; month_end: string };
+   actual_spend_by_currency: Array<{ currency: string; actual_month_to_date: number }>;
+@@ -42,6 +55,9 @@
+   const [monthlyLimit, setMonthlyLimit] = useState("500");
+   const [thresholds, setThresholds] = useState("50,80,100");
+   const [importJson, setImportJson] = useState("");
++  const [allocationGroupBy, setAllocationGroupBy] = useState<AllocationGroupBy>("service");
++  const [allocationTagKey, setAllocationTagKey] = useState("team");
++  const [allocationReport, setAllocationReport] = useState<AllocationReport | null>(null);
+ 
+   const loadOverview = useCallback(async () => {
+     if (!activeOrgId) { setOverview(null); return; }
+@@ -60,6 +76,7 @@
+       const body = await response.json().catch(() => ({}));
+       if (!response.ok) throw new Error(body.detail ?? `FinOps could not be loaded (${response.status})`);
+       setOverview(body as Overview);
++      setAllocationReport(null);
+     } catch (err) {
+       setError(err instanceof Error ? err.message : "Could not load FinOps data");
+     } finally { setLoading(false); }
+@@ -176,6 +193,25 @@
+     finally { setBusy(""); }
+   }
+ 
++  async function loadAllocationReport() {
++    if (!activeOrgId || !overview) return;
++    setBusy("allocation"); setError(""); setNotice("");
++    try {
++      const query = new URLSearchParams({
++        org_id: activeOrgId,
++        start_date: overview.period.start,
++        end_date: overview.period.observed_through,
++        group_by: allocationGroupBy,
++      });
++      if (allocationGroupBy === "tag") query.set("tag_key", allocationTagKey.trim());
++      const report = await apiFetch<AllocationReport>(`/v1/finops/allocations?${query.toString()}`, { cache: "no-store" });
++      setAllocationReport(report);
++      setNotice("Cost allocation report refreshed. Access was recorded in the workspace audit log.");
++    } catch (err) {
++      setError(err instanceof Error ? err.message : "Could not load the cost allocation report");
++    } finally { setBusy(""); }
++  }
++
+   async function acknowledgeSignal(signalId: string) {
+     setBusy(`signal:${signalId}`); setError("");
+     try {
+@@ -225,6 +261,48 @@
+           </article>
+         </section>
+ 
++        <section className="console-panel finops-allocation-panel">
++          <div className="console-panel-heading">
++            <div><h2>Cost allocation & showback</h2><p>Attribute imported line-item spend to services, accounts, regions or provider-supplied resource tags.</p></div>
++            <span className="console-status neutral">Read-only report</span>
++          </div>
++          <div className="finops-form">
++            <label>Group costs by
++              <select value={allocationGroupBy} onChange={(event) => { setAllocationGroupBy(event.target.value as AllocationGroupBy); setAllocationReport(null); }}>
++                <option value="service">Cloud service</option>
++                <option value="account">Cloud account / subscription / project</option>
++                <option value="region">Region</option>
++                <option value="tag">Resource tag</option>
++              </select>
++            </label>
++            {allocationGroupBy === "tag" && <label>Resource tag key
++              <input value={allocationTagKey} onChange={(event) => { setAllocationTagKey(event.target.value); setAllocationReport(null); }} minLength={1} maxLength={64} required placeholder="team or cost-center"/>
++            </label>}
++            <div className="console-studio-actions">
++              <button className="console-button primary" type="button" onClick={() => void loadAllocationReport()} disabled={!overview || busy !== "" || (allocationGroupBy === "tag" && !allocationTagKey.trim())}>
++                {busy === "allocation" ? "Building report…" : "Generate showback report"}
++              </button>
++            </div>
++          </div>
++          {allocationReport ? <>
++            <p className="finops-coverage">{allocationReport.period.start} to {allocationReport.period.end} · {allocationReport.observation_count} daily observations · {allocationReport.line_item_count} line items · {allocationReport.observed_days} observed days</p>
++            {allocationReport.currency_reconciliation.length > 0 && <div className="finops-metric-grid">
++              {allocationReport.currency_reconciliation.map((item) => <article className="console-panel finops-metric" key={item.currency}>
++                <span className="console-metric-label">Actual · {item.currency}</span>
++                <strong>{item.actual_spend.toLocaleString(undefined, { maximumFractionDigits: 4 })}</strong>
++                <small>Allocated {item.line_item_allocated.toLocaleString(undefined, { maximumFractionDigits: 4 })} · delta {item.reconciliation_delta.toLocaleString(undefined, { maximumFractionDigits: 4 })}</small>
++              </article>)}
++            </div>}
++            {allocationReport.groups.length ? <div className="finops-signals">
++              {allocationReport.groups.map((item) => <div className="finops-recommendation" key={`${item.provider}:${item.currency}:${item.dimension_value}`}>
++                <div className="finops-budget-top"><strong>{item.dimension_value}</strong><span className="console-status neutral">{item.provider.toUpperCase()} · {item.currency}</span></div>
++                <strong>{item.currency} {item.amount.toLocaleString(undefined, { maximumFractionDigits: 4 })}</strong>
++              </div>)}
++            </div> : <div className="console-empty-inline"><strong>No allocation rows in this period</strong><span>Import reconciled spend line items to generate a showback report.</span></div>}
++            <p className="finops-coverage">{allocationReport.methodology}</p>
++          </> : <div className="console-empty-inline"><strong>No showback report generated</strong><span>Choose a grouping dimension and generate a report for the current reporting period. Resource tag grouping places missing tag values in an explicit “(untagged)” group.</span></div>}
++        </section>
++
+         <section className="finops-main-grid">
+           <article className="console-panel">
+             <div className="console-panel-heading"><div><h2>Create a budget</h2><p>Only workspace owners and admins can create or change budget policies.</p></div></div>
+
+--- a/web/dashboard/scripts/check-console-interactivity.mjs
++++ b/web/dashboard/scripts/check-console-interactivity.mjs
+@@ -18,7 +18,7 @@
+   ["app/console/architectures/page.tsx", ["onSubmit={generateOptions}", "onChange={(event) => setProvider(event.target.value)}", "onClick={() => void estimateCost()}"]],
+   ["app/console/integrations/page.tsx", ["onClick={connectGitHub}", "onChange={(event) => void changeSelection"]],
+   ["app/console/pipelines/page.tsx", ["onSubmit={saveConfig}", "onChange={(event) => setRegistryId"]],
+-  ["app/console/finops/page.tsx", ["onSubmit={(event) => void createBudget(event)}", "onSubmit={(event) => void importSpend(event)}"]],
++  ["app/console/finops/page.tsx", ["onSubmit={(event) => void createBudget(event)}", "onSubmit={(event) => void importSpend(event)}", "/v1/finops/allocations", "onClick={() => void loadAllocationReport()}"]],
+   ["app/console/provisioning/page.tsx", ["onSubmit={createTarget}", "onSubmit={createStack}"]],
+ ]) {
+   const content = read(relative);
+@@ -37,4 +37,4 @@
+   for (const failure of failures) console.error(` - ${failure}`);
+   process.exit(1);
+ }
+-console.log("Console interactivity validation passed: entitlement preview is non-inert, core forms remain wired, and diagnostics tests all 9 APIs.");
++console.log("Console interactivity validation passed: entitlement preview is non-inert, core forms remain wired, FinOps allocation reporting is connected, and diagnostics tests all 9 APIs.");
+

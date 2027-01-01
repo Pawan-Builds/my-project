@@ -544,3 +544,72 @@ test-release-v037: test-release-v036 test-security-evidence-v037 validate-securi
 # This is the explicit final promotion gate. It requires a real, signed independent
 # penetration-test report; unit tests alone must not mark the platform security-approved.
 production-go-live-gate-v037: test-release-v037 verify-security-evidence-v037
+
+
+# v0.38.0: customer-owned AWS/Azure/GCP billing export collectors and a safe,
+# authenticated importer into the existing tenant-scoped FinOps daily ledger.
+.PHONY: test-finops-connectors-v038 export-azure-finops-v038 export-gcp-finops-v038 import-finops-v038 test-release-v038
+
+test-finops-connectors-v038:
+	python -m pytest -q scripts/tests/test_finops_cloud_connectors_v038.py
+	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py tests/test_aws_cost_export.py
+
+export-azure-finops-v038:
+	@test -n "$(AZURE_SUBSCRIPTION_ID)" || (echo "Set AZURE_SUBSCRIPTION_ID to the exact customer subscription UUID" >&2; exit 2)
+	python scripts/export-azure-cost-management-v038.py --subscription-id "$(AZURE_SUBSCRIPTION_ID)" $(if $(FINOPS_START),--start "$(FINOPS_START)",--days 30) $(if $(FINOPS_END),--end "$(FINOPS_END)",) --output "$(or $(FINOPS_EXPORT_FILE),byoc-azure-daily-spend.json)"
+
+export-gcp-finops-v038:
+	@test -n "$(GCP_BILLING_PROJECT_ID)" -a -n "$(GCP_BILLING_TABLE)" -a -n "$(GCP_BILLING_ACCOUNT_ID)" || (echo "Set GCP_BILLING_PROJECT_ID, GCP_BILLING_TABLE and GCP_BILLING_ACCOUNT_ID" >&2; exit 2)
+	python scripts/export-gcp-billing-bigquery-v038.py --billing-project-id "$(GCP_BILLING_PROJECT_ID)" --table "$(GCP_BILLING_TABLE)" --billing-account-id "$(GCP_BILLING_ACCOUNT_ID)" $(if $(FINOPS_START),--start "$(FINOPS_START)",--days 30) $(if $(FINOPS_END),--end "$(FINOPS_END)",) --output "$(or $(FINOPS_EXPORT_FILE),byoc-gcp-daily-spend.json)"
+
+import-finops-v038:
+	@test -n "$(FINOPS_EXPORT_FILE)" -a -n "$(FINOPS_ORG_ID)" -a -n "$(BYOC_FINOPS_API_BASE_URL)" || (echo "Set FINOPS_EXPORT_FILE, FINOPS_ORG_ID and BYOC_FINOPS_API_BASE_URL" >&2; exit 2)
+	python scripts/import-finops-spend-v038.py --input "$(FINOPS_EXPORT_FILE)" --org-id "$(FINOPS_ORG_ID)" --api-base-url "$(BYOC_FINOPS_API_BASE_URL)"
+
+test-release-v038: test-release-v037 test-finops-connectors-v038
+	python -m py_compile scripts/finops_cloud_common_v038.py scripts/export-azure-cost-management-v038.py scripts/export-gcp-billing-bigquery-v038.py scripts/import-finops-spend-v038.py
+	python -m compileall -q services packages scripts
+
+# v0.39.0: restore usable interactive console previews without weakening API-side
+# entitlement checks; add service readiness and dashboard-control diagnostics.
+.PHONY: test-console-ui-v039 test-release-v039
+
+test-console-ui-v039:
+	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
+
+test-release-v039: test-release-v038 test-console-ui-v039 dashboard-check
+	python -m compileall -q services packages scripts
+
+
+.PHONY: test-finops-signal-lifecycle-v040 test-release-v040
+
+test-finops-signal-lifecycle-v040:
+	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py
+
+test-release-v040: test-release-v039 test-finops-signal-lifecycle-v040
+	python -m compileall -q services packages scripts
+	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
+
+
+# v0.41.0: tenant-scoped, audited FinOps CSV spend exports.
+.PHONY: test-finops-spend-export-v041 test-release-v041
+
+test-finops-spend-export-v041:
+	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py -k "spend_csv_export"
+
+test-release-v041: test-release-v040 test-finops-spend-export-v041
+	python -m compileall -q services packages scripts
+	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/tests/test_finops.py
+
+
+# v0.42.0: audited, bounded FinOps cost allocation and showback reports.
+.PHONY: test-finops-cost-allocation-v042 test-release-v042
+
+test-finops-cost-allocation-v042:
+	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py
+	python -m compileall -q services/architecture-advisor-service/app services/architecture-advisor-service/tests
+
+test-release-v042: test-release-v041 test-finops-cost-allocation-v042
+	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/app/schemas.py services/architecture-advisor-service/tests/test_finops.py
+	python -m compileall -q services packages scripts
+	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity

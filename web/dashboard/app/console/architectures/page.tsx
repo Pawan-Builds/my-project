@@ -228,7 +228,7 @@ export default function ArchitectureStudioPage() {
             <label>Expected monthly users<input type="number" min="1" max="100000000" value={users} onChange={(event) => setUsers(event.target.value)} required /></label>
             <label>Monthly budget (optional, USD)<input type="number" min="1" step="0.01" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="Not specified" /></label>
             <label>Database<select value={database} onChange={(event) => setDatabase(event.target.value)}><option value="postgresql">PostgreSQL</option><option value="mysql">MySQL</option><option value="mongodb">MongoDB</option><option value="none">No database</option></select></label>
-            <div className="console-studio-actions"><button className="console-button primary" type="submit" disabled={busy !== "" || !activeOrgId}>{busy === "recommend" ? "Comparing options…" : "Recommend architecture options"}</button></div>
+            <div className="console-studio-actions"><button className="console-button primary" type="submit" disabled={busy !== ""}>{busy === "recommend" ? "Comparing options…" : "Recommend architecture options"}</button></div>
           </form>
           {recommendation && <div className="console-studio-results">{recommendation.options.map((option) => <article className="console-studio-option" key={option.id}>
             <span className="console-status neutral">{option.runtime}</span><h3>{option.title}</h3><p>{option.fit}</p><strong>{option.provider_service}</strong>
@@ -268,8 +268,8 @@ export default function ArchitectureStudioPage() {
           <label className="wide" style={{ flexDirection: "row", alignItems: "center" }}><input type="checkbox" checked={highAvailability} onChange={(event) => { setHighAvailability(event.target.checked); if (event.target.checked && Number(replicas) < 2 && !["docker", "compose"].includes(runtime)) setReplicas("2"); }} disabled={runtime === "docker" || runtime === "compose"} style={{ width: "auto" }} /> Require high availability (minimum two replicas)</label>
         </div>
         <div className="console-studio-actions" style={{ marginTop: 14 }}>
-          <button className="console-button primary" type="button" onClick={() => void saveDesign()} disabled={busy !== "" || !activeOrgId || description.trim().length < 20}>{busy === "save" ? "Saving…" : activeDesignId ? "Save new version" : "Save design"}</button>
-          <button className="console-button secondary" type="button" onClick={() => void estimateCost()} disabled={busy !== "" || !activeOrgId}>{busy === "estimate" ? "Estimating…" : "Estimate monthly cost"}</button>
+          <button className="console-button primary" type="button" onClick={() => void saveDesign()} disabled={busy !== "" || description.trim().length < 20}>{busy === "save" ? "Saving…" : activeDesignId ? "Save new version" : "Save design"}</button>
+          <button className="console-button secondary" type="button" onClick={() => void estimateCost()} disabled={busy !== ""}>{busy === "estimate" ? "Estimating…" : "Estimate monthly cost"}</button>
           <span className="console-studio-note">Pricing snapshot: {pricingStatus?.available ? `${pricingStatus.source_name} · ${pricingStatus.currency} · effective ${pricingStatus.effective_at}` : pricingStatus?.message ?? "Checking pricing availability…"}</span>
         </div>
       </section>

@@ -174,7 +174,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     entitlement, entitlementLoading, hasFeature, isPublicPreview,
   }), [organizations, activeOrganization, activeOrgId, setActiveOrgId, refreshOrganizations, entitlement, entitlementLoading, hasFeature, isPublicPreview]);
   const requiredFeature = featureForPath(pathname);
-  const featureLocked = Boolean(requiredFeature && !hasFeature(requiredFeature));
+  const featurePreview = Boolean(requiredFeature && !hasFeature(requiredFeature));
 
   if (!ready) return <main className="console-auth-state"><div className="console-state-card"><div className="console-spinner"/><h1>Checking your session</h1><p>Connecting to your workspace identity provider…</p></div></main>;
 
@@ -189,7 +189,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
               const expanded = openNavGroup === group.id;
               return <div className={`console-nav-group${active ? " active" : ""}${expanded ? " expanded" : ""}`} key={group.id}>
                 <Link href={group.href} className="console-nav-trigger" aria-label={`${group.label} overview`} aria-current={pathname === group.href ? "page" : undefined}><span className="console-nav-icon" aria-hidden="true">{group.icon}</span>{group.label}</Link>
-                <button type="button" className="console-nav-disclosure" aria-label={`${expanded ? "Close" : "Open"} ${group.label} menu`} aria-expanded={expanded} aria-controls={`console-nav-menu-${group.id}`} onClick={() => setOpenNavGroup((current) => current === group.id ? null : group.id)}><span className="console-nav-chevron" aria-hidden="true">⌄</span></button>
+                <button type="button" className="console-nav-disclosure" data-testid={`nav-disclosure-${group.id}`} aria-label={`${expanded ? "Close" : "Open"} ${group.label} menu`} aria-expanded={expanded} aria-controls={`console-nav-menu-${group.id}`} onClick={() => setOpenNavGroup((current) => current === group.id ? null : group.id)}><span className="console-nav-chevron" aria-hidden="true">⌄</span></button>
                 <div className="console-nav-menu" id={`console-nav-menu-${group.id}`} hidden={!expanded}>
                   {group.items.map((item) => { const itemActive = item.href.startsWith("/console/") && isConsolePathActive(pathname, item.href); return <Link key={item.href} href={item.href} className={`console-nav-menu-link${itemActive ? " active" : ""}`} aria-current={itemActive ? "page" : undefined} onClick={() => setOpenNavGroup(null)}>{item.label}<span aria-hidden="true">↗</span></Link>; })}
                   <Link href={group.href} className="console-nav-menu-overview" onClick={() => setOpenNavGroup(null)}>View {group.label} overview →</Link>
@@ -205,17 +205,23 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
         <div className="console-workspace-row">
           <div><span className="console-overline">{authenticated ? "WORKSPACE" : "PUBLIC PREVIEW"}</span><strong>{activeOrganization?.name ?? (loadingOrganizations ? "Loading workspaces…" : authenticated ? "No workspace selected" : "Explore BYOC Platform")}</strong></div>
-          {organizations.length > 0 && <label className="console-workspace-select"><span className="sr-only">Active workspace</span><select value={activeOrgId} onChange={(event) => setActiveOrgId(event.target.value)} aria-label="Active workspace">{organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+          {organizations.length > 0 && <label className="console-workspace-select"><span className="sr-only">Active workspace</span><select data-testid="active-workspace-select" value={activeOrgId} onChange={(event) => setActiveOrgId(event.target.value)} aria-label="Active workspace">{organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
           {activeOrganization && <div className="console-workspace-meta"><span className="console-plan-pill">{entitlement?.plan ?? activeOrganization.plan_name}</span><span className="console-trial-pill">{entitlement?.status?.toUpperCase() ?? activeOrganization.trial_status.toUpperCase()}</span></div>}
         </div>
 
-        {authenticated && !loadingOrganizations && !activeOrganization && !organizationError && <section className="console-workspace-onboarding" aria-label="Create a free workspace"><div><span className="console-kicker">FREE WORKSPACE</span><h2>Create a workspace to save your projects</h2><p>You can browse the complete website without a workspace. A free workspace saves your organization context; paid execution features remain locked until payment is verified.</p></div><form className="console-workspace-create-form" onSubmit={createOrganization}><label className="sr-only" htmlFor="console-workspace-name">Organization name</label><input id="console-workspace-name" value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} minLength={2} maxLength={120} placeholder="Organization name" required/><button className="console-button primary" type="submit" disabled={creatingOrganization}>{creatingOrganization ? "Creating…" : "Create free workspace"}</button></form></section>}
+        {authenticated && !loadingOrganizations && !activeOrganization && !organizationError && <section className="console-workspace-onboarding" aria-label="Create a free workspace"><div><span className="console-kicker">FREE WORKSPACE</span><h2>Create a workspace to save your projects</h2><p>You can browse the complete website without a workspace. A free workspace saves your organization context; paid execution features remain locked until payment is verified.</p></div><form className="console-workspace-create-form" onSubmit={createOrganization}><label className="sr-only" htmlFor="console-workspace-name">Organization name</label><input data-testid="workspace-create-name" id="console-workspace-name" value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} minLength={2} maxLength={120} placeholder="Organization name" required/><button data-testid="create-workspace" className="console-button primary" type="submit" disabled={creatingOrganization}>{creatingOrganization ? "Creating…" : "Create free workspace"}</button></form></section>}
         {organizationError && <div className="console-global-alert error console-workspace-error" role="alert"><span>{organizationError}</span><div className="console-global-alert-actions"><button className="console-button secondary" onClick={() => void refreshOrganizations()}>Retry workspace lookup</button>{authenticated && <button className="console-button secondary" onClick={logout}>Sign out</button>}</div></div>}
         {workspaceNotice && <div className="console-global-alert success" role="status">{workspaceNotice}</div>}
         {authError && <div className="console-global-alert error" role="alert">{authError}</div>}
-        {featureLocked && <div className="console-feature-gate" role="status"><div><strong>Explore this feature in preview mode</strong><span>{requiredFeature?.replace(/_/g, " ")} is included with an eligible paid subscription. You can browse this page, but actions are locked until access is active.</span></div><Link className="console-button primary" href="/pricing">View plans</Link></div>}
+        {featurePreview && <div className="console-feature-gate" role="status" data-testid="feature-preview-notice">
+          <div>
+            <strong>Interactive preview — {requiredFeature?.replace(/_/g, " ")}</strong>
+            <span>You can edit fields, use dropdowns, choose options and test local form validation. Saving protected records, connecting paid integrations, starting builds, provisioning or deploying still requires the relevant active entitlement. The API checks access when an action is submitted; this page does not silently disable its controls.</span>
+          </div>
+          <Link className="console-button primary" href="/pricing">View plans</Link>
+        </div>}
         {entitlementLoading && activeOrgId && <div className="console-preview-note">Checking workspace feature access…</div>}
-        <div className={featureLocked ? "console-feature-preview-locked" : "console-page-content"} inert={featureLocked || undefined} aria-label={featureLocked ? "Feature preview; paid access required" : undefined}>{children}</div>
+        <div className="console-page-content" data-feature-preview={featurePreview ? requiredFeature ?? "" : undefined}>{children}</div>
         <footer className="console-footer"><span>BYOC Platform · Customer-owned cloud</span><span>Approval before execution · Public catalogue available to everyone</span></footer>
       </div>
     </ConsoleContext.Provider>

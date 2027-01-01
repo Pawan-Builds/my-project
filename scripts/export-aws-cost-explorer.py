@@ -7,15 +7,24 @@ write or print AWS credentials. Output contains cost data only, not Terraform st
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from finops_cloud_common_v038 import (  # noqa: E402
+    private_file_permission_description,
+    validate_date_range,
+    write_private_json,
+)
 
 
 def money(value: str | Decimal) -> Decimal:
@@ -40,6 +49,9 @@ def build_observations(results: list[dict], *, account_id: str, source_name: str
             keys = group.get("Keys", [])
             metric = group.get("Metrics", {}).get("UnblendedCost", {})
             amount = money(metric.get("Amount", "0"))
+            group_currency = str(metric.get("Unit", currency)).upper()
+            if group_currency != currency:
+                raise ValueError("AWS Cost Explorer returned mixed currencies in one daily account observation")
             service = keys[0] if keys else "Unallocated"
             items.append({
                 "service_code": safe_service_code(service),
@@ -48,6 +60,10 @@ def build_observations(results: list[dict], *, account_id: str, source_name: str
                 "usage_unit": None,
                 "tags": {},
             })
+        if len({item["service_code"] for item in items}) != len(items):
+            raise ValueError("AWS service names collide after normalization; review the source export before importing")
+        if len(items) > 500:
+            raise ValueError("AWS daily Cost Explorer response exceeds the 500-line FinOps import limit")
         grouped_total = sum((Decimal(item["amount"]) for item in items), Decimal("0"))
         residual = money(total - grouped_total)
         if not items:
@@ -96,12 +112,10 @@ def main() -> int:
     parser.add_argument("--output", default="byoc-aws-daily-spend.json", help="Output JSON file path")
     args = parser.parse_args()
 
-    if args.days < 1 or args.days > 400:
-        parser.error("--days must be between 1 and 400")
-    end_day = date.fromisoformat(args.end) if args.end else date.today()
-    start_day = date.fromisoformat(args.start) if args.start else end_day - timedelta(days=args.days)
-    if start_day >= end_day or (end_day - start_day).days > 400:
-        parser.error("Date range must be ordered and no longer than 400 days")
+    try:
+        start_day, end_day = validate_date_range(args.start, args.end, args.days)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     try:
         session = boto3.Session(profile_name=args.profile)
@@ -120,11 +134,14 @@ def main() -> int:
         print(f"Export failed: {exc}", file=sys.stderr)
         return 2
 
-    path = Path(args.output).expanduser().resolve()
-    path.write_text(json.dumps(observations, indent=2) + "\n", encoding="utf-8")
+    try:
+        path = write_private_json(args.output, observations)
+    except OSError as exc:
+        print(f"Could not write the private FinOps export: {exc}", file=sys.stderr)
+        return 2
     print(f"Exported {len(observations)} daily observations for AWS account {account_id}.")
     print(f"Date range: {start_day.isoformat()} through {(end_day - timedelta(days=1)).isoformat()} (inclusive)")
-    print(f"Output: {path}")
+    print(f"Output: {path} ({private_file_permission_description()})")
     print("Review the report currency and date coverage before importing it in the BYOC FinOps console.")
     return 0
 

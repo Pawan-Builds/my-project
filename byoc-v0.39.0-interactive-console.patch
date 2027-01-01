@@ -1,0 +1,653 @@
+diff --git a/BUILD_STATUS-v0.39.0.md b/BUILD_STATUS-v0.39.0.md
+new file mode 100644
+index 0000000..7a8d202
+--- /dev/null
++++ b/BUILD_STATUS-v0.39.0.md
+@@ -0,0 +1,39 @@
++# BYOC v0.39.0 build status — interactive console and diagnostics
++
++## Problem corrected
++
++The console shell previously wrapped every route requiring a paid feature in an HTML `inert` container whenever the active workspace did not have the relevant paid entitlement. The CSS also disabled form submit buttons in that locked container. This unintentionally disabled text entry, selects, checkboxes, page navigation controls inside the content area and all forms at once. It made feature pages appear as static read-only mockups even though the pages already contained API-backed handlers.
++
++## Scope delivered
++
++- Removed the page-wide `inert` lock and blanket CSS pointer-event blocking from paid-feature preview pages.
++- Kept the paid-feature notice visible, now explicitly describing that fields, dropdowns, option selection and local form validation remain interactive.
++- Preserved API-side entitlement checks for Architecture Advisor, FinOps, GitHub, pipelines, deployment, provisioning, infrastructure, governance, compliance and audit functions. The dashboard does not grant entitlements or fake successful actions.
++- Kept form inputs editable when a workspace is not yet selected on the Overview project form; submitting without a workspace now reaches the existing validation message instead of being silently disabled.
++- Enabled Architecture Studio preview buttons to return their existing workspace/authentication validation errors when no workspace is selected.
++- Enabled the GitHub connect button to return an explicit workspace-selection error instead of silently doing nothing.
++- Added stable `data-testid` attributes to important navigation and workspace controls.
++- Added `/console/diagnostics`, linked under Manage. It runs a local control test (text input, cloud dropdown, region, notes textarea, checkbox and submit) and checks the `/ready` endpoints for all nine API services using bounded five-second requests.
++- Added a dashboard interactivity source-contract validator and made it part of the dashboard lint command.
++
++## Validation performed in this authoring environment
++
++| Check | Result |
++|---|---|
++| `node web/dashboard/scripts/check-console-interactivity.mjs` | Passed |
++| Dashboard route validation | Passed: 23 internal destinations, 43 source files |
++| Dashboard product-surface validation | Passed |
++| `package.json` JSON parse | Passed |
++| `git diff --check` | Passed |
++| TypeScript TSX syntax transpilation for changed dashboard files | Passed (syntax-only; dependencies unavailable for full semantic typecheck) |
++
++## Checks not performed here
++
++- `npm ci` did not complete before the authoring runner timeout, so `npm run lint` and `npm run build` could not be completed in this environment.
++- No live browser session against the user's Keycloak, Docker Compose services or production host was available.
++- The nine-service readiness button is implemented but was not run against live service endpoints here.
++- No paid customer workflow was executed; server-side entitlement checks remain authoritative.
++
++## Release interpretation
++
++This release fixes the root UI interaction lock in source and adds a diagnostics surface. It does not establish that external integrations are configured, that every customer action is available on a Free plan, or that all live API/browser workflows are accepted. A protected action may correctly return HTTP 402/403 until the workspace has an active entitlement and the user's role permits the operation.
+diff --git a/BUILD_STATUS.md b/BUILD_STATUS.md
+index 7ad7557..7d9ebe6 100755
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -227,3 +227,7 @@ Implemented authenticated low-cardinality Prometheus metrics, structured request
+ Implemented full-history secret scanning, Trivy filesystem and image scanning, Python and dashboard dependency audits, CycloneDX SBOM generation for immutable local image IDs, full commit-SHA pins across all 12 GitHub workflow files, complete Dependabot coverage for service dependencies and Terraform roots, and a signed independent penetration-test evidence verifier. See `BUILD_STATUS-v0.37.0.md` and `PRODUCTION_READINESS-v0.37.0.md`.
+ 
+ Authoring validation against the v0.35 baseline: 16 platform-common tests, 146 script tests, and 376 service tests passed; one PostgreSQL-only integration test was skipped because the dedicated test database was not configured. Ruff, Python compileall, observability configuration validation, security workflow validation, shell syntax, YAML parsing and `git diff --check` passed. Docker Compose CLI/image builds, Terraform CLI validation, hosted GitHub security scans, dashboard build, live Prometheus/Alertmanager delivery, production cluster scrapes and independent penetration testing were not run in this authoring environment. This is an implementation patch, not production certification.
++
++## v0.39.0 — Interactive console and diagnostics
++
++The console preview now leaves page content interactive and relies on existing server-side entitlement enforcement for paid operations. A new diagnostics page verifies local control behavior and checks all nine `/ready` service endpoints. Source-contract, route and product-surface checks passed. Full dashboard dependency installation/build and live-browser/service acceptance remain to be performed in the user's environment; see `BUILD_STATUS-v0.39.0.md`.
+diff --git a/CHANGELOG-v0.39.0.md b/CHANGELOG-v0.39.0.md
+new file mode 100644
+index 0000000..8b94a29
+--- /dev/null
++++ b/CHANGELOG-v0.39.0.md
+@@ -0,0 +1,7 @@
++# v0.39.0 — Interactive console and diagnostics
++
++- Fixed the global paid-feature preview behavior that made entire console pages inert.
++- Preserved server-side entitlement enforcement; preview users can edit and validate forms but cannot bypass paid API controls.
++- Improved feedback when Architecture Studio, project creation or GitHub integration is attempted without a selected workspace.
++- Added console Diagnostics & testing with a local form-control test and readiness checks for all nine platform APIs.
++- Added stable UI test identifiers and a static console-interactivity validation to dashboard lint.
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bcb42c7..138a602 100755
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -192,3 +192,10 @@ See the previous release notes and per-version installation instructions in the
+ - Pinned every external GitHub Action in all 12 workflow files to full commit SHAs and expanded Dependabot coverage to all service Dockerfiles, Python dependencies, dashboard npm dependencies and Terraform roots.
+ - Added a strict Ed25519 signed-evidence verifier for an independent penetration test, original report PDF digest, complete security scope, freshness/expiry, retest attestation and zero open Critical/High findings.
+ - Added explicit documentation for required GitHub rulesets, private vulnerability reporting, security review and the production promotion gate.
++
++## v0.39.0 — Interactive console and diagnostics
++
++- Removed the whole-page inert preview lock that prevented console inputs, dropdowns and buttons from working on unpaid workspaces.
++- Kept API-side entitlement and role checks in force.
++- Added a dashboard control self-test and real readiness checks for all nine API services at `/console/diagnostics`.
++- Added automated source-contract checks for interactivity and improved missing-workspace feedback.
+diff --git a/Makefile b/Makefile
+index c54367c..53584c0 100755
+--- a/Makefile
++++ b/Makefile
+@@ -569,3 +569,13 @@ import-finops-v038:
+ test-release-v038: test-release-v037 test-finops-connectors-v038
+ 	python -m py_compile scripts/finops_cloud_common_v038.py scripts/export-azure-cost-management-v038.py scripts/export-gcp-billing-bigquery-v038.py scripts/import-finops-spend-v038.py
+ 	python -m compileall -q services packages scripts
++
++# v0.39.0: restore usable interactive console previews without weakening API-side
++# entitlement checks; add service readiness and dashboard-control diagnostics.
++.PHONY: test-console-ui-v039 test-release-v039
++
++test-console-ui-v039:
++	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity
++
++test-release-v039: test-release-v038 test-console-ui-v039 dashboard-check
++	python -m compileall -q services packages scripts
+diff --git a/PATCH-FILES-v0.39.0.txt b/PATCH-FILES-v0.39.0.txt
+new file mode 100644
+index 0000000..da6221f
+--- /dev/null
++++ b/PATCH-FILES-v0.39.0.txt
+@@ -0,0 +1,21 @@
++BYOC v0.39.0 — Interactive console and diagnostics
++
++Implementation overlay files:
++- BUILD_STATUS-v0.39.0.md
++- CHANGELOG-v0.39.0.md
++- PATCH-INSTRUCTIONS-v0.39.0.md
++- PRODUCTION_READINESS-v0.39.0.md
++- BUILD_STATUS.md
++- CHANGELOG.md
++- Makefile
++- web/dashboard/app/console/architectures/page.tsx
++- web/dashboard/app/console/console.css
++- web/dashboard/app/console/diagnostics/page.tsx
++- web/dashboard/app/console/integrations/page.tsx
++- web/dashboard/app/console/overview/page.tsx
++- web/dashboard/components/console-shell.tsx
++- web/dashboard/lib/console-navigation.ts
++- web/dashboard/package.json
++- web/dashboard/scripts/check-console-interactivity.mjs
++
++The standalone Git patch is generated separately as byoc-v0.39.0-interactive-console.patch.
+diff --git a/PATCH-INSTRUCTIONS-v0.39.0.md b/PATCH-INSTRUCTIONS-v0.39.0.md
+new file mode 100644
+index 0000000..ebbcad6
+--- /dev/null
++++ b/PATCH-INSTRUCTIONS-v0.39.0.md
+@@ -0,0 +1,52 @@
++# Apply BYOC v0.39.0 — interactive console and diagnostics
++
++## Baseline
++
++Apply on top of the v0.38.0 source tree after v0.36.0, v0.37.0 and v0.38.0 have been applied. Start from a clean Git working tree and keep `.env`, cloud credentials, access tokens and generated exports out of Git.
++
++## Apply
++
++Copy `byoc-v0.39.0-interactive-console.patch` into the repository root, then run:
++
++```bash
++git status --short
++git apply --check byoc-v0.39.0-interactive-console.patch
++git apply byoc-v0.39.0-interactive-console.patch
++```
++
++Alternatively, extract `byoc-v0.39.0-interactive-console.zip` from the repository root. Use the patch OR the ZIP, not both.
++
++## Install and verify dashboard dependencies
++
++```bash
++cd web/dashboard
++npm ci
++npm run lint
++npm run build
++cd ../..
++```
++
++The lint command now includes route, product-surface and console-interactivity checks.
++
++## Run tests
++
++```bash
++make test-console-ui-v039
++make test-release-v038
++make test-release-v039
++```
++
++The final release target includes the prior release gates. Do not skip them or substitute a source-only pass for a successful dashboard build.
++
++## Test the website
++
++1. Start the full platform using the repository's normal Compose instructions.
++2. Open `http://localhost:3000/console/diagnostics` (or the configured public dashboard origin).
++3. Run **Run control test**. Change the name, provider dropdown, region, notes and confirmation checkbox, then submit. It must report that all controls responded.
++4. Run **Test all 9 services**. Each row reports readiness, HTTP status/message and latency. A browser CORS failure must be checked against the service from the host before concluding the container is unhealthy.
++5. Visit the functional routes through the Build, Operate and Manage dropdown menus. Form fields should accept typing and select changes in preview mode.
++6. Protected operations must still be rejected by the backend when entitlements or organization roles are missing. A clear 402/403 response is an expected authorization result, not a broken button.
++
++## Expected free-plan behavior
++
++Fields, dropdowns, local option selection and local form validation remain usable. Safe API requests may still require a selected workspace. Creating cloud resources, enabling paid integrations, running builds, deployment and provisioning operations remain subject to verified entitlements and backend role enforcement. No successful operation is simulated by the UI.
+diff --git a/PRODUCTION_READINESS-v0.39.0.md b/PRODUCTION_READINESS-v0.39.0.md
+new file mode 100644
+index 0000000..6653b22
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.39.0.md
+@@ -0,0 +1,24 @@
++# v0.39.0 production-readiness boundaries
++
++## Implemented
++
++- Interactive preview is no longer disabled by the browser's `inert` attribute or broad pointer-event CSS.
++- Protected actions remain subject to the existing backend authentication, organization membership, role and entitlement controls.
++- Diagnostics issues GET requests only to the configured `/ready` endpoints. The local control test does not send or save any data.
++
++## Required before promotion
++
++1. Run `npm ci`, `npm run lint` and `npm run build` in `web/dashboard` using the committed lockfile.
++2. Start the full Compose stack and open `/console/diagnostics` from the configured dashboard origin.
++3. Run the local control test. Confirm that typing, selecting AWS/Azure/GCP, changing region, editing notes, ticking the checkbox and submitting all work.
++4. Run the nine service readiness checks. Investigate any unavailable service and confirm its readiness endpoint independently from the host/container network.
++5. Sign in, create/select a workspace and test project create, workspace edit, architecture form validation, GitHub integration, FinOps, pipelines, deployments, provisioning, governance, compliance and audit workflows.
++6. Verify a Free workspace gets an explicit API 402/403 response for protected actions, and verify the same action only succeeds after a genuine billing event activates the required entitlement and the user's role permits it.
++7. Run `make test-release-v039` in the complete development/build environment.
++
++## Do not infer
++
++- A successful UI-control test does not mean provider credentials or payment integrations are configured.
++- A successful `/ready` response is service readiness, not an end-to-end transaction check.
++- The page being interactive does not unlock paid features.
++- No frontend change may replace the backend authorization and entitlement checks.
+diff --git a/web/dashboard/app/console/architectures/page.tsx b/web/dashboard/app/console/architectures/page.tsx
+index b7d631c..eda0131 100755
+--- a/web/dashboard/app/console/architectures/page.tsx
++++ b/web/dashboard/app/console/architectures/page.tsx
+@@ -228,7 +228,7 @@ export default function ArchitectureStudioPage() {
+             <label>Expected monthly users<input type="number" min="1" max="100000000" value={users} onChange={(event) => setUsers(event.target.value)} required /></label>
+             <label>Monthly budget (optional, USD)<input type="number" min="1" step="0.01" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="Not specified" /></label>
+             <label>Database<select value={database} onChange={(event) => setDatabase(event.target.value)}><option value="postgresql">PostgreSQL</option><option value="mysql">MySQL</option><option value="mongodb">MongoDB</option><option value="none">No database</option></select></label>
+-            <div className="console-studio-actions"><button className="console-button primary" type="submit" disabled={busy !== "" || !activeOrgId}>{busy === "recommend" ? "Comparing options…" : "Recommend architecture options"}</button></div>
++            <div className="console-studio-actions"><button className="console-button primary" type="submit" disabled={busy !== ""}>{busy === "recommend" ? "Comparing options…" : "Recommend architecture options"}</button></div>
+           </form>
+           {recommendation && <div className="console-studio-results">{recommendation.options.map((option) => <article className="console-studio-option" key={option.id}>
+             <span className="console-status neutral">{option.runtime}</span><h3>{option.title}</h3><p>{option.fit}</p><strong>{option.provider_service}</strong>
+@@ -268,8 +268,8 @@ export default function ArchitectureStudioPage() {
+           <label className="wide" style={{ flexDirection: "row", alignItems: "center" }}><input type="checkbox" checked={highAvailability} onChange={(event) => { setHighAvailability(event.target.checked); if (event.target.checked && Number(replicas) < 2 && !["docker", "compose"].includes(runtime)) setReplicas("2"); }} disabled={runtime === "docker" || runtime === "compose"} style={{ width: "auto" }} /> Require high availability (minimum two replicas)</label>
+         </div>
+         <div className="console-studio-actions" style={{ marginTop: 14 }}>
+-          <button className="console-button primary" type="button" onClick={() => void saveDesign()} disabled={busy !== "" || !activeOrgId || description.trim().length < 20}>{busy === "save" ? "Saving…" : activeDesignId ? "Save new version" : "Save design"}</button>
+-          <button className="console-button secondary" type="button" onClick={() => void estimateCost()} disabled={busy !== "" || !activeOrgId}>{busy === "estimate" ? "Estimating…" : "Estimate monthly cost"}</button>
++          <button className="console-button primary" type="button" onClick={() => void saveDesign()} disabled={busy !== "" || description.trim().length < 20}>{busy === "save" ? "Saving…" : activeDesignId ? "Save new version" : "Save design"}</button>
++          <button className="console-button secondary" type="button" onClick={() => void estimateCost()} disabled={busy !== ""}>{busy === "estimate" ? "Estimating…" : "Estimate monthly cost"}</button>
+           <span className="console-studio-note">Pricing snapshot: {pricingStatus?.available ? `${pricingStatus.source_name} · ${pricingStatus.currency} · effective ${pricingStatus.effective_at}` : pricingStatus?.message ?? "Checking pricing availability…"}</span>
+         </div>
+       </section>
+diff --git a/web/dashboard/app/console/console.css b/web/dashboard/app/console/console.css
+index 004e399..c88bf93 100755
+--- a/web/dashboard/app/console/console.css
++++ b/web/dashboard/app/console/console.css
+@@ -371,16 +371,35 @@
+ .console-feature-gate div { display:flex; flex-direction:column; gap:4px; }
+ .console-feature-gate strong { color:#76521b; font-size:12px; }
+ .console-feature-gate span { color:#7f6a49; font-size:10px; line-height:1.5; text-transform:none; }
+-.console-feature-preview-locked form button[type="submit"], .console-feature-preview-locked button[data-premium-action="true"], .console-feature-preview-locked [data-premium-action="true"] { pointer-events:none!important; opacity:.45!important; cursor:not-allowed!important; }
+ .console-preview-note { margin:8px 28px 0; color:var(--console-muted); font-size:10px; }
++.console-page-content { min-width:0; }
++.console-feature-gate { border-color:#d8e2f2; background:#f7faff; }
++.console-feature-gate strong { color:#244779; }
++.console-feature-gate span { color:#536782; }
++.console-page-content input:not([type="checkbox"]),
++.console-page-content select,
++.console-page-content textarea { cursor:text; }
++.console-page-content select { cursor:pointer; }
+ @media(max-width:760px){.console-workspace-onboarding,.console-feature-gate{margin:12px 12px 0;align-items:stretch;flex-direction:column}.console-workspace-create-form{min-width:0;flex-direction:column;align-items:stretch}.console-workspace-create-form .console-button{width:100%}}
+ 
+-/* v0.21: keep premium feature pages readable while preventing free/preview actions.
+-   Server-side entitlement checks remain authoritative; inert is the UI affordance. */
+-.console-feature-preview-locked { position:relative; opacity:.82; }
+-.console-feature-preview-locked[inert] { pointer-events:none; user-select:text; }
+-.console-feature-preview-locked[inert] a,
+-.console-feature-preview-locked[inert] button,
+-.console-feature-preview-locked[inert] input,
+-.console-feature-preview-locked[inert] select,
+-.console-feature-preview-locked[inert] textarea { cursor:not-allowed!important; }
++/* v0.39.0 — accessible interactive preview and platform diagnostics */
++.diagnostics-page { padding-bottom: 30px; }
++.diagnostics-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 16px; }
++.diagnostics-summary article { display:flex; flex-direction:column; gap:7px; min-width:0; }
++.diagnostics-summary article strong { color:var(--console-ink); font-size:15px; overflow-wrap:anywhere; }
++.diagnostics-summary article small { color:var(--console-muted); font-size:10px; line-height:1.5; overflow-wrap:anywhere; }
++.diagnostics-panel { margin-bottom:16px; }
++.diagnostics-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
++.diagnostics-form label { display:flex; flex-direction:column; gap:6px; color:var(--console-ink); font-size:11px; font-weight:750; }
++.diagnostics-form input:not([type=checkbox]),.diagnostics-form select,.diagnostics-form textarea { width:100%; box-sizing:border-box; border:1px solid #d6dfeb; border-radius:8px; background:#fff; padding:10px 11px; color:var(--console-ink); font:inherit; font-size:11px; }
++.diagnostics-form .diagnostics-wide { grid-column:1/-1; }
++.diagnostics-form .diagnostics-check { flex-direction:row; align-items:center; font-weight:600; }
++.diagnostics-form .diagnostics-check input { width:16px; height:16px; }
++.diagnostics-result-summary { border:1px solid #cfe7d7; border-radius:9px; background:#f4fbf6; padding:10px 12px; margin:10px 0; color:#205a36; font-size:11px; font-weight:800; }
++.diagnostics-service-list { display:flex; flex-direction:column; gap:0; margin:10px 0 14px; }
++.diagnostics-service-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:11px 2px; border-bottom:1px solid var(--console-line); }
++.diagnostics-service-row>div:first-child,.diagnostics-service-result { display:flex; flex-direction:column; gap:4px; min-width:0; }
++.diagnostics-service-row strong { color:var(--console-ink); font-size:11px; }
++.diagnostics-service-row small { color:var(--console-muted); font-size:10px; overflow-wrap:anywhere; }
++.diagnostics-service-result { align-items:flex-end; text-align:right; }
++@media(max-width:760px){.diagnostics-summary{grid-template-columns:1fr}.diagnostics-form{grid-template-columns:1fr}.diagnostics-form .diagnostics-wide{grid-column:auto}.diagnostics-service-row{align-items:flex-start;flex-direction:column}.diagnostics-service-result{align-items:flex-start;text-align:left}}
+diff --git a/web/dashboard/app/console/diagnostics/page.tsx b/web/dashboard/app/console/diagnostics/page.tsx
+new file mode 100644
+index 0000000..9c34269
+--- /dev/null
++++ b/web/dashboard/app/console/diagnostics/page.tsx
+@@ -0,0 +1,190 @@
++"use client";
++
++import Link from "next/link";
++import { FormEvent, useMemo, useState } from "react";
++import { useAuth } from "../../../components/auth-provider";
++import { useConsoleWorkspace } from "../../../components/console-shell";
++
++type ServiceCheck = {
++  id: string;
++  name: string;
++  url: string;
++};
++
++type ServiceResult = {
++  id: string;
++  name: string;
++  url: string;
++  status: "ready" | "failed";
++  httpStatus?: number;
++  message: string;
++  latencyMs: number;
++  checkedAt: string;
++};
++
++const SERVICE_CHECKS: ServiceCheck[] = [
++  { id: "catalog", name: "Catalogue", url: process.env.NEXT_PUBLIC_CATALOG_API ?? "http://localhost:8001" },
++  { id: "advisor", name: "Architecture Advisor & FinOps", url: process.env.NEXT_PUBLIC_ADVISOR_API ?? "http://localhost:8002" },
++  { id: "entitlements", name: "Entitlements & billing", url: process.env.NEXT_PUBLIC_ENTITLEMENTS_API ?? "http://localhost:8003" },
++  { id: "organizations", name: "Organizations & workspaces", url: process.env.NEXT_PUBLIC_ORGANIZATIONS_API ?? "http://localhost:8004" },
++  { id: "github", name: "GitHub integration", url: process.env.NEXT_PUBLIC_GITHUB_API ?? "http://localhost:8005" },
++  { id: "pipelines", name: "Build pipelines", url: process.env.NEXT_PUBLIC_PIPELINES_API ?? "http://localhost:8006" },
++  { id: "deployments", name: "Application deployments", url: process.env.NEXT_PUBLIC_DEPLOYMENTS_API ?? "http://localhost:8007" },
++  { id: "infrastructure", name: "Infrastructure discovery", url: process.env.NEXT_PUBLIC_INFRASTRUCTURE_API ?? "http://localhost:8008" },
++  { id: "provisioning", name: "Infrastructure provisioning", url: process.env.NEXT_PUBLIC_PROVISIONING_API ?? "http://localhost:8009" },
++];
++
++async function checkService(service: ServiceCheck): Promise<ServiceResult> {
++  const started = performance.now();
++  const controller = new AbortController();
++  const timeout = window.setTimeout(() => controller.abort(), 5000);
++  try {
++    const response = await fetch(`${service.url.replace(/\/$/, "")}/ready`, {
++      method: "GET",
++      cache: "no-store",
++      signal: controller.signal,
++      headers: { Accept: "application/json" },
++    });
++    const body: unknown = await response.json().catch(() => ({}));
++    const detail = body && typeof body === "object" && "status" in body
++      ? String((body as { status?: unknown }).status ?? "response received")
++      : "Readiness endpoint responded";
++    return {
++      ...service,
++      status: response.ok ? "ready" : "failed",
++      httpStatus: response.status,
++      message: response.ok ? detail : `HTTP ${response.status}`,
++      latencyMs: Math.round(performance.now() - started),
++      checkedAt: new Date().toISOString(),
++    };
++  } catch (error) {
++    const message = error instanceof Error && error.name === "AbortError"
++      ? "Timed out after 5 seconds"
++      : "Could not reach the readiness endpoint (check service, URL and browser CORS settings)";
++    return {
++      ...service,
++      status: "failed",
++      message,
++      latencyMs: Math.round(performance.now() - started),
++      checkedAt: new Date().toISOString(),
++    };
++  } finally {
++    window.clearTimeout(timeout);
++  }
++}
++
++export default function DiagnosticsPage() {
++  const { authenticated, username, email } = useAuth();
++  const { activeOrganization, activeOrgId, entitlement } = useConsoleWorkspace();
++  const [results, setResults] = useState<ServiceResult[]>([]);
++  const [testing, setTesting] = useState(false);
++  const [serviceError, setServiceError] = useState("");
++  const [workspaceLabel, setWorkspaceLabel] = useState("Demo workspace");
++  const [provider, setProvider] = useState("aws");
++  const [region, setRegion] = useState("ap-south-1");
++  const [notes, setNotes] = useState("Checking that dashboard text fields and dropdowns accept changes.");
++  const [approved, setApproved] = useState(false);
++  const [controlResult, setControlResult] = useState("");
++
++  const readyCount = useMemo(() => results.filter((item) => item.status === "ready").length, [results]);
++
++  async function runServiceChecks() {
++    setTesting(true);
++    setServiceError("");
++    try {
++      const next = await Promise.all(SERVICE_CHECKS.map(checkService));
++      setResults(next);
++    } catch (error) {
++      setServiceError(error instanceof Error ? error.message : "Could not run service checks.");
++    } finally {
++      setTesting(false);
++    }
++  }
++
++  function runControlCheck(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const errors: string[] = [];
++    if (workspaceLabel.trim().length < 2) errors.push("Enter at least two characters in the text field.");
++    if (!(provider === "aws" || provider === "azure" || provider === "gcp")) errors.push("Choose a supported cloud provider.");
++    if (region.trim().length < 2) errors.push("Enter a region.");
++    if (!approved) errors.push("Select the checkbox to confirm the local interaction test.");
++    if (errors.length) {
++      setControlResult(`Controls responded, but validation found: ${errors.join(" ")}`);
++      return;
++    }
++    setControlResult(`Passed: text input, provider dropdown, region input, notes textarea and checkbox all returned their current values. Selected provider: ${provider.toUpperCase()}. No data was sent or saved.`);
++  }
++
++  return (
++    <main className="console-page diagnostics-page">
++      <div className="console-page-heading">
++        <div>
++          <div className="console-kicker">PLATFORM HEALTH · INTERACTION CHECK</div>
++          <h1>Diagnostics & testing</h1>
++          <p>Test that the dashboard controls accept input and check the readiness endpoints of the platform APIs.</p>
++        </div>
++        <span className="console-status neutral">No infrastructure changes</span>
++      </div>
++
++      <section className="console-content-grid diagnostics-summary">
++        <article className="console-panel">
++          <span className="console-metric-label">Signed-in account</span>
++          <strong>{authenticated ? (username ?? email ?? "Authenticated") : "Not signed in"}</strong>
++          <small>{authenticated ? "OIDC session detected by the dashboard." : "Sign in to test authenticated workspace workflows."}</small>
++        </article>
++        <article className="console-panel">
++          <span className="console-metric-label">Active workspace</span>
++          <strong>{activeOrganization?.name ?? "No workspace selected"}</strong>
++          <small>{activeOrgId ? `${activeOrgId} · ${activeOrganization?.role ?? "membership"}` : "Create or select a workspace in the header."}</small>
++        </article>
++        <article className="console-panel">
++          <span className="console-metric-label">Entitlement</span>
++          <strong>{entitlement?.is_active ? entitlement.plan : "Free / inactive"}</strong>
++          <small>Paid actions remain protected by server-side entitlement checks.</small>
++        </article>
++      </section>
++
++      <section className="console-panel diagnostics-panel">
++        <div className="console-panel-heading">
++          <div><h2>Dashboard interaction test</h2><p>This local test verifies text entry, dropdown selection, checkbox state and form submission. It does not call a backend or save the sample data.</p></div>
++          <span className="console-status success">Local-only test</span>
++        </div>
++        <form className="console-form diagnostics-form" onSubmit={runControlCheck}>
++          <label>Test name<input data-testid="diagnostic-name" value={workspaceLabel} onChange={(event) => setWorkspaceLabel(event.target.value)} minLength={2} maxLength={120} required /></label>
++          <label>Cloud provider<select data-testid="diagnostic-provider" value={provider} onChange={(event) => setProvider(event.target.value)}><option value="aws">AWS</option><option value="azure">Microsoft Azure</option><option value="gcp">Google Cloud</option></select></label>
++          <label>Region<input data-testid="diagnostic-region" value={region} onChange={(event) => setRegion(event.target.value)} minLength={2} maxLength={64} required /></label>
++          <label className="diagnostics-wide">Notes<textarea data-testid="diagnostic-notes" value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} maxLength={1000}/></label>
++          <label className="diagnostics-check diagnostics-wide"><input data-testid="diagnostic-confirm" type="checkbox" checked={approved} onChange={(event) => setApproved(event.target.checked)} /> Confirm this is a local UI test</label>
++          <div className="diagnostics-wide"><button className="console-button primary" type="submit" data-testid="run-control-check">Run control test</button></div>
++        </form>
++        {controlResult && <div className={`console-alert ${controlResult.startsWith("Passed:") ? "success" : "error"}`} role="status">{controlResult}</div>}
++      </section>
++
++      <section className="console-panel diagnostics-panel">
++        <div className="console-panel-heading">
++          <div><h2>Backend service readiness</h2><p>Runs a GET request against each service&apos;s public <code>/ready</code> endpoint. This checks reachability and readiness, not authenticated business operations.</p></div>
++          <button className="console-button primary" type="button" onClick={() => void runServiceChecks()} disabled={testing} data-testid="run-service-checks">{testing ? "Testing services…" : "Test all 9 services"}</button>
++        </div>
++        {serviceError && <div className="console-alert error" role="alert">{serviceError}</div>}
++        {results.length > 0 && <div className="diagnostics-result-summary" role="status">{readyCount} of {SERVICE_CHECKS.length} services returned a successful readiness response.</div>}
++        <div className="diagnostics-service-list">
++          {SERVICE_CHECKS.map((service) => {
++            const result = results.find((item) => item.id === service.id);
++            return <div className="diagnostics-service-row" key={service.id}>
++              <div><strong>{service.name}</strong><small>{service.url}/ready</small></div>
++              <div className="diagnostics-service-result">
++                {result ? <><span className={`console-status ${result.status === "ready" ? "success" : "error"}`}>{result.status === "ready" ? "Ready" : "Unreachable"}</span><small>{result.message}{result.httpStatus ? ` · HTTP ${result.httpStatus}` : ""} · {result.latencyMs} ms</small></> : <span className="console-status neutral">Not tested</span>}
++              </div>
++            </div>;
++          })}
++        </div>
++        <small className="console-help">Browser CORS policy applies. A failed browser request does not prove the container is down; confirm the service&apos;s readiness URL from the host or Compose network if needed.</small>
++      </section>
++
++      <section className="console-note">
++        <strong>What these tests do not do:</strong> They do not deploy applications, create cloud resources, run pipelines, change billing or validate payment webhooks. Use the relevant product workflow with an active workspace and provider credentials for those acceptance tests.
++      </section>
++      <div className="console-inline-actions"><Link className="console-button secondary" href="/console/overview">Back to overview</Link><Link className="console-button secondary" href="/console/infrastructure">Open infrastructure</Link><Link className="console-button secondary" href="/console/pipelines">Open pipelines</Link></div>
++    </main>
++  );
++}
+diff --git a/web/dashboard/app/console/integrations/page.tsx b/web/dashboard/app/console/integrations/page.tsx
+index fa38efe..ab43c4d 100755
+--- a/web/dashboard/app/console/integrations/page.tsx
++++ b/web/dashboard/app/console/integrations/page.tsx
+@@ -125,7 +125,10 @@ export default function IntegrationsPage() {
+   }, [loadConnections]);
+ 
+   async function connectGitHub() {
+-    if (!activeOrgId) return;
++    if (!activeOrgId) {
++      setError("Create or select a workspace before connecting GitHub.");
++      return;
++    }
+     setBusy("connect");
+     setError("");
+     setNotice("");
+@@ -205,7 +208,7 @@ export default function IntegrationsPage() {
+           </span>
+         </div>
+         <div className="console-github-actions">
+-          <button className="console-button primary" onClick={connectGitHub} disabled={busy === "connect" || !activeOrgId}>
++          <button className="console-button primary" onClick={connectGitHub} disabled={busy === "connect"}>
+             {busy === "connect" ? "Opening GitHub…" : installations.length ? "Add GitHub installation" : "Connect GitHub"}
+           </button>
+           <button className="console-button secondary" onClick={() => void loadConnections()} disabled={loading}>Refresh connections</button>
+diff --git a/web/dashboard/app/console/overview/page.tsx b/web/dashboard/app/console/overview/page.tsx
+index d52267c..b5a2aef 100755
+--- a/web/dashboard/app/console/overview/page.tsx
++++ b/web/dashboard/app/console/overview/page.tsx
+@@ -96,8 +96,8 @@ export default function OverviewPage() {
+           <div className="console-panel-heading"><div><h2>Projects</h2><p>Projects belong to this workspace.</p></div><span className="console-count-pill">{projects.length}</span></div>
+           <form className="console-inline-form" onSubmit={createProject}>
+             <label className="sr-only" htmlFor="new-project-name">New project name</label>
+-            <input id="new-project-name" value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="New project name" minLength={2} maxLength={120} required disabled={!activeOrgId} />
+-            <button className="console-button primary" type="submit" disabled={!activeOrgId || creatingProject}>{creatingProject ? "Creating…" : "Create project"}</button>
++            <input data-testid="new-project-name" id="new-project-name" value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="New project name" minLength={2} maxLength={120} required />
++            <button data-testid="create-project" className="console-button primary" type="submit" disabled={creatingProject}>{creatingProject ? "Creating…" : "Create project"}</button>
+           </form>
+           {projectMessage && <div className="console-alert success" role="status">{projectMessage}</div>}
+           {projectError && <div className="console-alert error" role="alert">{projectError}</div>}
+diff --git a/web/dashboard/components/console-shell.tsx b/web/dashboard/components/console-shell.tsx
+index d079457..90fd822 100755
+--- a/web/dashboard/components/console-shell.tsx
++++ b/web/dashboard/components/console-shell.tsx
+@@ -174,7 +174,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
+     entitlement, entitlementLoading, hasFeature, isPublicPreview,
+   }), [organizations, activeOrganization, activeOrgId, setActiveOrgId, refreshOrganizations, entitlement, entitlementLoading, hasFeature, isPublicPreview]);
+   const requiredFeature = featureForPath(pathname);
+-  const featureLocked = Boolean(requiredFeature && !hasFeature(requiredFeature));
++  const featurePreview = Boolean(requiredFeature && !hasFeature(requiredFeature));
+ 
+   if (!ready) return <main className="console-auth-state"><div className="console-state-card"><div className="console-spinner"/><h1>Checking your session</h1><p>Connecting to your workspace identity provider…</p></div></main>;
+ 
+@@ -189,7 +189,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
+               const expanded = openNavGroup === group.id;
+               return <div className={`console-nav-group${active ? " active" : ""}${expanded ? " expanded" : ""}`} key={group.id}>
+                 <Link href={group.href} className="console-nav-trigger" aria-label={`${group.label} overview`} aria-current={pathname === group.href ? "page" : undefined}><span className="console-nav-icon" aria-hidden="true">{group.icon}</span>{group.label}</Link>
+-                <button type="button" className="console-nav-disclosure" aria-label={`${expanded ? "Close" : "Open"} ${group.label} menu`} aria-expanded={expanded} aria-controls={`console-nav-menu-${group.id}`} onClick={() => setOpenNavGroup((current) => current === group.id ? null : group.id)}><span className="console-nav-chevron" aria-hidden="true">⌄</span></button>
++                <button type="button" className="console-nav-disclosure" data-testid={`nav-disclosure-${group.id}`} aria-label={`${expanded ? "Close" : "Open"} ${group.label} menu`} aria-expanded={expanded} aria-controls={`console-nav-menu-${group.id}`} onClick={() => setOpenNavGroup((current) => current === group.id ? null : group.id)}><span className="console-nav-chevron" aria-hidden="true">⌄</span></button>
+                 <div className="console-nav-menu" id={`console-nav-menu-${group.id}`} hidden={!expanded}>
+                   {group.items.map((item) => { const itemActive = item.href.startsWith("/console/") && isConsolePathActive(pathname, item.href); return <Link key={item.href} href={item.href} className={`console-nav-menu-link${itemActive ? " active" : ""}`} aria-current={itemActive ? "page" : undefined} onClick={() => setOpenNavGroup(null)}>{item.label}<span aria-hidden="true">↗</span></Link>; })}
+                   <Link href={group.href} className="console-nav-menu-overview" onClick={() => setOpenNavGroup(null)}>View {group.label} overview →</Link>
+@@ -205,17 +205,23 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
+ 
+         <div className="console-workspace-row">
+           <div><span className="console-overline">{authenticated ? "WORKSPACE" : "PUBLIC PREVIEW"}</span><strong>{activeOrganization?.name ?? (loadingOrganizations ? "Loading workspaces…" : authenticated ? "No workspace selected" : "Explore BYOC Platform")}</strong></div>
+-          {organizations.length > 0 && <label className="console-workspace-select"><span className="sr-only">Active workspace</span><select value={activeOrgId} onChange={(event) => setActiveOrgId(event.target.value)} aria-label="Active workspace">{organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
++          {organizations.length > 0 && <label className="console-workspace-select"><span className="sr-only">Active workspace</span><select data-testid="active-workspace-select" value={activeOrgId} onChange={(event) => setActiveOrgId(event.target.value)} aria-label="Active workspace">{organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+           {activeOrganization && <div className="console-workspace-meta"><span className="console-plan-pill">{entitlement?.plan ?? activeOrganization.plan_name}</span><span className="console-trial-pill">{entitlement?.status?.toUpperCase() ?? activeOrganization.trial_status.toUpperCase()}</span></div>}
+         </div>
+ 
+-        {authenticated && !loadingOrganizations && !activeOrganization && !organizationError && <section className="console-workspace-onboarding" aria-label="Create a free workspace"><div><span className="console-kicker">FREE WORKSPACE</span><h2>Create a workspace to save your projects</h2><p>You can browse the complete website without a workspace. A free workspace saves your organization context; paid execution features remain locked until payment is verified.</p></div><form className="console-workspace-create-form" onSubmit={createOrganization}><label className="sr-only" htmlFor="console-workspace-name">Organization name</label><input id="console-workspace-name" value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} minLength={2} maxLength={120} placeholder="Organization name" required/><button className="console-button primary" type="submit" disabled={creatingOrganization}>{creatingOrganization ? "Creating…" : "Create free workspace"}</button></form></section>}
++        {authenticated && !loadingOrganizations && !activeOrganization && !organizationError && <section className="console-workspace-onboarding" aria-label="Create a free workspace"><div><span className="console-kicker">FREE WORKSPACE</span><h2>Create a workspace to save your projects</h2><p>You can browse the complete website without a workspace. A free workspace saves your organization context; paid execution features remain locked until payment is verified.</p></div><form className="console-workspace-create-form" onSubmit={createOrganization}><label className="sr-only" htmlFor="console-workspace-name">Organization name</label><input data-testid="workspace-create-name" id="console-workspace-name" value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} minLength={2} maxLength={120} placeholder="Organization name" required/><button data-testid="create-workspace" className="console-button primary" type="submit" disabled={creatingOrganization}>{creatingOrganization ? "Creating…" : "Create free workspace"}</button></form></section>}
+         {organizationError && <div className="console-global-alert error console-workspace-error" role="alert"><span>{organizationError}</span><div className="console-global-alert-actions"><button className="console-button secondary" onClick={() => void refreshOrganizations()}>Retry workspace lookup</button>{authenticated && <button className="console-button secondary" onClick={logout}>Sign out</button>}</div></div>}
+         {workspaceNotice && <div className="console-global-alert success" role="status">{workspaceNotice}</div>}
+         {authError && <div className="console-global-alert error" role="alert">{authError}</div>}
+-        {featureLocked && <div className="console-feature-gate" role="status"><div><strong>Explore this feature in preview mode</strong><span>{requiredFeature?.replace(/_/g, " ")} is included with an eligible paid subscription. You can browse this page, but actions are locked until access is active.</span></div><Link className="console-button primary" href="/pricing">View plans</Link></div>}
++        {featurePreview && <div className="console-feature-gate" role="status" data-testid="feature-preview-notice">
++          <div>
++            <strong>Interactive preview — {requiredFeature?.replace(/_/g, " ")}</strong>
++            <span>You can edit fields, use dropdowns, choose options and test local form validation. Saving protected records, connecting paid integrations, starting builds, provisioning or deploying still requires the relevant active entitlement. The API checks access when an action is submitted; this page does not silently disable its controls.</span>
++          </div>
++          <Link className="console-button primary" href="/pricing">View plans</Link>
++        </div>}
+         {entitlementLoading && activeOrgId && <div className="console-preview-note">Checking workspace feature access…</div>}
+-        <div className={featureLocked ? "console-feature-preview-locked" : "console-page-content"} inert={featureLocked || undefined} aria-label={featureLocked ? "Feature preview; paid access required" : undefined}>{children}</div>
++        <div className="console-page-content" data-feature-preview={featurePreview ? requiredFeature ?? "" : undefined}>{children}</div>
+         <footer className="console-footer"><span>BYOC Platform · Customer-owned cloud</span><span>Approval before execution · Public catalogue available to everyone</span></footer>
+       </div>
+     </ConsoleContext.Provider>
+diff --git a/web/dashboard/lib/console-navigation.ts b/web/dashboard/lib/console-navigation.ts
+index 2d42fb2..742204f 100755
+--- a/web/dashboard/lib/console-navigation.ts
++++ b/web/dashboard/lib/console-navigation.ts
+@@ -72,6 +72,7 @@ export const consoleNavigationGroups: ConsoleNavigationGroup[] = [
+       { href: "/console/audit-logs", label: "Audit logs", description: "Search audit history and export verifiable evidence." },
+       { href: "/console/billing", label: "Usage & billing", description: "Review usage meters, plan entitlements and advisory quotas." },
+       { href: "/console/settings", label: "Settings", description: "Manage account and workspace configuration." },
++      { href: "/console/diagnostics", label: "Diagnostics & testing", description: "Test dashboard inputs and check readiness of all nine platform APIs." },
+     ],
+   },
+ ];
+diff --git a/web/dashboard/package.json b/web/dashboard/package.json
+index db723f3..97fc21b 100755
+--- a/web/dashboard/package.json
++++ b/web/dashboard/package.json
+@@ -6,9 +6,10 @@
+     "dev": "next dev --hostname 0.0.0.0",
+     "build": "next build",
+     "start": "next start --hostname 0.0.0.0",
+-    "lint": "tsc --noEmit && npm run check:routes && npm run check:product",
++    "lint": "tsc --noEmit && npm run check:routes && npm run check:product && npm run check:interactivity",
+     "check:routes": "node scripts/check-routes.mjs",
+-    "check:product": "node scripts/check-product-surface.mjs"
++    "check:product": "node scripts/check-product-surface.mjs",
++    "check:interactivity": "node scripts/check-console-interactivity.mjs"
+   },
+   "dependencies": {
+     "next": "16.5.0",
+diff --git a/web/dashboard/scripts/check-console-interactivity.mjs b/web/dashboard/scripts/check-console-interactivity.mjs
+new file mode 100644
+index 0000000..fc5858f
+--- /dev/null
++++ b/web/dashboard/scripts/check-console-interactivity.mjs
+@@ -0,0 +1,40 @@
++import fs from "node:fs";
++import path from "node:path";
++import { fileURLToPath } from "node:url";
++
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
++const failures = [];
++const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
++const shell = read("components/console-shell.tsx");
++const css = read("app/console/console.css");
++
++if (/\binert\s*=/.test(shell)) failures.push("ConsoleShell must not inert an entire feature page in preview mode.");
++if (/console-feature-preview-locked[^\n]*pointer-events\s*:\s*none/i.test(css)) failures.push("Preview CSS must not disable all feature-page controls.");
++if (!shell.includes("Interactive preview") || !shell.includes("The API checks access when an action is submitted")) failures.push("The shell must explain that preview fields remain interactive and the API enforces entitlements.");
++if (!shell.includes('className="console-page-content"')) failures.push("Feature content must render inside the interactive page container.");
++
++for (const [relative, needles] of [
++  ["app/console/overview/page.tsx", ["data-testid=\"new-project-name\"", "onSubmit={createProject}"]],
++  ["app/console/architectures/page.tsx", ["onSubmit={generateOptions}", "onChange={(event) => setProvider(event.target.value)}", "onClick={() => void estimateCost()}"]],
++  ["app/console/integrations/page.tsx", ["onClick={connectGitHub}", "onChange={(event) => void changeSelection"]],
++  ["app/console/pipelines/page.tsx", ["onSubmit={saveConfig}", "onChange={(event) => setRegistryId"]],
++  ["app/console/finops/page.tsx", ["onSubmit={(event) => void createBudget(event)}", "onSubmit={(event) => void importSpend(event)}"]],
++  ["app/console/provisioning/page.tsx", ["onSubmit={createTarget}", "onSubmit={createStack}"]],
++]) {
++  const content = read(relative);
++  for (const needle of needles) if (!content.includes(needle)) failures.push(`${relative}: expected interactive control wiring is missing: ${needle}`);
++}
++
++const diagnostics = read("app/console/diagnostics/page.tsx");
++for (const needle of ["/ready", "Test all 9 services", "onSubmit={runControlCheck}", "data-testid=\"diagnostic-provider\"", "No data was sent or saved."]) {
++  if (!diagnostics.includes(needle)) failures.push(`Diagnostics page is missing expected real test behavior: ${needle}`);
++}
++const navigation = read("lib/console-navigation.ts");
++if (!navigation.includes('/console/diagnostics')) failures.push("Diagnostics route must be discoverable from the console navigation.");
++
++if (failures.length) {
++  console.error(`Console interactivity validation failed (${failures.length} issue(s)):`);
++  for (const failure of failures) console.error(` - ${failure}`);
++  process.exit(1);
++}
++console.log("Console interactivity validation passed: entitlement preview is non-inert, core forms remain wired, and diagnostics tests all 9 APIs.");

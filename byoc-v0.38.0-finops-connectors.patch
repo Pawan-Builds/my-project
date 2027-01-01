@@ -1,0 +1,1703 @@
+diff --git a/BUILD_STATUS-v0.38.0.md b/BUILD_STATUS-v0.38.0.md
+new file mode 100644
+index 0000000..f0e125d
+--- /dev/null
++++ b/BUILD_STATUS-v0.38.0.md
+@@ -0,0 +1,50 @@
++# BYOC v0.38.0 build status
++
++## Scope delivered
++
++- Azure Cost Management daily exporter using Azure CLI identity and the Cost Management Query API (`PreTaxCost`, daily by service and resource location).
++- Google Cloud Billing BigQuery exporter using Google Cloud CLI Application Default Credentials and the BigQuery REST API (daily cost plus credits by billed project, region, service and cost type).
++- Reuse and harden the AWS Cost Explorer exporter: completed date windows, mixed-currency validation and atomic private JSON output (POSIX mode `0600`; Windows uses the destination directory ACL).
++- Shared private JSON output, bounded date ranges and provider-safe identifier helpers.
++- Authenticated FinOps uploader for the existing tenant-scoped daily spend API. It validates the entire input before upload, injects the selected workspace ID, validates provider identifiers and currencies, rejects duplicate daily keys and reconciliation errors, enforces HTTPS outside localhost, disables redirects, bounds retries and never prints the bearer token.
++- Exporters and importer enforce a maximum of 400 daily observations per file to match the import contract and keep API work bounded.
++- FinOps console guidance identifies all three provider export paths and documents that cloud credentials remain customer-controlled.
++- Provider setup, least-privilege access and acceptance instructions in `docs/operations/finops-provider-import-v038.md`.
++
++## Validation performed in the authoring environment
++
++| Check | Result |
++|---|---|
++| `make test-finops-connectors-v038` | Passed: 17 connector/importer tests and 15 FinOps/AWS service tests |
++| `python -m pytest -q scripts/tests` | Passed: 163 tests |
++| Architecture Advisor service suite | Passed: 33 tests |
++| GitHub integration service suite | Passed: 43 tests |
++| Pipeline service suite | Passed: 24 tests |
++| Deployment service suite | Passed: 38 tests |
++| `ruff check services packages scripts` | Passed |
++| `python -m compileall -q services packages scripts` | Passed |
++| Observability validator v0.36 | Passed: 9 metrics targets, 9 readiness targets, 5 alert rules and provisioning checks |
++| Security workflow validator v0.37 | Passed: all external actions pinned and scan/dependency coverage validated |
++| `git diff --check` | Passed |
++
++The aggregate `make test` command did not complete before the authoring runner terminated it after the organization-service suite. The platform-common (16), catalog (7), entitlements (44) and organization (12) suites had passed before termination. The GitHub, pipeline and deployment suites passed in a separate run. Do not interpret this as a completed full-platform test run for v0.38.
++
++## Checks not performed here
++
++- Dashboard `npm run lint` / `npm run build` (dashboard `node_modules` was not installed in the authoring environment).
++- Docker Compose validation, container builds or live Trivy image scans.
++- Terraform CLI validation or live Kubernetes deployment.
++- Calls against customer AWS, Azure or Google Cloud accounts; this environment has no customer cloud credentials.
++- Reconciliation against a real provider statement/invoice, production Keycloak session, deployed FinOps API, or a live customer workspace.
++- The complete `make test-release-v038` chain, which depends on the earlier full v0.37 release gates.
++
++## Important operating boundaries
++
++- Collection is operator-run/manual or externally scheduled; no background credential storage or continuous ingestion daemon is introduced.
++- Provider metrics differ: AWS `UnblendedCost`, Azure `PreTaxCost`, and Google Cloud `cost + credits`. They are not represented as identical invoice amounts and are not converted between currencies.
++- The current daily ledger accepts one currency per provider/account/region/date. Connectors fail closed when the source violates that constraint.
++- Google Cloud rows with no billed project are associated with the export host project ID for API compatibility and tagged `allocation_status=unallocated`.
++- The importer validates the complete file before starting, but sends observations individually. A mid-file API failure can leave earlier days committed; rerunning the same file is safe because the daily import API is checksum-idempotent.
++- No live account acceptance, invoice reconciliation, FX, tax/accounting certification, autonomous optimization or automatic infrastructure changes are claimed.
++
++This is a FinOps connector implementation milestone, not production certification. Enable it for a customer only after the provider identity, scope, cost metric, billing currency and imported totals have been checked in that customer's staging environment.
+diff --git a/CHANGELOG-v0.38.0.md b/CHANGELOG-v0.38.0.md
+new file mode 100644
+index 0000000..96208df
+--- /dev/null
++++ b/CHANGELOG-v0.38.0.md
+@@ -0,0 +1,17 @@
++# Changelog — v0.38.0
++
++## Added
++- Azure Cost Management daily cost exporter authenticated via Azure CLI.
++- Google Cloud Billing BigQuery exporter authenticated via Google Cloud CLI Application Default Credentials.
++- Shared authenticated CLI uploader for normalized daily AWS/Azure/GCP cost observations.
++- Private atomic JSON export files and provider-specific billing integration runbook.
++- Azure/GCP FinOps daily-import API contract tests.
++
++## Hardened
++- AWS Cost Explorer export now validates completed date ranges, rejects mixed-currency observations and writes exports atomically with POSIX mode `0600` (Windows uses the destination directory ACL).
++- Provider API requests use HTTPS-only host allow-lists, short retry bounds, response-size limits and no automatic redirect forwarding.
++- GCP SQL table identifiers are strictly validated and all variable values use BigQuery query parameters; bytes billed and result size are capped.
++- Importer validates all rows and daily line-item totals before transmitting, overwrites any JSON workspace ID with the explicit `--org-id`, and requires HTTPS for non-local API origins.
++
++## Not included
++- Continuous background billing sync, cloud credential storage, final invoice reconciliation, currency conversion, tax accounting, automatic rightsizing or infrastructure remediation.
+diff --git a/Makefile b/Makefile
+index 669063e..c54367c 100755
+--- a/Makefile
++++ b/Makefile
+@@ -544,3 +544,28 @@ test-release-v037: test-release-v036 test-security-evidence-v037 validate-securi
+ # This is the explicit final promotion gate. It requires a real, signed independent
+ # penetration-test report; unit tests alone must not mark the platform security-approved.
+ production-go-live-gate-v037: test-release-v037 verify-security-evidence-v037
++
++
++# v0.38.0: customer-owned AWS/Azure/GCP billing export collectors and a safe,
++# authenticated importer into the existing tenant-scoped FinOps daily ledger.
++.PHONY: test-finops-connectors-v038 export-azure-finops-v038 export-gcp-finops-v038 import-finops-v038 test-release-v038
++
++test-finops-connectors-v038:
++	python -m pytest -q scripts/tests/test_finops_cloud_connectors_v038.py
++	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py tests/test_aws_cost_export.py
++
++export-azure-finops-v038:
++	@test -n "$(AZURE_SUBSCRIPTION_ID)" || (echo "Set AZURE_SUBSCRIPTION_ID to the exact customer subscription UUID" >&2; exit 2)
++	python scripts/export-azure-cost-management-v038.py --subscription-id "$(AZURE_SUBSCRIPTION_ID)" $(if $(FINOPS_START),--start "$(FINOPS_START)",--days 30) $(if $(FINOPS_END),--end "$(FINOPS_END)",) --output "$(or $(FINOPS_EXPORT_FILE),byoc-azure-daily-spend.json)"
++
++export-gcp-finops-v038:
++	@test -n "$(GCP_BILLING_PROJECT_ID)" -a -n "$(GCP_BILLING_TABLE)" -a -n "$(GCP_BILLING_ACCOUNT_ID)" || (echo "Set GCP_BILLING_PROJECT_ID, GCP_BILLING_TABLE and GCP_BILLING_ACCOUNT_ID" >&2; exit 2)
++	python scripts/export-gcp-billing-bigquery-v038.py --billing-project-id "$(GCP_BILLING_PROJECT_ID)" --table "$(GCP_BILLING_TABLE)" --billing-account-id "$(GCP_BILLING_ACCOUNT_ID)" $(if $(FINOPS_START),--start "$(FINOPS_START)",--days 30) $(if $(FINOPS_END),--end "$(FINOPS_END)",) --output "$(or $(FINOPS_EXPORT_FILE),byoc-gcp-daily-spend.json)"
++
++import-finops-v038:
++	@test -n "$(FINOPS_EXPORT_FILE)" -a -n "$(FINOPS_ORG_ID)" -a -n "$(BYOC_FINOPS_API_BASE_URL)" || (echo "Set FINOPS_EXPORT_FILE, FINOPS_ORG_ID and BYOC_FINOPS_API_BASE_URL" >&2; exit 2)
++	python scripts/import-finops-spend-v038.py --input "$(FINOPS_EXPORT_FILE)" --org-id "$(FINOPS_ORG_ID)" --api-base-url "$(BYOC_FINOPS_API_BASE_URL)"
++
++test-release-v038: test-release-v037 test-finops-connectors-v038
++	python -m py_compile scripts/finops_cloud_common_v038.py scripts/export-azure-cost-management-v038.py scripts/export-gcp-billing-bigquery-v038.py scripts/import-finops-spend-v038.py
++	python -m compileall -q services packages scripts
+diff --git a/PATCH-INSTRUCTIONS-v0.38.0.md b/PATCH-INSTRUCTIONS-v0.38.0.md
+new file mode 100644
+index 0000000..208afa9
+--- /dev/null
++++ b/PATCH-INSTRUCTIONS-v0.38.0.md
+@@ -0,0 +1,106 @@
++# Apply BYOC v0.38.0 — FinOps provider connectors
++
++## Baseline
++
++Apply this release on top of the v0.37.0 source tree after the v0.36.0 and v0.37.0 patches have been applied. Do not apply it to an older release or a tree with uncommitted local changes.
++
++## 1. Back up and create a clean checkpoint
++
++From the repository root:
++
++```bash
++git status --short
++git add -A
++git commit -m "Checkpoint before BYOC v0.38.0"
++```
++
++Do not stage local `.env`, cloud credentials, tokens or generated cost export JSON. Keep those files out of Git.
++
++## 2. Apply exactly one artifact
++
++Use the standalone patch:
++
++```bash
++git apply --check byoc-v0.38.0-finops-connectors.patch
++git apply byoc-v0.38.0-finops-connectors.patch
++```
++
++Or extract the ZIP overlay from the repository root (do not also apply the patch):
++
++```bash
++unzip -o byoc-v0.38.0-finops-connectors.zip -d .
++```
++
++## 3. Run release checks
++
++Activate the project's existing virtual environment, then run:
++
++```bash
++make test-finops-connectors-v038
++python -m pytest -q scripts/tests
++ruff check services packages scripts
++python -m compileall -q services packages scripts
++git diff --check
++```
++
++After the existing v0.37 release prerequisites are available, run the full gate:
++
++```bash
++make test-release-v038
++```
++
++The full gate is expected to include the prior v0.37 release requirements. Do not bypass them to make a release appear green.
++
++For the dashboard, install dependencies using the repository's lockfile and then run:
++
++```bash
++cd web/dashboard
++npm ci
++npm run lint
++npm run build
++```
++
++## 4. Configure and use customer-controlled exporters
++
++AWS (existing helper):
++
++```bash
++aws sso login --profile byoc-admin
++python scripts/export-aws-cost-explorer.py --profile byoc-admin --days 30 --output byoc-aws-daily-spend.json
++```
++
++Azure:
++
++```bash
++az login
++python scripts/export-azure-cost-management-v038.py \
++  --subscription-id "$AZURE_SUBSCRIPTION_ID" --days 30 \
++  --output byoc-azure-daily-spend.json
++```
++
++Google Cloud:
++
++```bash
++gcloud auth application-default login
++python scripts/export-gcp-billing-bigquery-v038.py \
++  --billing-project-id "$GCP_BILLING_PROJECT_ID" \
++  --table "$GCP_BILLING_TABLE" \
++  --billing-account-id "$GCP_BILLING_ACCOUNT_ID" \
++  --days 30 --output byoc-gcp-daily-spend.json
++```
++
++Validate an export before sending it:
++
++```bash
++python scripts/import-finops-spend-v038.py \
++  --input byoc-azure-daily-spend.json --org-id "$BYOC_ORG_ID" \
++  --api-base-url "$BYOC_FINOPS_API_BASE_URL" --dry-run
++```
++
++Then set a fresh Keycloak access token in `BYOC_FINOPS_API_TOKEN` (never in command-line arguments), and run the same command without `--dry-run`. Unset the token when finished.
++
++Read `docs/operations/finops-provider-import-v038.md` before granting cloud permissions or importing any real customer data. Use read-only provider roles and a staging BYOC workspace first.
++
++## 5. Important production boundaries
++
++The collectors are operator-run or externally scheduled; they do not install a background billing-sync daemon or store cloud credentials in BYOC. Each exporter preserves its provider metric and original currency. This is not invoice-final accounting, currency conversion, tax reconciliation or automatic infrastructure optimization. A provider connector should not be enabled for a customer until its identity, scope, billing metric and totals are reconciled in that customer's staging environment.
+diff --git a/PRODUCTION_READINESS-v0.38.0.md b/PRODUCTION_READINESS-v0.38.0.md
+new file mode 100644
+index 0000000..8446687
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.38.0.md
+@@ -0,0 +1,24 @@
++# v0.38.0 production readiness and release gate
++
++v0.38.0 adds provider-authenticated FinOps exports and an authenticated import utility. It is a code-complete connector milestone only after the automated release tests and static checks pass in the user's v0.37 checkout. It is not a production certification.
++
++## Automated checks
++
++- `make test-release-v038`
++- `ruff check services packages scripts`
++- `git diff --check`
++- `python -m compileall -q services packages scripts`
++- `cd web/dashboard && npm run lint && npm run build`
++
++## Required staging acceptance
++
++1. Use a dedicated AWS SSO role with only `ce:GetCostAndUsage`; export a completed date range and reconcile the selected `UnblendedCost` values against Cost Explorer.
++2. Use an Azure identity with Cost Management Reader; query the correct subscription and reconcile `PreTaxCost`, region, currency and date coverage against Cost Analysis.
++3. Enable Google Cloud Billing Standard or Detailed export; use BigQuery Job User and dataset Data Viewer; verify the table, billing account, project allocation, credit treatment, query bytes billed and currency against Billing reports.
++4. Use a staging BYOC workspace with an active FinOps entitlement and permitted role. Test valid import, replay (unchanged), corrected day (replace), expired token, no membership, no entitlement, viewer role, HTTPS rejection and malformed/mixed-currency source data.
++5. Confirm budgets, forecasts, signals and audit rows reflect imported data; remember forecasts require the configured minimum number of observed days.
++6. Verify provider exports and local JSON are treated as confidential financial data; ensure TLS, request body limits, token expiry, reverse-proxy logs and backup/retention policies are correct.
++
++## Release policy
++
++Do not enable a provider connector for a customer until that customer's account scope, data permissions and cost metric are checked in staging. Do not describe imported spend as an invoice-final total. Do not claim savings based only on a forecast or recommendation. Infrastructure changes continue to require the existing customer-reviewed, hash-bound approval and execution path.
+diff --git a/docs/operations/finops-provider-import-v038.md b/docs/operations/finops-provider-import-v038.md
+new file mode 100644
+index 0000000..c1a41ee
+--- /dev/null
++++ b/docs/operations/finops-provider-import-v038.md
+@@ -0,0 +1,103 @@
++# BYOC v0.38.0 — Customer-controlled cloud billing imports
++
++## Purpose and operating boundary
++
++v0.38 closes the provider-data ingestion gap in the existing FinOps service. It adds customer-run Azure Cost Management and Google Cloud Billing BigQuery exporters, plus one authenticated uploader for the existing tenant-scoped `POST /v1/finops/spend/daily` API. The existing AWS Cost Explorer exporter remains the AWS source.
++
++The collectors run in the customer's environment and use the provider's existing CLI identity. BYOC does not receive, persist, or proxy AWS/Azure/GCP credentials. Only normalized cost observations are sent to the BYOC FinOps API. The uploader uses a Keycloak access token from the user's existing session and requires HTTPS except for explicit localhost development. It refuses HTTP redirects so a bearer token cannot be forwarded to another host.
++
++This is a scheduled/manual import integration, not a continuous background billing sync. A customer or authorized operator must run the export and import steps. Re-importing a date is supported by the existing API: identical content is idempotent; corrected content replaces that day's observation. The uploader validates the full file before sending any observation; each exporter and the importer enforce a maximum of 400 daily observations per file. The API imports observations individually. If a later observation fails, earlier records may already be committed; rerun the same file after correcting the issue. Identical rows are not duplicated.
++
++## Provider sources and measurement semantics
++
++| Provider | Collector | Source metric / grouping | Identity used |
++|---|---|---|---|
++| AWS | `scripts/export-aws-cost-explorer.py` | Cost Explorer `UnblendedCost`, daily by service | AWS 12-digit account ID, verified through STS |
++| Azure | `scripts/export-azure-cost-management-v038.py` | Cost Management `PreTaxCost`, daily by service and resource location | Subscription UUID from Azure CLI account context |
++| Google Cloud | `scripts/export-gcp-billing-bigquery-v038.py` | Standard/detailed BigQuery export, daily `cost + credits`, by billed project, service, region and cost type | Billed project ID; unallocated rows use the billing export host project ID and are tagged `allocation_status=unallocated` |
++
++These metrics are not interchangeable invoice totals. AWS UnblendedCost, Azure PreTaxCost and Google Cloud net cost have different provider semantics and may be updated after initial publication. BYOC preserves provider, source name, currency, account scope and line-item tags. It does not silently convert currencies. Reconcile reports with the provider's invoice/billing view before using them for accounting or tax reporting.
++
++The current daily ledger supports one currency for a given provider/account/region/date. Collectors reject a source response that returns more than one currency for that same daily scope rather than silently combining unlike currencies. Choose the correct Azure subscription and GCP billing account/table before export.
++
++## Prerequisites and least-privilege access
++
++### AWS
++
++Use the existing AWS Cost Explorer export helper and a dedicated IAM Identity Center profile or read-only role with only `ce:GetCostAndUsage`. The policy is in `infra/aws/finops-cost-explorer-readonly-policy.json`. Do not use root credentials or long-lived access keys.
++
++```bash
++aws sso login --profile byoc-admin
++python scripts/export-aws-cost-explorer.py --profile byoc-admin --days 30 --output byoc-aws-daily-spend.json
++```
++
++### Azure
++
++Install Azure CLI and sign in using the customer's approved interactive, federated or workload identity flow. Grant the identity the built-in **Cost Management Reader** role at the subscription scope (or a narrower supported scope with the required query permission). Do not grant Contributor/Owner merely to read cost data.
++
++```bash
++az login
++python scripts/export-azure-cost-management-v038.py \
++  --subscription-id "$AZURE_SUBSCRIPTION_ID" --days 30 \
++  --output byoc-azure-daily-spend.json
++```
++
++The script verifies that Azure CLI's selected subscription matches the requested UUID, obtains a short-lived Management API token in memory, calls the Cost Management Query API over HTTPS, validates pagination URLs remain on `management.azure.com` and within the selected subscription, and writes the export atomically. On POSIX systems, the file is mode `0600`; on Windows, the file inherits the destination directory ACL, which must be restricted to the customer operator.
++
++### Google Cloud
++
++Enable Standard or Detailed Cloud Billing export to BigQuery. Install Google Cloud CLI and configure Application Default Credentials. Grant the identity the minimum access needed to create BigQuery query jobs in the billing export project (for example, BigQuery Job User at the project scope) and read the export dataset/table (for example, BigQuery Data Viewer at the dataset scope). Avoid downloading service-account keys.
++
++```bash
++gcloud auth application-default login
++python scripts/export-gcp-billing-bigquery-v038.py \
++  --billing-project-id "$GCP_BILLING_PROJECT_ID" \
++  --table "$GCP_BILLING_TABLE" \
++  --billing-account-id "$GCP_BILLING_ACCOUNT_ID" \
++  --days 30 --output byoc-gcp-daily-spend.json
++```
++
++`--table` must be a fully qualified `project.dataset.table`, and its project must equal `--billing-project-id`. The query uses named parameters for billing account and date bounds, limits bytes billed (default 10 GiB), caps the result size, and includes credit amounts in net cost. Usage is grouped by actual billed project, usage region, service and cost type to retain allocation evidence. The `account_id` for allocated rows is the billed project ID. Rows without a billed project use the billing export host project as the account key and explicitly carry `allocation_status=unallocated` so they are not presented as a known project allocation.
++
++## Authenticated upload to the BYOC workspace
++
++The authenticated user's token and organization membership are checked by the existing FinOps API. The API also checks active FinOps entitlement and role permissions. Do not paste a service-account key, cloud access token, or other provider secret into the FinOps dashboard or into cost tags.
++
++First validate a generated file without making a request:
++
++```bash
++python scripts/import-finops-spend-v038.py \
++  --input byoc-azure-daily-spend.json --org-id "$BYOC_ORG_ID" \
++  --api-base-url "https://api.example.com" --dry-run
++```
++
++Then supply a current Keycloak access token through the environment (not the command line or shell history) and import:
++
++```bash
++read -rsp 'BYOC access token: ' BYOC_FINOPS_API_TOKEN; echo
++export BYOC_FINOPS_API_TOKEN
++python scripts/import-finops-spend-v038.py \
++  --input byoc-azure-daily-spend.json --org-id "$BYOC_ORG_ID" \
++  --api-base-url "https://api.example.com"
++unset BYOC_FINOPS_API_TOKEN
++```
++
++Use the matching filename for AWS or GCP exports. For local-only testing, `http://localhost` / `http://127.0.0.1` is permitted; all non-local API origins must use HTTPS. The uploader rejects redirects, limits input to 20 MiB and 400 observations, verifies provider account IDs, dates, currencies, duplicate daily keys, line-item uniqueness and daily total reconciliation before the first upload. It retries transient network/429/5xx responses with bounded backoff. It never prints the bearer token.
++
++The API endpoint applies the signed-in user's organization scope; a workspace ID in the input file is ignored and replaced by `--org-id`. The importer requires an active `finops_actual_spend` entitlement and a role permitted to import actuals. The API remains the final authority for membership, entitlement, retention and database uniqueness.
++
++## Operating cadence and retention
++
++Run collectors on a customer-controlled schedule after provider data has had time to settle. Re-import an overlapping date window to apply provider revisions; the API will replace corrected daily content. Keep the JSON exports access-restricted because they contain customer financial information. Delete local copies according to the customer's retention policy after successful upload and reconciliation. Do not upload cost exports to public issue trackers or CI artifacts.
++
++## Acceptance required before broad production enablement
++
++The automated tests in this release exercise parsing, parameterization, normalization, tenant-safe uploader payload construction, currency collision handling, URL allow-lists and reconciliation using fixtures; they do not access real cloud accounts. Before enabling the connector for a customer, verify each source with a read-only identity and reconcile at least one completed billing period against the provider console/invoice:
++
++1. AWS: confirm the intended account, `UnblendedCost` metric, credits/refunds and currency.
++2. Azure: confirm subscription, Cost Management Reader access, `PreTaxCost` semantics, resource locations and currency.
++3. Google Cloud: confirm export table schema, billing account, billing project, BigQuery query cost cap, credits, cost types, billed-project allocation and currency.
++4. BYOC: verify workspace selection, active entitlement, import role, daily checksum/idempotency, corrected-day replacement, budget signals and audit records in a staging workspace.
++5. Verify API TLS, reverse-proxy request size limits, Keycloak issuer/audience/signature validation and access-token expiry/refresh behavior in the deployed environment.
++
++This release does not implement automatic resource optimization, automatic cloud budget creation, invoice reconciliation, FX conversion, tax/accounting certification, email/Slack delivery or scheduled cloud credential storage. Optimization remains recommendation-only; any infrastructure change must use the existing reviewed plan, hash-bound approval and apply workflow.
+diff --git a/docs/pricing/finops-v0.14.md b/docs/pricing/finops-v0.14.md
+index 94b6347..474f235 100755
+--- a/docs/pricing/finops-v0.14.md
++++ b/docs/pricing/finops-v0.14.md
+@@ -105,3 +105,7 @@ Feature entitlements: `finops_dashboard`, `finops_budgets`, `finops_actual_spend
+ Before customer production use, complete: full Next.js production build and browser e2e; migration rehearsal against a restored v0.13 database; concurrency and duplicate-replay tests on PostgreSQL; AWS Cost Explorer test from the dedicated SSO role and exact account; Azure/GCP cost export validation; review of data currency/credit/tax semantics; alert delivery/on-call integration; backup/restore and data-retention controls; independent authorization and penetration review; rate/usage anomaly threshold tuning; load tests; and reconciliation against provider billing reports.
+ 
+ This is a cost visibility and guardrail milestone, not a payment/billing ledger, provider-native budget manager or automatic cost-remediation engine. It is not production-certified solely by passing application tests.
++
++## v0.38 provider collection addendum
++
++The original v0.14 AWS-only collection helper is extended in v0.38 with customer-run Azure Cost Management and Google Cloud Billing BigQuery exporters, plus one authenticated CLI importer. See `docs/operations/finops-provider-import-v038.md` for provider permissions, metric semantics, commands, and staging acceptance. The original manual JSON import path remains supported.
+diff --git a/scripts/export-aws-cost-explorer.py b/scripts/export-aws-cost-explorer.py
+index 122a156..ee60098 100755
+--- a/scripts/export-aws-cost-explorer.py
++++ b/scripts/export-aws-cost-explorer.py
+@@ -7,16 +7,25 @@ write or print AWS credentials. Output contains cost data only, not Terraform st
+ from __future__ import annotations
+ 
+ import argparse
+-import json
+ import re
+ import sys
+-from datetime import date, timedelta
++from datetime import timedelta
+ from decimal import Decimal, ROUND_HALF_UP
+ from pathlib import Path
+ 
+ import boto3
+ from botocore.exceptions import BotoCoreError, ClientError
+ 
++SCRIPT_DIR = Path(__file__).resolve().parent
++if str(SCRIPT_DIR) not in sys.path:
++    sys.path.insert(0, str(SCRIPT_DIR))
++
++from finops_cloud_common_v038 import (  # noqa: E402
++    private_file_permission_description,
++    validate_date_range,
++    write_private_json,
++)
++
+ 
+ def money(value: str | Decimal) -> Decimal:
+     return Decimal(str(value)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+@@ -40,6 +49,9 @@ def build_observations(results: list[dict], *, account_id: str, source_name: str
+             keys = group.get("Keys", [])
+             metric = group.get("Metrics", {}).get("UnblendedCost", {})
+             amount = money(metric.get("Amount", "0"))
++            group_currency = str(metric.get("Unit", currency)).upper()
++            if group_currency != currency:
++                raise ValueError("AWS Cost Explorer returned mixed currencies in one daily account observation")
+             service = keys[0] if keys else "Unallocated"
+             items.append({
+                 "service_code": safe_service_code(service),
+@@ -48,6 +60,10 @@ def build_observations(results: list[dict], *, account_id: str, source_name: str
+                 "usage_unit": None,
+                 "tags": {},
+             })
++        if len({item["service_code"] for item in items}) != len(items):
++            raise ValueError("AWS service names collide after normalization; review the source export before importing")
++        if len(items) > 500:
++            raise ValueError("AWS daily Cost Explorer response exceeds the 500-line FinOps import limit")
+         grouped_total = sum((Decimal(item["amount"]) for item in items), Decimal("0"))
+         residual = money(total - grouped_total)
+         if not items:
+@@ -96,12 +112,10 @@ def main() -> int:
+     parser.add_argument("--output", default="byoc-aws-daily-spend.json", help="Output JSON file path")
+     args = parser.parse_args()
+ 
+-    if args.days < 1 or args.days > 400:
+-        parser.error("--days must be between 1 and 400")
+-    end_day = date.fromisoformat(args.end) if args.end else date.today()
+-    start_day = date.fromisoformat(args.start) if args.start else end_day - timedelta(days=args.days)
+-    if start_day >= end_day or (end_day - start_day).days > 400:
+-        parser.error("Date range must be ordered and no longer than 400 days")
++    try:
++        start_day, end_day = validate_date_range(args.start, args.end, args.days)
++    except ValueError as exc:
++        parser.error(str(exc))
+ 
+     try:
+         session = boto3.Session(profile_name=args.profile)
+@@ -120,11 +134,14 @@ def main() -> int:
+         print(f"Export failed: {exc}", file=sys.stderr)
+         return 2
+ 
+-    path = Path(args.output).expanduser().resolve()
+-    path.write_text(json.dumps(observations, indent=2) + "\n", encoding="utf-8")
++    try:
++        path = write_private_json(args.output, observations)
++    except OSError as exc:
++        print(f"Could not write the private FinOps export: {exc}", file=sys.stderr)
++        return 2
+     print(f"Exported {len(observations)} daily observations for AWS account {account_id}.")
+     print(f"Date range: {start_day.isoformat()} through {(end_day - timedelta(days=1)).isoformat()} (inclusive)")
+-    print(f"Output: {path}")
++    print(f"Output: {path} ({private_file_permission_description()})")
+     print("Review the report currency and date coverage before importing it in the BYOC FinOps console.")
+     return 0
+ 
+diff --git a/scripts/export-azure-cost-management-v038.py b/scripts/export-azure-cost-management-v038.py
+new file mode 100755
+index 0000000..e09d34c
+--- /dev/null
++++ b/scripts/export-azure-cost-management-v038.py
+@@ -0,0 +1,264 @@
++#!/usr/bin/env python3
++"""Export daily Azure Cost Management PreTaxCost observations for BYOC FinOps.
++
++Authentication is delegated to Azure CLI (az login / workload identity), and the access token
++is held only in process memory. No Azure credentials are persisted or sent to BYOC.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import re
++import subprocess
++import sys
++import time
++import uuid
++from datetime import date, datetime, time as daytime, timezone, timedelta
++from decimal import Decimal
++from pathlib import Path
++from urllib.error import HTTPError, URLError
++from urllib.parse import urlparse
++from urllib.request import Request
++
++SCRIPT_DIR = Path(__file__).resolve().parent
++if str(SCRIPT_DIR) not in sys.path:
++    sys.path.insert(0, str(SCRIPT_DIR))
++
++from finops_cloud_common_v038 import (  # noqa: E402
++    as_observation_line,
++    money,
++    MAX_OBSERVATIONS,
++    open_no_redirect,
++    private_file_permission_description,
++    parse_provider_day,
++    safe_service_code,
++    validate_date_range,
++    write_private_json,
++)
++
++API_VERSION = "2023-11-01"
++MANAGEMENT_HOST = "management.azure.com"
++COST_SOURCE_URL = "https://portal.azure.com/#view/Microsoft_Azure_CostManagement/Menu/~/costanalysis"
++
++
++def _run_azure_cli(args: list[str]) -> str:
++    try:
++        completed = subprocess.run(args, check=True, capture_output=True, text=True, timeout=45)
++    except FileNotFoundError as exc:
++        raise RuntimeError("Azure CLI 'az' was not found. Install Azure CLI and sign in before exporting costs.") from exc
++    except subprocess.TimeoutExpired as exc:
++        raise RuntimeError("Azure CLI timed out while obtaining customer-authorized credentials.") from exc
++    except subprocess.CalledProcessError as exc:
++        detail = (exc.stderr or exc.stdout or "Azure CLI command failed").strip().splitlines()
++        raise RuntimeError(f"Azure CLI failed: {(detail[-1] if detail else 'unknown error')[:300]}") from exc
++    return completed.stdout.strip()
++
++
++def get_subscription_token(subscription_id: str) -> str:
++    identity_raw = _run_azure_cli([
++        "az", "account", "show", "--subscription", subscription_id, "--output", "json",
++    ])
++    try:
++        identity = json.loads(identity_raw)
++    except json.JSONDecodeError as exc:
++        raise RuntimeError("Azure CLI returned an invalid account identity response") from exc
++    if str(identity.get("id", "")).lower() != subscription_id.lower():
++        raise RuntimeError("The selected Azure CLI subscription did not match the requested subscription ID")
++    token_raw = _run_azure_cli([
++        "az", "account", "get-access-token", "--subscription", subscription_id,
++        "--resource", "https://management.azure.com/", "--output", "json",
++    ])
++    try:
++        token = json.loads(token_raw).get("accessToken")
++    except json.JSONDecodeError as exc:
++        raise RuntimeError("Azure CLI returned an invalid access-token response") from exc
++    if not isinstance(token, str) or len(token) < 100:
++        raise RuntimeError("Azure CLI did not return a usable Management API access token")
++    return token
++
++
++def _safe_management_url(url: str, subscription_id: str) -> str:
++    parsed = urlparse(url)
++    expected_path = f"/subscriptions/{subscription_id}/providers/Microsoft.CostManagement/query"
++    if parsed.scheme != "https" or parsed.hostname != MANAGEMENT_HOST or parsed.username or parsed.password:
++        raise RuntimeError("Azure Cost Management returned an unsafe pagination URL")
++    if parsed.path.lower() != expected_path.lower():
++        raise RuntimeError("Azure Cost Management pagination URL escaped the selected subscription scope")
++    return url
++
++
++def request_json(url: str, token: str, *, method: str, body: dict | None = None, timeout: int = 45) -> dict:
++    parsed = urlparse(url)
++    if parsed.scheme != "https" or parsed.hostname != MANAGEMENT_HOST or parsed.username or parsed.password:
++        raise RuntimeError("Refusing to send an Azure bearer token to a non-Management HTTPS endpoint")
++    data = json.dumps(body).encode("utf-8") if body is not None else None
++    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
++    if data is not None:
++        headers["Content-Type"] = "application/json"
++    for attempt in range(4):
++        request = Request(url, data=data, headers=headers, method=method)
++        try:
++            with open_no_redirect(request, timeout=timeout) as response:
++                payload = response.read(20 * 1024 * 1024 + 1)
++            if len(payload) > 20 * 1024 * 1024:
++                raise RuntimeError("Azure Cost Management response exceeded the 20 MiB safety limit")
++            return json.loads(payload.decode("utf-8")) if payload else {}
++        except HTTPError as exc:
++            detail = exc.read(2048).decode("utf-8", errors="replace")
++            if exc.code in {408, 429, 500, 502, 503, 504} and attempt < 3:
++                retry_after = exc.headers.get("Retry-After", "")
++                delay = int(retry_after) if retry_after.isdigit() else (2 ** attempt)
++                time.sleep(min(30, max(1, delay)))
++                continue
++            raise RuntimeError(f"Azure Cost Management returned HTTP {exc.code}: {detail[:500]}") from exc
++        except URLError as exc:
++            if attempt < 3:
++                time.sleep(2 ** attempt)
++                continue
++            raise RuntimeError(f"Azure Cost Management request failed: {exc.reason}") from exc
++        except json.JSONDecodeError as exc:
++            raise RuntimeError("Azure Cost Management returned invalid JSON") from exc
++    raise RuntimeError("Azure Cost Management request retries were exhausted")
++
++
++def _column_indexes(columns: list[dict]) -> dict[str, int]:
++    indexes: dict[str, int] = {}
++    for index, column in enumerate(columns):
++        name = column.get("name") if isinstance(column, dict) else column
++        if isinstance(name, str):
++            indexes[name.casefold()] = index
++    required = {"pretaxcost", "servicename", "resourcelocation", "usagedate", "currency"}
++    missing = sorted(required - set(indexes))
++    if missing:
++        raise ValueError(f"Azure Cost Management response is missing required columns: {', '.join(missing)}")
++    return indexes
++
++
++def build_observations(properties: dict, *, subscription_id: str) -> list[dict]:
++    columns = properties.get("columns") or []
++    rows = properties.get("rows") or []
++    indexes = _column_indexes(columns)
++    grouped: dict[tuple, Decimal] = {}
++    for row in rows:
++        if not isinstance(row, list) or len(row) < len(columns):
++            raise ValueError("Azure Cost Management returned a malformed row")
++        day = parse_provider_day(row[indexes["usagedate"]])
++        currency = str(row[indexes["currency"]]).strip().upper()
++        if not re.fullmatch(r"[A-Z]{3}", currency):
++            raise ValueError("Azure Cost Management returned an invalid currency code")
++        service = str(row[indexes["servicename"]] or "Unallocated").strip() or "Unallocated"
++        region = str(row[indexes["resourcelocation"]] or "all").strip() or "all"
++        if len(region) > 64:
++            region = safe_service_code("AZ", region)[:64]
++        amount = money(row[indexes["pretaxcost"]])
++        key = (day, region, currency, service)
++        grouped[key] = grouped.get(key, Decimal("0")) + amount
++
++    by_observation: dict[tuple, list[tuple[str, Decimal]]] = {}
++    for (day, region, currency, service), amount in grouped.items():
++        key = (day, region, currency)
++        by_observation.setdefault(key, []).append((service, amount))
++
++    scope_currencies: dict[tuple[date, str], set[str]] = {}
++    for day, region, currency in by_observation:
++        scope_currencies.setdefault((day, region), set()).add(currency)
++    mixed = [scope for scope, values in scope_currencies.items() if len(values) > 1]
++    if mixed:
++        raise ValueError("Azure returned multiple currencies for the same subscription, region and date; the FinOps ledger requires one currency per daily observation")
++
++    observations = []
++    for (day, region, currency), items in sorted(by_observation.items()):
++        line_items = [as_observation_line(
++            safe_service_code("Azure", service), amount,
++            {"service_name": service[:200], "cost_metric": "PreTaxCost"},
++        ) for service, amount in sorted(items)]
++        if len(line_items) > 500:
++            raise ValueError(f"Azure observation {day} in {region} has more than 500 service lines; narrow the source scope")
++        if len({item["service_code"] for item in line_items}) != len(line_items):
++            raise ValueError("Azure service names collide after normalization; review the source export before importing")
++        total = sum((Decimal(item["amount"]) for item in line_items), Decimal("0"))
++        observations.append({
++            "provider": "azure", "account_id": subscription_id, "region": region[:64] or "all",
++            "observed_on": day.isoformat(), "currency": currency, "total_amount": str(total),
++            "source_name": "Azure Cost Management PreTaxCost", "source_reference": COST_SOURCE_URL,
++            "line_items": line_items,
++        })
++    if len(observations) > MAX_OBSERVATIONS:
++        raise ValueError(f"Azure export produced more than {MAX_OBSERVATIONS} daily observations; reduce the date range or narrow the source scope before importing")
++    return observations
++
++
++def fetch_cost_query(subscription_id: str, token: str, start_day, end_day) -> list[dict]:
++    endpoint = f"https://{MANAGEMENT_HOST}/subscriptions/{subscription_id}/providers/Microsoft.CostManagement/query?api-version={API_VERSION}"
++    body = {
++        "type": "Usage",
++        "timeframe": "Custom",
++        "timePeriod": {
++            "from": datetime.combine(start_day, daytime.min, tzinfo=timezone.utc).isoformat().replace("+00:00", "Z"),
++            "to": datetime.combine(end_day, daytime.min, tzinfo=timezone.utc).isoformat().replace("+00:00", "Z"),
++        },
++        "dataset": {
++            "granularity": "Daily",
++            "aggregation": {"totalCost": {"name": "PreTaxCost", "function": "Sum"}},
++            "grouping": [
++                {"type": "Dimension", "name": "ServiceName"},
++                {"type": "Dimension", "name": "ResourceLocation"},
++            ],
++        },
++    }
++    response = request_json(endpoint, token, method="POST", body=body)
++    properties = response.get("properties") or {}
++    collected = [properties]
++    seen = set()
++    next_link = properties.get("nextLink")
++    pages = 1
++    while next_link:
++        if pages >= 100:
++            raise RuntimeError("Azure Cost Management exceeded the 100-page safety limit")
++        next_url = _safe_management_url(str(next_link), subscription_id)
++        if next_url in seen:
++            raise RuntimeError("Azure Cost Management returned a repeated pagination URL")
++        seen.add(next_url)
++        response = request_json(next_url, token, method="GET")
++        properties = response.get("properties") or {}
++        collected.append(properties)
++        next_link = properties.get("nextLink")
++        pages += 1
++    merged = []
++    for page in collected:
++        columns = page.get("columns") or []
++        if merged and columns != merged[0]:
++            raise RuntimeError("Azure Cost Management changed the response columns between pages")
++        if not merged:
++            merged.append(columns)
++            merged.append([])
++        merged[1].extend(page.get("rows") or [])
++    return build_observations({"columns": merged[0], "rows": merged[1]}, subscription_id=subscription_id)
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description="Export daily Azure Cost Management actual usage into BYOC FinOps JSON.")
++    parser.add_argument("--subscription-id", required=True, help="Azure subscription UUID to query")
++    parser.add_argument("--days", type=int, default=30)
++    parser.add_argument("--start", help="Inclusive start date YYYY-MM-DD")
++    parser.add_argument("--end", help="Exclusive end date YYYY-MM-DD; defaults to today")
++    parser.add_argument("--output", default="byoc-azure-daily-spend.json")
++    args = parser.parse_args()
++    try:
++        subscription_id = str(uuid.UUID(args.subscription_id))
++        start_day, end_day = validate_date_range(args.start, args.end, args.days)
++        token = get_subscription_token(subscription_id)
++        observations = fetch_cost_query(subscription_id, token, start_day, end_day)
++        path = write_private_json(args.output, observations)
++    except Exception as exc:  # noqa: BLE001
++        print(f"Azure FinOps export failed: {exc}", file=sys.stderr)
++        return 2
++    print(f"Exported {len(observations)} daily cost observations for Azure subscription {subscription_id}.")
++    print(f"Date range: {start_day.isoformat()} through {(end_day - timedelta(days=1)).isoformat()} (inclusive)")
++    print(f"Output: {path} ({private_file_permission_description()})")
++    print("Metric: PreTaxCost. Review currency and report coverage; this is not a final tax-inclusive invoice.")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/export-gcp-billing-bigquery-v038.py b/scripts/export-gcp-billing-bigquery-v038.py
+new file mode 100755
+index 0000000..832cdb0
+--- /dev/null
++++ b/scripts/export-gcp-billing-bigquery-v038.py
+@@ -0,0 +1,295 @@
++#!/usr/bin/env python3
++"""Export daily Google Cloud Billing BigQuery observations for BYOC FinOps.
++
++Uses Google Cloud CLI Application Default Credentials and the BigQuery REST API. No service
++account key is accepted or written by this tool. The billing table is read-only and the query
++is parameterized; table identifiers are validated before being placed in SQL.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import re
++import subprocess
++import sys
++import time
++from datetime import date, timedelta
++from decimal import Decimal
++from pathlib import Path
++from urllib.error import HTTPError, URLError
++from urllib.parse import quote, urlparse
++from urllib.request import Request
++
++SCRIPT_DIR = Path(__file__).resolve().parent
++if str(SCRIPT_DIR) not in sys.path:
++    sys.path.insert(0, str(SCRIPT_DIR))
++
++from finops_cloud_common_v038 import (  # noqa: E402
++    as_observation_line,
++    money,
++    MAX_OBSERVATIONS,
++    open_no_redirect,
++    private_file_permission_description,
++    parse_provider_day,
++    safe_service_code,
++    validate_date_range,
++    write_private_json,
++)
++
++BIGQUERY_HOST = "bigquery.googleapis.com"
++BILLING_ACCOUNT_PATTERN = re.compile(r"^[A-Za-z0-9]{6}-[A-Za-z0-9]{6}-[A-Za-z0-9]{6}$")
++PROJECT_PATTERN = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
++TABLE_PATTERN = re.compile(r"^(?P<project>[a-z][a-z0-9-]{4,28}[a-z0-9])\.(?P<dataset>[A-Za-z0-9_]{1,1024})\.(?P<table>[A-Za-z0-9_-]{1,1024})$")
++
++
++def _run_gcloud_token() -> str:
++    try:
++        completed = subprocess.run(
++            ["gcloud", "auth", "application-default", "print-access-token"],
++            check=True, capture_output=True, text=True, timeout=45,
++        )
++    except FileNotFoundError as exc:
++        raise RuntimeError("Google Cloud CLI 'gcloud' was not found. Install it and configure Application Default Credentials.") from exc
++    except subprocess.TimeoutExpired as exc:
++        raise RuntimeError("gcloud timed out while obtaining Application Default Credentials.") from exc
++    except subprocess.CalledProcessError as exc:
++        detail = (exc.stderr or exc.stdout or "gcloud credential command failed").strip().splitlines()
++        raise RuntimeError(f"gcloud credential command failed: {(detail[-1] if detail else 'unknown error')[:300]}") from exc
++    token = completed.stdout.strip()
++    if len(token) < 100 or any(char.isspace() for char in token):
++        raise RuntimeError("gcloud did not return a valid Application Default Credentials access token")
++    return token
++
++
++def _safe_api_url(url: str) -> str:
++    parsed = urlparse(url)
++    if parsed.scheme != "https" or parsed.hostname != BIGQUERY_HOST or parsed.username or parsed.password:
++        raise RuntimeError("Refusing to send a Google bearer token to a non-BigQuery HTTPS endpoint")
++    return url
++
++
++def request_json(url: str, token: str, *, method: str, body: dict | None = None, timeout: int = 60) -> dict:
++    _safe_api_url(url)
++    data = json.dumps(body).encode("utf-8") if body is not None else None
++    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
++    if data is not None:
++        headers["Content-Type"] = "application/json"
++    for attempt in range(5):
++        request = Request(url, data=data, headers=headers, method=method)
++        try:
++            with open_no_redirect(request, timeout=timeout) as response:
++                payload = response.read(20 * 1024 * 1024 + 1)
++            if len(payload) > 20 * 1024 * 1024:
++                raise RuntimeError("BigQuery API response exceeded the 20 MiB safety limit")
++            return json.loads(payload.decode("utf-8")) if payload else {}
++        except HTTPError as exc:
++            detail = exc.read(2048).decode("utf-8", errors="replace")
++            if exc.code in {408, 429, 500, 502, 503, 504} and attempt < 4:
++                retry_after = exc.headers.get("Retry-After", "")
++                delay = int(retry_after) if retry_after.isdigit() else min(16, 2 ** attempt)
++                time.sleep(min(30, max(1, delay)))
++                continue
++            raise RuntimeError(f"BigQuery API returned HTTP {exc.code}: {detail[:500]}") from exc
++        except URLError as exc:
++            if attempt < 4:
++                time.sleep(min(16, 2 ** attempt))
++                continue
++            raise RuntimeError(f"BigQuery API request failed: {exc.reason}") from exc
++        except json.JSONDecodeError as exc:
++            raise RuntimeError("BigQuery API returned invalid JSON") from exc
++    raise RuntimeError("BigQuery API request retries were exhausted")
++
++
++def validate_table(table: str, billing_project_id: str) -> str:
++    match = TABLE_PATTERN.fullmatch(table)
++    if not match:
++        raise ValueError("--table must be a fully-qualified project.dataset.table identifier")
++    if match.group("project") != billing_project_id:
++        raise ValueError("The BigQuery table project must match --billing-project-id")
++    return f"`{match.group('project')}.{match.group('dataset')}.{match.group('table')}`"
++
++
++def build_sql(quoted_table: str) -> str:
++    return f"""SELECT
++  DATE(usage_start_time) AS usage_date,
++  billing_account_id AS billing_account_id,
++  currency AS currency,
++  COALESCE(project.id, '') AS billed_project_id,
++  COALESCE(service.description, 'Unallocated') AS service_name,
++  COALESCE(location.region, 'all') AS region,
++  COALESCE(cost_type, 'regular') AS cost_type,
++  SUM(cost + IFNULL((SELECT SUM(credit.amount) FROM UNNEST(credits) AS credit), 0)) AS net_cost
++FROM {quoted_table}
++WHERE billing_account_id = @billing_account_id
++  AND usage_start_time >= TIMESTAMP(@start_date)
++  AND usage_start_time < TIMESTAMP(@end_date)
++GROUP BY usage_date, billing_account_id, currency, billed_project_id, service_name, region, cost_type
++ORDER BY usage_date, billed_project_id, region, service_name, cost_type"""
++
++
++def _row_values(result: dict) -> list[dict]:
++    schema = result.get("schema", {}).get("fields") or []
++    names = [field.get("name") for field in schema]
++    rows = []
++    for row in result.get("rows") or []:
++        values = row.get("f") or []
++        if len(values) != len(names):
++            raise ValueError("BigQuery returned a row with an unexpected field count")
++        rows.append({name: item.get("v") for name, item in zip(names, values, strict=True)})
++    return rows
++
++
++def build_observations(rows: list[dict], *, billing_project_id: str, billing_account_id: str) -> list[dict]:
++    grouped: dict[tuple, Decimal] = {}
++    for row in rows:
++        returned_billing_id = str(row.get("billing_account_id") or "").strip()
++        if returned_billing_id != billing_account_id:
++            raise ValueError("BigQuery returned a row outside the requested billing account")
++        day = parse_provider_day(row.get("usage_date"))
++        currency = str(row.get("currency") or "").strip().upper()
++        if not re.fullmatch(r"[A-Z]{3}", currency):
++            raise ValueError("BigQuery returned an invalid currency code")
++        billed_project = str(row.get("billed_project_id") or "").strip()
++        if billed_project and not PROJECT_PATTERN.fullmatch(billed_project):
++            raise ValueError("BigQuery returned an invalid billed project ID")
++        account_id = billed_project or billing_project_id
++        if not PROJECT_PATTERN.fullmatch(account_id):
++            raise ValueError("The billing project ID is not a valid Google Cloud project ID")
++        service = str(row.get("service_name") or "Unallocated").strip() or "Unallocated"
++        region = str(row.get("region") or "all").strip() or "all"
++        if len(region) > 64:
++            region = safe_service_code("GCP", region)[:64]
++        cost_type = str(row.get("cost_type") or "regular").strip() or "regular"
++        amount = money(row.get("net_cost"))
++        key = (day, account_id, region, currency, service, cost_type, billed_project)
++        grouped[key] = grouped.get(key, Decimal("0")) + amount
++
++    by_observation: dict[tuple, list[tuple[str, Decimal, dict[str, str]]]] = {}
++    for (day, account_id, region, currency, service, cost_type, billed_project), amount in grouped.items():
++        key = (day, account_id, region, currency)
++        tags = {
++            "billing_account_id": billing_account_id,
++            "cost_type": cost_type[:64],
++            "allocation_status": "allocated" if billed_project else "unallocated",
++        }
++        if billed_project:
++            tags["billed_project_id"] = billed_project
++        by_observation.setdefault(key, []).append((service, amount, tags))
++
++    observations = []
++    for (day, account_id, region, currency), items in sorted(by_observation.items()):
++        line_items = [as_observation_line(
++            safe_service_code("GCP", service, f" / {tags.get('cost_type', 'regular')}"),
++            amount, {**tags, "service_name": service[:200]},
++        ) for service, amount, tags in sorted(items, key=lambda item: (item[0], item[2].get("cost_type", "")))]
++        if len(line_items) > 500:
++            raise ValueError(f"GCP observation {day} for project {account_id} in {region} has more than 500 lines")
++        if len({item["service_code"] for item in line_items}) != len(line_items):
++            raise ValueError("GCP service names collide after normalization; split the source export before importing")
++        total = sum((Decimal(item["amount"]) for item in line_items), Decimal("0"))
++        observations.append({
++            "provider": "gcp", "account_id": account_id, "region": region[:64] or "all",
++            "observed_on": day.isoformat(), "currency": currency, "total_amount": str(total),
++            "source_name": "Google Cloud Billing BigQuery net cost (cost plus credits)",
++            "source_reference": f"https://console.cloud.google.com/bigquery?project={billing_project_id}",
++            "line_items": line_items,
++        })
++    keys = [(item["account_id"], item["region"], item["observed_on"]) for item in observations]
++    if len(keys) != len(set(keys)):
++        raise ValueError("GCP billing export has multiple currencies for the same project, region and date; the FinOps ledger requires one currency per daily observation")
++    if len(observations) > MAX_OBSERVATIONS:
++        raise ValueError(f"Google Cloud export produced more than {MAX_OBSERVATIONS} daily observations; reduce the date range or narrow the source scope before importing")
++    return observations
++
++
++def query_bigquery(*, billing_project_id: str, table: str, billing_account_id: str,
++                   start_day: date, end_day: date, token: str, max_bytes_billed: int) -> list[dict]:
++    quoted_table = validate_table(table, billing_project_id)
++    url = f"https://{BIGQUERY_HOST}/bigquery/v2/projects/{quote(billing_project_id, safe='')}/queries"
++    body = {
++        "query": build_sql(quoted_table), "useLegacySql": False, "parameterMode": "NAMED",
++        "queryParameters": [
++            {"name": "billing_account_id", "parameterType": {"type": "STRING"}, "parameterValue": {"value": billing_account_id}},
++            {"name": "start_date", "parameterType": {"type": "DATE"}, "parameterValue": {"value": start_day.isoformat()}},
++            {"name": "end_date", "parameterType": {"type": "DATE"}, "parameterValue": {"value": end_day.isoformat()}},
++        ],
++        "maximumBytesBilled": str(max_bytes_billed), "useQueryCache": True, "timeoutMs": 10000,
++        "maxResults": 10000,
++    }
++    result = request_json(url, token, method="POST", body=body)
++    job = result.get("jobReference") or {}
++    job_id = job.get("jobId")
++    location = job.get("location")
++    deadline = time.monotonic() + 600
++    delay = 1
++    while not result.get("jobComplete", False):
++        if not job_id or time.monotonic() >= deadline:
++            raise RuntimeError("BigQuery query did not finish within the 10-minute safety limit")
++        poll_url = f"https://{BIGQUERY_HOST}/bigquery/v2/projects/{quote(billing_project_id, safe='')}/queries/{quote(job_id, safe='')}"
++        if location:
++            poll_url += f"?location={quote(str(location), safe='')}"
++        time.sleep(delay)
++        delay = min(8, delay * 2)
++        result = request_json(poll_url, token, method="GET")
++    rows = _row_values(result)
++    page_token = result.get("pageToken")
++    seen_page_tokens = set()
++    while page_token:
++        if page_token in seen_page_tokens:
++            raise RuntimeError("BigQuery returned a repeated pagination token")
++        seen_page_tokens.add(page_token)
++        if len(rows) > 100_000:
++            raise RuntimeError("BigQuery result exceeded the 100,000-row safety limit")
++        page_url = f"https://{BIGQUERY_HOST}/bigquery/v2/projects/{quote(billing_project_id, safe='')}/queries/{quote(job_id or '', safe='')}?maxResults=10000&pageToken={quote(str(page_token), safe='')}"
++        if location:
++            page_url += f"&location={quote(str(location), safe='')}"
++        page = request_json(page_url, token, method="GET")
++        rows.extend(_row_values(page))
++        page_token = page.get("pageToken")
++    if len(rows) > 100_000:
++        raise RuntimeError("BigQuery result exceeded the 100,000-row safety limit")
++    errors = result.get("errors") or []
++    if errors:
++        message = str(errors[0].get("message", "query failed"))[:400]
++        raise RuntimeError(f"BigQuery query failed: {message}")
++    return build_observations(rows, billing_project_id=billing_project_id, billing_account_id=billing_account_id)
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description="Export daily Google Cloud Billing BigQuery data into BYOC FinOps JSON.")
++    parser.add_argument("--billing-project-id", required=True, help="Project hosting the BigQuery billing export table")
++    parser.add_argument("--table", required=True, help="Fully qualified project.dataset.table billing export identifier")
++    parser.add_argument("--billing-account-id", required=True, help="Cloud Billing account ID, e.g. 010101-F0FFF0-10X10X")
++    parser.add_argument("--days", type=int, default=30)
++    parser.add_argument("--start", help="Inclusive start date YYYY-MM-DD")
++    parser.add_argument("--end", help="Exclusive end date YYYY-MM-DD; defaults to today")
++    parser.add_argument("--max-bytes-billed", type=int, default=10 * 1024**3, help="BigQuery maximumBytesBilled cap (default 10 GiB)")
++    parser.add_argument("--output", default="byoc-gcp-daily-spend.json")
++    args = parser.parse_args()
++    try:
++        if not PROJECT_PATTERN.fullmatch(args.billing_project_id):
++            raise ValueError("--billing-project-id must be a valid Google Cloud project ID")
++        if not BILLING_ACCOUNT_PATTERN.fullmatch(args.billing_account_id):
++            raise ValueError("--billing-account-id must use the Google Cloud billing account ID format")
++        if args.max_bytes_billed < 1 or args.max_bytes_billed > 10 * 1024**12:
++            raise ValueError("--max-bytes-billed must be between 1 byte and 10 TiB")
++        start_day, end_day = validate_date_range(args.start, args.end, args.days)
++        token = _run_gcloud_token()
++        observations = query_bigquery(
++            billing_project_id=args.billing_project_id, table=args.table,
++            billing_account_id=args.billing_account_id, start_day=start_day,
++            end_day=end_day, token=token, max_bytes_billed=args.max_bytes_billed,
++        )
++        path = write_private_json(args.output, observations)
++    except Exception as exc:  # noqa: BLE001
++        print(f"Google Cloud FinOps export failed: {exc}", file=sys.stderr)
++        return 2
++    print(f"Exported {len(observations)} daily project/region observations from billing account {args.billing_account_id}.")
++    print(f"Date range: {start_day.isoformat()} through {(end_day - timedelta(days=1)).isoformat()} (inclusive)")
++    print(f"Output: {path} ({private_file_permission_description()})")
++    print("Metric: BigQuery cost plus credits; reconcile taxes, adjustments and invoice timing with Cloud Billing.")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/finops_cloud_common_v038.py b/scripts/finops_cloud_common_v038.py
+new file mode 100644
+index 0000000..ea99592
+--- /dev/null
++++ b/scripts/finops_cloud_common_v038.py
+@@ -0,0 +1,117 @@
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import re
++import tempfile
++from datetime import date, timedelta
++from decimal import Decimal, ROUND_HALF_UP
++from pathlib import Path
++from typing import Any
++from urllib.request import HTTPRedirectHandler, build_opener
++
++MAX_EXPORT_DAYS = 400
++MAX_OBSERVATIONS = 400
++MAX_LINE_ITEMS = 500
++
++
++class _NoRedirect(HTTPRedirectHandler):
++    def redirect_request(self, req, fp, code, msg, headers, newurl):
++        return None
++
++
++_HTTPS_OPENER = build_opener(_NoRedirect())
++
++
++def open_no_redirect(request, *, timeout: int):
++    """Open a credential-bearing HTTPS request without following redirects."""
++    return _HTTPS_OPENER.open(request, timeout=timeout)
++
++
++def money(value: Any) -> Decimal:
++    try:
++        result = Decimal(str(value))
++    except Exception as exc:  # noqa: BLE001
++        raise ValueError("Cost amount is not a valid decimal") from exc
++    if not result.is_finite():
++        raise ValueError("Cost amount must be finite")
++    if abs(result) > Decimal("1000000000000"):
++        raise ValueError("Cost amount exceeds the FinOps import limit")
++    return result.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
++
++
++def safe_service_code(prefix: str, value: str, suffix: str = "") -> str:
++    raw = f"{prefix}:{value}{suffix}"
++    clean = re.sub(r"[^A-Za-z0-9_.:/ -]+", "_", raw.strip())
++    clean = re.sub(r"\s+", " ", clean).strip()
++    if not clean:
++        clean = f"{prefix}:Unallocated"
++    if len(clean) > 120:
++        digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:10]
++        clean = f"{clean[:109]}-{digest}"
++    return clean
++
++
++def parse_provider_day(value: Any) -> date:
++    raw = str(value).strip()
++    if re.fullmatch(r"\d{8}", raw):
++        return date(int(raw[:4]), int(raw[4:6]), int(raw[6:8]))
++    try:
++        return date.fromisoformat(raw[:10])
++    except ValueError as exc:
++        raise ValueError(f"Provider returned an invalid usage date: {raw[:32]!r}") from exc
++
++
++def validate_date_range(start: str | None, end: str | None, days: int) -> tuple[date, date]:
++    if days < 1 or days > MAX_EXPORT_DAYS:
++        raise ValueError(f"--days must be between 1 and {MAX_EXPORT_DAYS}")
++    end_day = date.fromisoformat(end) if end else date.today()
++    start_day = date.fromisoformat(start) if start else end_day - timedelta(days=days)
++    if start_day >= end_day or (end_day - start_day).days > MAX_EXPORT_DAYS:
++        raise ValueError(f"Date range must be ordered and no longer than {MAX_EXPORT_DAYS} days")
++    if end_day > date.today():
++        raise ValueError("The exclusive end date cannot be in the future")
++    return start_day, end_day
++
++
++def private_file_permission_description() -> str:
++    if os.name == "posix":
++        return "POSIX mode 0600 (owner read/write only)"
++    return "inherited operating-system file ACL; restrict the destination directory to the customer operator"
++
++
++def write_private_json(output: str | Path, value: Any) -> Path:
++    path = Path(output).expanduser().resolve()
++    path.parent.mkdir(parents=True, exist_ok=True)
++    payload = (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
++    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
++    temporary = Path(temporary_name)
++    try:
++        if os.name == "posix":
++            os.fchmod(fd, 0o600)
++        with os.fdopen(fd, "wb") as stream:
++            stream.write(payload)
++            stream.flush()
++            os.fsync(stream.fileno())
++        os.replace(temporary, path)
++        if os.name == "posix":
++            os.chmod(path, 0o600)
++    except Exception:
++        try:
++            os.close(fd)
++        except OSError:
++            pass
++        temporary.unlink(missing_ok=True)
++        raise
++    return path
++
++
++def as_observation_line(service_code: str, amount: Decimal, tags: dict[str, str] | None = None) -> dict:
++    return {
++        "service_code": service_code,
++        "amount": str(amount),
++        "usage_quantity": None,
++        "usage_unit": None,
++        "tags": tags or {},
++    }
+diff --git a/scripts/import-finops-spend-v038.py b/scripts/import-finops-spend-v038.py
+new file mode 100755
+index 0000000..5a92c06
+--- /dev/null
++++ b/scripts/import-finops-spend-v038.py
+@@ -0,0 +1,225 @@
++#!/usr/bin/env python3
++"""Upload provider-normalized daily cost observations to the authenticated BYOC FinOps API."""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import sys
++import time
++import uuid
++from datetime import date
++from decimal import Decimal, InvalidOperation
++from pathlib import Path
++from urllib.error import HTTPError, URLError
++from urllib.parse import urlparse
++from urllib.request import HTTPRedirectHandler, Request, build_opener
++
++MAX_INPUT_BYTES = 20 * 1024 * 1024
++MAX_OBSERVATIONS = 400
++MAX_LINE_ITEMS = 500
++
++
++class _NoRedirect(HTTPRedirectHandler):
++    def redirect_request(self, req, fp, code, msg, headers, newurl):
++        return None
++
++
++def _decimal(value, label: str) -> Decimal:
++    try:
++        parsed = Decimal(str(value))
++    except (InvalidOperation, TypeError, ValueError) as exc:
++        raise ValueError(f"{label} must be a valid decimal") from exc
++    if not parsed.is_finite() or abs(parsed) > Decimal("1000000000000"):
++        raise ValueError(f"{label} must be finite and within the FinOps API limit")
++    return parsed
++
++
++def validate_observations(raw: object, org_id: str) -> list[dict]:
++    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_OBSERVATIONS:
++        raise ValueError(f"Input must be a JSON array containing 1 to {MAX_OBSERVATIONS} observations")
++    if not isinstance(org_id, str) or not 3 <= len(org_id) <= 128:
++        raise ValueError("--org-id must contain between 3 and 128 characters")
++    normalized = []
++    seen_observations = set()
++    for index, original in enumerate(raw):
++        if not isinstance(original, dict):
++            raise ValueError(f"Observation {index + 1} must be a JSON object")
++        allowed = {"provider", "account_id", "region", "observed_on", "currency", "total_amount", "source_name", "source_reference", "line_items"}
++        unexpected = sorted(set(original) - allowed - {"org_id"})
++        if unexpected:
++            raise ValueError(f"Observation {index + 1} has unsupported fields: {', '.join(unexpected)}")
++        row = {key: value for key, value in original.items() if key != "org_id"}
++        provider = row.get("provider")
++        account_id = row.get("account_id")
++        if provider not in {"aws", "azure", "gcp"}:
++            raise ValueError(f"Observation {index + 1} has an unsupported provider")
++        if not isinstance(account_id, str) or not 3 <= len(account_id) <= 128:
++            raise ValueError(f"Observation {index + 1} has an invalid account_id")
++        if provider == "aws" and not re.fullmatch(r"\d{12}", account_id):
++            raise ValueError(f"Observation {index + 1}: AWS account_id must contain 12 digits")
++        if provider == "azure":
++            try:
++                canonical_account_id = str(uuid.UUID(account_id))
++            except ValueError as exc:
++                raise ValueError(f"Observation {index + 1}: Azure account_id must be a subscription UUID") from exc
++            row["account_id"] = canonical_account_id
++            account_id = canonical_account_id
++        if provider == "gcp" and not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", account_id):
++            raise ValueError(f"Observation {index + 1}: GCP account_id must be a Google Cloud project ID")
++        observed_on = row.get("observed_on")
++        try:
++            parsed_day = date.fromisoformat(str(observed_on))
++        except ValueError as exc:
++            raise ValueError(f"Observation {index + 1} has an invalid observed_on date") from exc
++        if parsed_day.isoformat() != observed_on or parsed_day > date.today():
++            raise ValueError(f"Observation {index + 1} must use a completed ISO date")
++        currency = row.get("currency")
++        if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
++            raise ValueError(f"Observation {index + 1} has an invalid three-letter uppercase currency")
++        region = row.get("region", "all")
++        if not isinstance(region, str) or not 2 <= len(region) <= 64:
++            raise ValueError(f"Observation {index + 1} has an invalid region")
++        source_name = row.get("source_name")
++        if not isinstance(source_name, str) or not 2 <= len(source_name) <= 120:
++            raise ValueError(f"Observation {index + 1} has an invalid source_name")
++        source_reference = row.get("source_reference")
++        if source_reference is not None and (not isinstance(source_reference, str) or len(source_reference) > 1000 or not source_reference.startswith("https://")):
++            raise ValueError(f"Observation {index + 1} source_reference must be HTTPS")
++        total = _decimal(row.get("total_amount"), f"Observation {index + 1} total_amount")
++        lines = row.get("line_items")
++        if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_LINE_ITEMS:
++            raise ValueError(f"Observation {index + 1} must contain 1 to {MAX_LINE_ITEMS} line items")
++        line_codes = set()
++        line_total = Decimal("0")
++        clean_lines = []
++        for line_index, line in enumerate(lines):
++            if not isinstance(line, dict):
++                raise ValueError(f"Observation {index + 1} line {line_index + 1} must be an object")
++            code = line.get("service_code")
++            if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_.:/ -]{2,120}", code):
++                raise ValueError(f"Observation {index + 1} line {line_index + 1} has an invalid service_code")
++            if code in line_codes:
++                raise ValueError(f"Observation {index + 1} has duplicate service_code values")
++            line_codes.add(code)
++            amount = _decimal(line.get("amount"), f"Observation {index + 1} line amount")
++            usage_quantity = line.get("usage_quantity")
++            if usage_quantity is not None:
++                usage_quantity = _decimal(usage_quantity, f"Observation {index + 1} usage_quantity")
++                if usage_quantity < 0:
++                    raise ValueError(f"Observation {index + 1} usage_quantity cannot be negative")
++            usage_unit = line.get("usage_unit")
++            if usage_unit is not None and (not isinstance(usage_unit, str) or len(usage_unit) > 64):
++                raise ValueError(f"Observation {index + 1} usage_unit must be a string no longer than 64 characters")
++            tags = line.get("tags", {})
++            if not isinstance(tags, dict) or len(tags) > 30 or any(not isinstance(k, str) or not isinstance(v, str) for k, v in tags.items()):
++                raise ValueError(f"Observation {index + 1} line tags must be a string-to-string object with at most 30 entries")
++            clean_lines.append({
++                "service_code": code, "amount": str(amount),
++                "usage_quantity": str(usage_quantity) if usage_quantity is not None else None,
++                "usage_unit": usage_unit, "tags": tags,
++            })
++            line_total += amount
++        if abs(line_total - total) > Decimal("0.01"):
++            raise ValueError(f"Observation {index + 1} line items do not reconcile to total_amount within 0.01")
++        key = (provider, account_id, region, observed_on)
++        if key in seen_observations:
++            raise ValueError(f"Input contains duplicate provider/account/region/date key: {provider}/{account_id}/{region}/{observed_on}")
++        seen_observations.add(key)
++        normalized.append({
++            "org_id": org_id, "provider": provider, "account_id": account_id, "region": region,
++            "observed_on": observed_on, "currency": currency, "total_amount": str(total),
++            "source_name": source_name, "source_reference": source_reference, "line_items": clean_lines,
++        })
++    return normalized
++
++
++def _validate_api_base_url(value: str) -> str:
++    parsed = urlparse(value)
++    if parsed.username or parsed.password or parsed.query or parsed.fragment:
++        raise ValueError("API URL must not include credentials, query parameters or fragments")
++    local_hosts = {"localhost", "127.0.0.1", "::1"}
++    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in local_hosts):
++        raise ValueError("API URL must use HTTPS (plain HTTP is permitted only for localhost testing)")
++    if not parsed.hostname:
++        raise ValueError("API URL must include a hostname")
++    return value.rstrip("/")
++
++
++def post_observation(url: str, token: str, payload: dict, *, timeout: int = 30, retries: int = 3) -> dict:
++    opener = build_opener(_NoRedirect())
++    data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
++    for attempt in range(retries + 1):
++        request = Request(url, data=data, headers={
++            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json",
++        }, method="POST")
++        try:
++            with opener.open(request, timeout=timeout) as response:
++                body = response.read(1024 * 1024 + 1)
++            if len(body) > 1024 * 1024:
++                raise RuntimeError("FinOps API response exceeded the 1 MiB safety limit")
++            return json.loads(body.decode("utf-8")) if body else {}
++        except HTTPError as exc:
++            detail = exc.read(2048).decode("utf-8", errors="replace")
++            if exc.code in {408, 429, 500, 502, 503, 504} and attempt < retries:
++                retry_after = exc.headers.get("Retry-After", "")
++                delay = int(retry_after) if retry_after.isdigit() else 2 ** attempt
++                time.sleep(min(20, max(1, delay)))
++                continue
++            raise RuntimeError(f"FinOps API returned HTTP {exc.code}: {detail[:500]}") from exc
++        except URLError as exc:
++            if attempt < retries:
++                time.sleep(2 ** attempt)
++                continue
++            raise RuntimeError(f"FinOps API request failed: {exc.reason}") from exc
++        except json.JSONDecodeError as exc:
++            raise RuntimeError("FinOps API returned invalid JSON") from exc
++    raise RuntimeError("FinOps API retries were exhausted")
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description="Upload normalized daily cloud costs to the selected BYOC workspace.")
++    parser.add_argument("--input", required=True, help="JSON array from one of the provider export helpers")
++    parser.add_argument("--org-id", required=True, help="Target BYOC organization/workspace ID")
++    parser.add_argument("--api-base-url", default=os.getenv("BYOC_FINOPS_API_BASE_URL"), help="BYOC HTTPS API origin (or localhost for development)")
++    parser.add_argument("--dry-run", action="store_true", help="Validate the file and print counts without sending it")
++    parser.add_argument("--timeout", type=int, default=30)
++    args = parser.parse_args()
++    try:
++        path = Path(args.input).expanduser()
++        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
++            raise ValueError(f"Input must be a regular JSON file no larger than {MAX_INPUT_BYTES // (1024 * 1024)} MiB")
++        raw = json.loads(path.read_text(encoding="utf-8"))
++        observations = validate_observations(raw, args.org_id)
++        if args.dry_run:
++            print(f"Validated {len(observations)} observations; no data was sent.")
++            return 0
++        if not args.api_base_url:
++            raise ValueError("Set --api-base-url or BYOC_FINOPS_API_BASE_URL")
++        token = os.getenv("BYOC_FINOPS_API_TOKEN", "")
++        if len(token) < 100 or any(char.isspace() for char in token):
++            raise ValueError("Set BYOC_FINOPS_API_TOKEN to a current Keycloak access token (do not pass it on the command line)")
++        if args.timeout < 1 or args.timeout > 120:
++            raise ValueError("--timeout must be between 1 and 120 seconds")
++        base_url = _validate_api_base_url(args.api_base_url)
++        endpoint = f"{base_url}/v1/finops/spend/daily"
++        imported = unchanged = 0
++        for index, observation in enumerate(observations, start=1):
++            result = post_observation(endpoint, token, observation, timeout=args.timeout)
++            status = result.get("status")
++            if status == "already_imported":
++                unchanged += 1
++            elif status in {"imported", "replaced"}:
++                imported += 1
++            else:
++                raise RuntimeError(f"FinOps API returned an unexpected import result for observation {index}: {status!r}")
++        print(f"FinOps import complete: {imported} imported/corrected, {unchanged} unchanged, {len(observations)} total.")
++        return 0
++    except Exception as exc:  # noqa: BLE001
++        print(f"FinOps import failed: {exc}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/tests/test_finops_cloud_connectors_v038.py b/scripts/tests/test_finops_cloud_connectors_v038.py
+new file mode 100644
+index 0000000..34b408f
+--- /dev/null
++++ b/scripts/tests/test_finops_cloud_connectors_v038.py
+@@ -0,0 +1,251 @@
++from __future__ import annotations
++
++import importlib.util
++import sys
++from datetime import date, timedelta
++from decimal import Decimal
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++SCRIPTS = ROOT / "scripts"
++if str(SCRIPTS) not in sys.path:
++    sys.path.insert(0, str(SCRIPTS))
++
++
++def load_script(filename: str, module_name: str):
++    path = SCRIPTS / filename
++    spec = importlib.util.spec_from_file_location(module_name, path)
++    assert spec and spec.loader
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++azure = load_script("export-azure-cost-management-v038.py", "azure_finops_v038")
++gcp = load_script("export-gcp-billing-bigquery-v038.py", "gcp_finops_v038")
++uploader = load_script("import-finops-spend-v038.py", "finops_import_v038")
++
++
++def test_azure_export_normalizes_daily_service_and_region_rows():
++    props = {
++        "columns": [
++            {"name": "Currency"}, {"name": "UsageDate"}, {"name": "ResourceLocation"},
++            {"name": "PreTaxCost"}, {"name": "ServiceName"},
++        ],
++        "rows": [
++            ["USD", 20261228, "eastus", 1.25, "Virtual Machines"],
++            ["USD", 20261228, "eastus", 2.50, "Storage"],
++            ["USD", 20261228, "westeurope", -0.25, "Credits"],
++        ],
++    }
++    rows = azure.build_observations(props, subscription_id="12345678-1234-1234-1234-123456789abc")
++    assert len(rows) == 2
++    east = next(row for row in rows if row["region"] == "eastus")
++    assert east["observed_on"] == "2026-12-28"
++    assert Decimal(east["total_amount"]) == Decimal("3.7500")
++    assert {line["service_code"] for line in east["line_items"]} == {"Azure:Virtual Machines", "Azure:Storage"}
++    assert all(line["tags"]["cost_metric"] == "PreTaxCost" for line in east["line_items"])
++
++
++def test_azure_export_rejects_missing_required_column_and_external_next_link():
++    with pytest.raises(ValueError, match="missing required columns"):
++        azure.build_observations({"columns": [{"name": "UsageDate"}], "rows": []}, subscription_id="12345678-1234-1234-1234-123456789abc")
++    with pytest.raises(RuntimeError, match="unsafe pagination URL"):
++        azure._safe_management_url("https://attacker.example/subscriptions/12345678-1234-1234-1234-123456789abc/providers/Microsoft.CostManagement/query", "12345678-1234-1234-1234-123456789abc")
++
++
++def test_azure_export_rejects_mixed_currency_for_same_daily_scope():
++    props = {
++        "columns": [{"name": name} for name in ("PreTaxCost", "ServiceName", "ResourceLocation", "UsageDate", "Currency")],
++        "rows": [[1, "Compute", "eastus", 20261228, "USD"], [1, "Storage", "eastus", 20261228, "EUR"]],
++    }
++    with pytest.raises(ValueError, match="multiple currencies"):
++        azure.build_observations(props, subscription_id="12345678-1234-1234-1234-123456789abc")
++
++
++def test_gcp_table_identifier_is_strict_and_bound_to_billing_project():
++    assert gcp.validate_table("billing-project.billing_export.gcp_billing_export_v1_ABC", "billing-project") == "`billing-project.billing_export.gcp_billing_export_v1_ABC`"
++    with pytest.raises(ValueError, match="fully-qualified"):
++        gcp.validate_table("billing-project.billing_export.table; DROP TABLE x", "billing-project")
++    with pytest.raises(ValueError, match="must match"):
++        gcp.validate_table("other-project.billing_export.table", "billing-project")
++
++
++def test_gcp_sql_uses_parameters_and_includes_credits():
++    sql = gcp.build_sql("`billing-project.billing_export.table`")
++    assert "@billing_account_id" in sql
++    assert "@start_date" in sql and "@end_date" in sql
++    assert "UNNEST(credits)" in sql
++    assert "GROUP BY usage_date" in sql
++    assert "billing-project.billing_export.table" in sql
++    with pytest.raises(RuntimeError, match="non-BigQuery HTTPS endpoint"):
++        gcp._safe_api_url("https://attacker.example/bigquery/v2/projects/billing-project/queries")
++
++
++def test_gcp_export_groups_by_billed_project_region_and_cost_type():
++    billing_id = "010101-F0FFF0-10X10X"
++    rows = [
++        {"usage_date": "2026-12-28", "billing_account_id": billing_id, "currency": "USD", "billed_project_id": "app-prod-1", "service_name": "Compute Engine", "region": "us-central1", "cost_type": "regular", "net_cost": "10.125"},
++        {"usage_date": "2026-12-28", "billing_account_id": billing_id, "currency": "USD", "billed_project_id": "app-prod-1", "service_name": "Compute Engine", "region": "us-central1", "cost_type": "regular", "net_cost": "-1.125"},
++        {"usage_date": "2026-12-28", "billing_account_id": billing_id, "currency": "USD", "billed_project_id": "app-prod-1", "service_name": "Cloud Storage", "region": "us-central1", "cost_type": "regular", "net_cost": "3.00"},
++        {"usage_date": "2026-12-28", "billing_account_id": billing_id, "currency": "USD", "billed_project_id": "", "service_name": "Support", "region": "global", "cost_type": "tax", "net_cost": "2.00"},
++    ]
++    result = gcp.build_observations(rows, billing_project_id="billing-project", billing_account_id=billing_id)
++    assert len(result) == 2
++    allocated = next(row for row in result if row["account_id"] == "app-prod-1")
++    assert Decimal(allocated["total_amount"]) == Decimal("12.0000")
++    assert len(allocated["line_items"]) == 2
++    unallocated = next(row for row in result if row["account_id"] == "billing-project")
++    assert unallocated["line_items"][0]["tags"]["allocation_status"] == "unallocated"
++    assert unallocated["line_items"][0]["tags"]["billing_account_id"] == billing_id
++
++
++def test_gcp_export_rejects_cross_billing_account_rows_and_multiple_currencies():
++    base = {"usage_date": "2026-12-28", "billing_account_id": "010101-F0FFF0-10X10X", "currency": "USD", "billed_project_id": "app-prod-1", "service_name": "Compute", "region": "us-central1", "cost_type": "regular", "net_cost": "1.00"}
++    with pytest.raises(ValueError, match="outside the requested"):
++        gcp.build_observations([{**base, "billing_account_id": "999999-AAAAAA-BBBBBB"}], billing_project_id="billing-project", billing_account_id="010101-F0FFF0-10X10X")
++    with pytest.raises(ValueError, match="multiple currencies"):
++        gcp.build_observations([base, {**base, "currency": "EUR", "net_cost": "2.00"}], billing_project_id="billing-project", billing_account_id="010101-F0FFF0-10X10X")
++
++
++def test_gcp_bigquery_rows_are_decoded_using_schema_names():
++    result = {
++        "schema": {"fields": [{"name": "usage_date"}, {"name": "net_cost"}]},
++        "rows": [{"f": [{"v": "2026-12-28"}, {"v": "1.25"}]}],
++    }
++    assert gcp._row_values(result) == [{"usage_date": "2026-12-28", "net_cost": "1.25"}]
++
++
++def valid_observation(**overrides):
++    row = {
++        "provider": "aws", "account_id": "123456789012", "region": "all",
++        "observed_on": (date.today() - timedelta(days=1)).isoformat(), "currency": "USD",
++        "total_amount": "3.00", "source_name": "AWS Cost Explorer UnblendedCost",
++        "source_reference": "https://console.aws.amazon.com/costmanagement/home",
++        "line_items": [{"service_code": "AWS:EC2", "amount": "3.00", "usage_quantity": None, "usage_unit": None, "tags": {}}],
++    }
++    row.update(overrides)
++    return row
++
++
++def test_importer_injects_workspace_and_rejects_duplicate_daily_keys():
++    rows = uploader.validate_observations([valid_observation(org_id="attacker-org")], "org_correct")
++    assert rows[0]["org_id"] == "org_correct"
++    assert rows[0]["org_id"] != "attacker-org"
++    with pytest.raises(ValueError, match="duplicate provider/account/region/date"):
++        uploader.validate_observations([valid_observation(), valid_observation()], "org_correct")
++
++
++def test_importer_rejects_bad_reconciliation_and_future_dates():
++    with pytest.raises(ValueError, match="do not reconcile"):
++        uploader.validate_observations([valid_observation(total_amount="4.00")], "org_correct")
++    future = (date.today() + timedelta(days=1)).isoformat()
++    with pytest.raises(ValueError, match="completed ISO date"):
++        uploader.validate_observations([valid_observation(observed_on=future)], "org_correct")
++
++
++def test_importer_enforces_https_and_allows_localhost_for_development():
++    assert uploader._validate_api_base_url("http://127.0.0.1:8002") == "http://127.0.0.1:8002"
++    assert uploader._validate_api_base_url("https://finops.example.com/") == "https://finops.example.com"
++    with pytest.raises(ValueError, match="must use HTTPS"):
++        uploader._validate_api_base_url("http://finops.example.com")
++    with pytest.raises(ValueError, match="credentials"):
++        uploader._validate_api_base_url("https://user:pass@finops.example.com")
++
++
++def test_importer_disables_redirect_forwarding():
++    redirect = uploader._NoRedirect()
++    assert redirect.redirect_request(None, None, 302, "Found", {}, "https://attacker.example") is None
++
++
++def test_cloud_export_shared_helpers_bound_dates_and_write_private_files(tmp_path):
++    from finops_cloud_common_v038 import validate_date_range, write_private_json
++
++    today = date.today()
++    start, end = validate_date_range(None, None, 7)
++    assert (end - start).days == 7
++    with pytest.raises(ValueError, match="cannot be in the future"):
++        validate_date_range(None, (today + timedelta(days=1)).isoformat(), 7)
++    target = write_private_json(tmp_path / "cost-export.json", [{"total_amount": "1.00"}])
++    assert target.read_text(encoding="utf-8").startswith("[\n")
++    if sys.platform != "win32":
++        assert target.stat().st_mode & 0o777 == 0o600
++
++
++def test_importer_posts_bearer_token_and_payload_without_logging_it(monkeypatch):
++    class Response:
++        def __enter__(self):
++            return self
++
++        def __exit__(self, *_args):
++            return False
++
++        def read(self, _limit):
++            return b'{"status":"imported"}'
++
++    class FakeOpener:
++        def open(self, request, timeout):
++            assert request.full_url == "https://finops.example.com/v1/finops/spend/daily"
++            assert request.get_header("Authorization") == "Bearer test-access-token"
++            assert timeout == 30
++            return Response()
++
++    monkeypatch.setattr(uploader, "build_opener", lambda _handler: FakeOpener())
++    result = uploader.post_observation(
++        "https://finops.example.com/v1/finops/spend/daily",
++        "test-access-token", {"org_id": "org_correct"},
++    )
++    assert result == {"status": "imported"}
++
++
++def test_importer_retries_transient_http_responses_with_bounded_retry(monkeypatch):
++    from io import BytesIO
++    from urllib.error import HTTPError
++
++    class Response:
++        def __enter__(self):
++            return self
++
++        def __exit__(self, *_args):
++            return False
++
++        def read(self, _limit):
++            return b'{"status":"already_imported"}'
++
++    class FakeOpener:
++        def __init__(self):
++            self.calls = 0
++
++        def open(self, request, timeout):
++            self.calls += 1
++            if self.calls == 1:
++                raise HTTPError(request.full_url, 503, "Unavailable", {"Retry-After": "1"}, BytesIO(b"busy"))
++            return Response()
++
++    fake = FakeOpener()
++    monkeypatch.setattr(uploader, "build_opener", lambda _handler: fake)
++    monkeypatch.setattr(uploader.time, "sleep", lambda _seconds: None)
++    result = uploader.post_observation("https://finops.example.com/v1/finops/spend/daily", "token", {})
++    assert fake.calls == 2
++    assert result["status"] == "already_imported"
++
++
++def test_azure_export_fails_closed_above_daily_observation_limit():
++    columns = [{"name": name} for name in ("PreTaxCost", "ServiceName", "ResourceLocation", "UsageDate", "Currency")]
++    rows = [[1, "Compute", f"region-{index:04d}", 20261228, "USD"] for index in range(401)]
++    with pytest.raises(ValueError, match="more than 400 daily observations"):
++        azure.build_observations({"columns": columns, "rows": rows}, subscription_id="12345678-1234-1234-1234-123456789abc")
++
++
++def test_gcp_export_fails_closed_above_daily_observation_limit():
++    billing_id = "010101-F0FFF0-10X10X"
++    rows = [
++        {"usage_date": "2026-12-28", "billing_account_id": billing_id, "currency": "USD",
++         "billed_project_id": f"project-{index:04d}", "service_name": "Compute", "region": "us-central1",
++         "cost_type": "regular", "net_cost": "1.00"}
++        for index in range(401)
++    ]
++    with pytest.raises(ValueError, match="more than 400 daily observations"):
++        gcp.build_observations(rows, billing_project_id="billing-project", billing_account_id=billing_id)
+diff --git a/services/architecture-advisor-service/tests/test_finops.py b/services/architecture-advisor-service/tests/test_finops.py
+index e1e337f..3e0119a 100755
+--- a/services/architecture-advisor-service/tests/test_finops.py
++++ b/services/architecture-advisor-service/tests/test_finops.py
+@@ -212,3 +212,25 @@ def test_viewer_cannot_import_spend_or_acknowledge_signals(monkeypatch):
+         ack_denied = viewer_api.post(f"/v1/finops/signals/{signal[0]['id']}/acknowledge", params={"org_id": "org_test"})
+     assert import_denied.status_code == 403
+     assert ack_denied.status_code == 403
++
++
++def test_azure_and_gcp_provider_exports_match_the_daily_import_contract(monkeypatch):
++    day = date.today() - timedelta(days=1)
++    with client(monkeypatch) as api:
++        azure_payload = spend_payload(
++            day, "15.00", provider="azure",
++            account_id="12345678-1234-1234-1234-123456789abc",
++            source_name="Azure Cost Management PreTaxCost",
++            source_reference="https://portal.azure.com/",
++        )
++        gcp_payload = spend_payload(
++            day, "25.00", provider="gcp", account_id="billing-project", region="us-central1",
++            source_name="Google Cloud Billing BigQuery net cost (cost plus credits)",
++            source_reference="https://console.cloud.google.com/bigquery?project=billing-project",
++        )
++        azure_result = api.post("/v1/finops/spend/daily", json=azure_payload)
++        gcp_result = api.post("/v1/finops/spend/daily", json=gcp_payload)
++    assert azure_result.status_code == 201, azure_result.text
++    assert gcp_result.status_code == 201, gcp_result.text
++    assert azure_result.json()["status"] == "imported"
++    assert gcp_result.json()["status"] == "imported"
+diff --git a/web/dashboard/app/console/finops/page.tsx b/web/dashboard/app/console/finops/page.tsx
+index 099a425..30e85a1 100755
+--- a/web/dashboard/app/console/finops/page.tsx
++++ b/web/dashboard/app/console/finops/page.tsx
+@@ -190,7 +190,7 @@ export default function FinOpsPage() {
+             <form className="finops-form" onSubmit={(event) => void createBudget(event)}>
+               <label>Budget name<input value={budgetName} onChange={(event) => setBudgetName(event.target.value)} minLength={2} maxLength={120} required/></label>
+               <label>Provider<select value={provider} onChange={(event) => setProvider(event.target.value)}><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option></select></label>
+-              <label>Account / subscription / project ID<input value={accountId} onChange={(event) => setAccountId(event.target.value)} placeholder={provider === "aws" ? "12-digit account ID" : "Optional scope"}/></label>
++              <label>Account / subscription / project ID<input value={accountId} onChange={(event) => setAccountId(event.target.value)} placeholder={provider === "aws" ? "12-digit account ID" : provider === "azure" ? "Subscription UUID" : "Google Cloud project ID"}/></label>
+               <label>Region<input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="all"/></label>
+               <label>Currency<select value={currency} onChange={(event) => setCurrency(event.target.value)}><option>USD</option><option>INR</option><option>EUR</option><option>GBP</option><option>AUD</option><option>CAD</option></select></label>
+               <label>Monthly limit<input type="number" value={monthlyLimit} onChange={(event) => setMonthlyLimit(event.target.value)} min="0.01" max="1000000000000" step="0.01" required/></label>
+@@ -199,12 +199,12 @@ export default function FinOpsPage() {
+             </form>
+           </article>
+           <article className="console-panel">
+-            <div className="console-panel-heading"><div><h2>Import daily actual spend</h2><p>Use a normalized daily export from your cloud cost/billing report.</p></div><span className="console-status pending">Customer-supplied data</span></div>
++            <div className="console-panel-heading"><div><h2>Import daily actual spend</h2><p>Import customer-authorized AWS, Azure or Google Cloud billing data. Provider credentials stay in your own cloud CLI session.</p></div><span className="console-status pending">Customer-supplied data</span></div>
+             <form onSubmit={(event) => void importSpend(event)}>
+               <label className="finops-import-label">Daily observation JSON<textarea className="finops-json" value={importJson} onChange={(event) => setImportJson(event.target.value)} rows={15} spellCheck={false}/></label>
+               <div className="console-studio-actions"><button className="console-button primary" type="submit" disabled={busy !== ""}>{busy === "import" ? "Importing…" : "Import spend observation"}</button></div>
+             </form>
+-            <p className="finops-coverage">Paste one daily JSON object or an array of up to 400 observations exported by the included AWS Cost Explorer helper. The active workspace ID is applied by the dashboard. Line items must reconcile to each day's total. Corrected dates replace prior observations; identical imports are idempotent.</p>
++            <p className="finops-coverage">Paste one daily JSON object or an array of up to 400 observations. Export helpers are available for AWS Cost Explorer, Azure Cost Management and Google Cloud Billing BigQuery; the authenticated CLI importer can also send these files directly over HTTPS. The active workspace ID is applied by the dashboard. Line items must reconcile to each day's total. Corrected dates replace prior observations; identical imports are idempotent. See docs/operations/finops-provider-import-v038.md for provider access and safe import commands.</p>
+           </article>
+         </section>
+ 

@@ -1,0 +1,21 @@
+BYOC v0.39.0 — Interactive console and diagnostics
+
+Implementation overlay files:
+- BUILD_STATUS-v0.39.0.md
+- CHANGELOG-v0.39.0.md
+- PATCH-INSTRUCTIONS-v0.39.0.md
+- PRODUCTION_READINESS-v0.39.0.md
+- BUILD_STATUS.md
+- CHANGELOG.md
+- Makefile
+- web/dashboard/app/console/architectures/page.tsx
+- web/dashboard/app/console/console.css
+- web/dashboard/app/console/diagnostics/page.tsx
+- web/dashboard/app/console/integrations/page.tsx
+- web/dashboard/app/console/overview/page.tsx
+- web/dashboard/components/console-shell.tsx
+- web/dashboard/lib/console-navigation.ts
+- web/dashboard/package.json
+- web/dashboard/scripts/check-console-interactivity.mjs
+
+The standalone Git patch is generated separately as byoc-v0.39.0-interactive-console.patch.
