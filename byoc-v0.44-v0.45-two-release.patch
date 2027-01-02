@@ -1,0 +1,2356 @@
+diff --git a/.env.example b/.env.example
+index 3cb8a26..59aacaa 100755
+--- a/.env.example
++++ b/.env.example
+@@ -115,6 +115,9 @@ PROVISIONING_PORT=8009
+ NEXT_PUBLIC_PROVISIONING_API=http://localhost:8009
+ PROVISIONING_AUTO_CREATE_SCHEMA=true
+ PROVISIONING_EXTERNAL_ID_SECRET=local-only-provisioning-external-id-secret-change-me
++ARCHITECTURE_ADVISOR_URL=http://architecture-advisor-service:8000
++PROVISIONING_FINOPS_PREFLIGHT_REQUIRED=true
++PROVISIONING_BLOCK_OVER_BUDGET=true
+ # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+ PROVISIONING_PLAN_ENCRYPTION_KEY=
+ PROVISIONING_KMS_KEY_ID=
+diff --git a/APPLY-v0.44-v0.45.md b/APPLY-v0.44-v0.45.md
+new file mode 100644
+index 0000000..b033083
+--- /dev/null
++++ b/APPLY-v0.44-v0.45.md
+@@ -0,0 +1,110 @@
++# Apply BYOC v0.44.0 + v0.45.0 (cumulative overlay on v0.43.0)
++
++This bundle contains two consecutive releases. It preserves the v0.43 commercial catalogue and checkout behavior, including Free ₹0, Base ₹35,000, Professional ₹95,000 and Enterprise ₹1,75,000 (annual-equivalent monthly prices), the existing monthly uplift and GST handling.
++
++## 0. Preconditions
++
++- Start from the v0.43.0 checkout whose `make test-release-v043` has completed successfully.
++- Use a clean Git working tree. Keep a database backup and a tested restore path.
++- Do not run the persistent migration against a guessed or production database URL. Review the target, tenant data and maintenance window first.
++
++```bash
++cd /mnt/d/startup.v2/startupv2
++git status --short
++git add -A
++git commit -m "checkpoint before BYOC v0.44-v0.45"
++```
++
++## 1. Extract the bundle
++
++Extract `byoc-v0.44-v0.45-two-release-overlay.zip` into the repository root, preserving its paths. Do not extract into `web/dashboard` or a parent folder.
++
++```bash
++unzip -o byoc-v0.44-v0.45-two-release-overlay.zip -d .
++```
++
++## 2. Install/runtime configuration
++
++Keep the production `INTERNAL_SERVICE_KEY` secret identical for the Architecture Advisor and Provisioning services, but rotate it from the local Compose default using your production secret manager. Do not commit it to `.env`, print it in logs, or send it in tickets.
++
++Keep these controls enabled in production unless your approved policy explicitly differs:
++
++```dotenv
++PROVISIONING_FINOPS_PREFLIGHT_REQUIRED=true
++PROVISIONING_BLOCK_OVER_BUDGET=true
++```
++
++`ARCHITECTURE_ADVISOR_URL` must resolve from both the Provisioning API and worker containers. The cost delta entered by the customer is an estimate, not a provider quote.
++
++## 3. Persistent database migration (required before v0.44 API/worker rollout)
++
++The release test applies migration 0010 to a disposable PostgreSQL database. That is deliberately isolated and does **not** upgrade the persistent environment. Back up the provisioning database, rehearse restore, pause/drain provisioning mutations, and confirm migrations 0001–0009 are already applied.
++
++Ensure the PostgreSQL client (`psql`) is installed in WSL (Ubuntu: `sudo apt-get update && sudo apt-get install -y postgresql-client`). Set the explicitly selected raw PostgreSQL URL through your secret manager or read it without placing the password in shell history (it must start with `postgres://` or `postgresql://`; SQLAlchemy `postgresql+psycopg://` is not accepted by this script):
++
++```bash
++read -rsp 'Provisioning DB URL: ' BYOC_PROVISIONING_MIGRATION_DATABASE_URL; echo
++export BYOC_PROVISIONING_MIGRATION_DATABASE_URL
++make migrate-provisioning-v044
++unset BYOC_PROVISIONING_MIGRATION_DATABASE_URL
++```
++
++The migration command checks that `public.provisioning_plans` exists, applies only `0010_cost_impact_review.sql` transactionally, verifies the new review table columns, and never drops a table or database. Do not deploy v0.44 API/worker code unless this migration succeeds. If the migration fails, stop the rollout and investigate; do not delete or recreate the database.
++
++## 4. Deploy order
++
++1. Deploy the Architecture Advisor service with the same `INTERNAL_SERVICE_KEY` used by Provisioning.
++2. Deploy the Provisioning API and worker after migration 0010 is confirmed.
++3. Deploy the dashboard.
++4. Confirm service health/readiness and verify the new onboarding page with separate owner, admin, developer and viewer accounts.
++
++For a Compose deployment, review the service names and environment file first, then rebuild only the affected services (or use the documented whole-stack deployment procedure):
++
++```bash
++docker compose config --quiet
++docker compose build architecture-advisor-service provisioning-service provisioning-worker dashboard
++docker compose up -d architecture-advisor-service provisioning-service provisioning-worker dashboard
++```
++
++If your Compose file uses different service names, use the exact names from `docker compose config --services`; do not guess.
++
++## 5. Validate the two releases
++
++```bash
++source .venv/bin/activate
++make test-finops-change-impact-v044
++make validate-provisioning-migration-v044
++make test-customer-launch-readiness-v045
++make test-release-v045
++```
++
++`make test-release-v045` inherits all v0.43 release gates, including its mandatory disposable PostgreSQL 16 integration test, then validates migration 0010 on a disposable database and runs the v0.44/v0.45 gates, Ruff, compileall, dashboard lint and production build. A skipped inherited provisioning test is reported as skipped; tests are not removed to produce a green build.
++
++## 6. Production acceptance before enabling customer changes
++
++- Verify migration 0010 and backup/restore on a production-like database.
++- Test owner/admin-only review, cross-tenant denial, plan hash/configuration drift, idempotent replay and conflicting retries.
++- Test within-budget, over-budget, no-budget, currency/account/region mismatch, advisor outage, invalid internal response and budget changes between review and apply.
++- Confirm both API approval and worker pre-apply recheck fail closed when the required FinOps preflight is unavailable.
++- Test only the provider/resource/runtime combinations that are explicitly marked accepted in the product capability matrix.
++- Verify Launch readiness shows unavailable/blocked/unknown states honestly and does not mutate infrastructure.
++- Complete customer-specific security, legal, support, restore and operational acceptance before production workloads are connected.
++
++## 7. Rollback
++
++The 0010 migration is additive. If application rollback is required, stop v0.44 API/worker processes and restore the previous application release while leaving the additive review table and its evidence intact. Do not drop the table as part of a normal application rollback. Reconcile any in-flight provisioning job before restarting workers.
++
++## 8. Where to find the implementation
++
++- FinOps-aware review UI: `web/dashboard/app/console/provisioning/page.tsx`
++- Read-only launch readiness: `web/dashboard/app/console/onboarding/page.tsx`
++- Provisioning migration: `services/provisioning-service/migrations/0010_cost_impact_review.sql`
++- Persistent migration command: `scripts/migrate_provisioning_cost_review_v044.sh`
++- Product/revenue plan: `docs/product/2027-launch-and-revenue-plan.md`
++- Founder sales and demo playbook: `docs/product/2027-sales-outreach-and-demo-playbook.md`
++- Pilot statement of work: `docs/product/customer-pilot-sow-template.md`
++- Shipped/limited capability matrix: `docs/releases/product-capability-matrix-v0.45.0.md`
++
++## Validation note
++
++This bundle was validated with the service suites, Python compilation, script tests and dashboard source-contract checks listed in `BUILD_STATUS-v0.44.0.md` and `BUILD_STATUS-v0.45.0.md`. The final Docker/Terraform/Ruff/TypeScript production build and real PostgreSQL migration must still be executed in the target WSL environment before calling v0.44/v0.45 production-certified.
+diff --git a/BUILD_STATUS-v0.43.0.md b/BUILD_STATUS-v0.43.0.md
+index 01fed40..9dc98fa 100644
+--- a/BUILD_STATUS-v0.43.0.md
++++ b/BUILD_STATUS-v0.43.0.md
+@@ -1,6 +1,6 @@
+ # Build status — v0.43.0
+ 
+-Baseline: v0.42.0 (user-reported full chain passed through Terraform, Docker image build, dashboard production build and all service suites; its final mandatory PostgreSQL gate stopped because `BYOC_PROVISIONING_TEST_DATABASE_URL` was missing).
++Baseline: v0.42.0. The user subsequently supplied the complete `make test-release-v043` output, including a successful disposable PostgreSQL 16 integration run.
+ 
+ ## Implemented
+ 
+@@ -9,7 +9,7 @@ Baseline: v0.42.0 (user-reported full chain passed through Terraform, Docker ima
+ - Mandatory PostgreSQL release runner with local Compose temporary database mode and external disposable-URL mode.
+ - Regression tests and operational/apply documentation.
+ 
+-## Validation run in the isolated build environment
++## Validation recorded from the user's WSL release run
+ 
+ | Check | Result |
+ |---|---:|
+@@ -20,13 +20,16 @@ Baseline: v0.42.0 (user-reported full chain passed through Terraform, Docker ima
+ | Dashboard route validation | Passed |
+ | Dashboard product-surface validation | Passed |
+ | Dashboard interactivity validation | Passed |
+-| Make release target dry-run | Passed; v0.42 mandatory PostgreSQL gate remains in the v0.43 dependency chain |
+-| Ruff | Not run: Ruff executable unavailable in this build environment |
+-| TypeScript/lint + Next.js production build | Not run: dashboard `node_modules` not present in this build environment |
+-| Docker Compose PostgreSQL setup and real PostgreSQL integration test | Not run: Docker executable unavailable in this build environment |
++| Ruff | Passed |
++| TypeScript, dashboard lint and Next.js production build | Passed; 37 routes generated |
++| Terraform provider template formatting/validation | Passed for AWS, Azure and GCP templates |
++| Docker Compose config and build | Passed; all 14 images built |
++| Worker sandbox policy | Passed for all four background workers |
++| Disposable PostgreSQL 16 provisioning migration gate | Passed; migrations 0001–0009 applied, 1 real integration test passed, temporary database dropped |
++| Provisioning security/restore/migration tests | Passed as shown in the supplied log |
+ 
+-The focused PostgreSQL gate unit tests pass. They do not replace the real PostgreSQL integration test. The local release environment must run `make test-release-v043` with Docker Compose available; the PostgreSQL gate is mandatory and fails closed if its setup or real integration test fails.
++The supplied log confirms the real PostgreSQL integration test ran successfully against a disposable PostgreSQL 16 database and that the runner dropped only its temporary database. The provisioning suite also reported one intentional skip and deprecation warnings; no test failures were shown.
+ 
+ ## Release decision
+ 
+-Source changes and unit/integration-independent regressions are validated. Full production release certification is pending the target environment's Ruff, dashboard build, Docker/Compose and real PostgreSQL release gate. Do not label the complete v0.43 release as fully green until `make test-release-v043` exits successfully in that environment.
++The supplied target-environment `make test-release-v043` log is green across the listed release gates. This is release-test evidence, not independent production certification: live customer-account acceptance, penetration testing, operational readiness and legal/customer contract review remain separate launch gates.
+diff --git a/BUILD_STATUS-v0.44.0.md b/BUILD_STATUS-v0.44.0.md
+new file mode 100644
+index 0000000..c977db8
+--- /dev/null
++++ b/BUILD_STATUS-v0.44.0.md
+@@ -0,0 +1,26 @@
++# Build status — v0.44.0
++
++Baseline: v0.43.0, whose complete release log was supplied by the user and showed the mandatory PostgreSQL 16 gate, dashboard production build, Terraform validation and Docker image builds passing.
++
++## Implemented
++
++- FinOps change-impact endpoint protected by `X-Internal-Service-Key`.
++- Owner/admin plan cost review, immutable audit evidence, saved-plan/configuration binding, approval-time recheck and worker-side pre-apply recheck.
++- Additive migration 0010, structural validator, and an explicit-target persistent PostgreSQL migration command with post-apply schema verification.
++- Dashboard inputs for monthly cost delta, currency, rationale and explicit customer confirmation.
++
++## Validation performed in the build environment
++
++| Check | Result |
++|---|---:|
++| Full Architecture Advisor service suite | 47 passed |
++| Full provisioning service suite | 134 passed, 1 skipped |
++| Targeted cost-impact endpoint test | 1 passed |
++| Cost-review migration validator and runner regression tests | 11 passed |
++| Python compilation | Passed |
++
++The provisioning suite emitted SQLite datetime adapter deprecation warnings; those are not test failures. The one skipped provisioning test is inherited and was not disabled by this patch.
++
++## Target-environment release gate
++
++`make test-release-v044` runs `test-release-v043`, the cost-review tests and migration validator, applies the migration to a disposable PostgreSQL 16 database with `BYOC_PROVISIONING_MIGRATION_MAX=10`, then runs Ruff, compileall and the dashboard lint/build. The persistent migration command itself was not run against customer data. The complete v0.44 release gate has not been run in this isolated environment because Docker, Ruff and the dashboard `node_modules` are unavailable here. Do not mark it fully released until the command exits successfully in the target WSL environment.
+diff --git a/BUILD_STATUS-v0.45.0.md b/BUILD_STATUS-v0.45.0.md
+new file mode 100644
+index 0000000..c3dd40f
+--- /dev/null
++++ b/BUILD_STATUS-v0.45.0.md
+@@ -0,0 +1,27 @@
++# Build status — v0.45.0
++
++Baseline: v0.44.0.
++
++## Implemented
++
++- Added `/console/onboarding` as a workspace navigation item.
++- Added live tenant-scoped readiness queries for billing entitlement, cloud targets, provisioning stacks, GitHub installations/repositories, pipeline configurations/runs, infrastructure inventory, FinOps observations/budgets, compliance posture and audit-chain integrity.
++- Added token refresh handling, no-store API requests, stale-workspace response fencing and a timestamped JSON export.
++- Added dashboard source-contract and Python route-contract tests; added v0.45 target to the cumulative v0.45 release chain.
++- Added 2027 commercial/customer plan, product comparison references, pilot outline and production launch checklist.
++
++## Validation performed in the build environment
++
++| Check | Result |
++|---|---:|
++| Full Architecture Advisor service suite | 47 passed |
++| Full provisioning service suite | 134 passed, 1 skipped |
++| v0.44 migration/PostgreSQL runner regression + v0.45 route-contract tests | 14 passed |
++| Full scripts test suite | 177 passed
++| Python compileall | Passed |
++| Dashboard route validation | 24 destinations passed; 44 source files scanned |
++| Dashboard product validation | Passed |
++| Dashboard interactivity validation | Passed |
++| Customer onboarding validator | 17 API/auth/read-only contracts passed |
++
++The actual Next.js TypeScript/production build, Ruff, Docker, Terraform and real migration-0010 PostgreSQL execution must be run with the local project environment. The inherited v0.43 log is green, but that does not certify the new releases.
+diff --git a/BUILD_STATUS.md b/BUILD_STATUS.md
+index 8884e20..281de69 100755
+--- a/BUILD_STATUS.md
++++ b/BUILD_STATUS.md
+@@ -251,3 +251,11 @@ Implemented tenant-scoped, audited read-only showback reporting by service, acco
+ - Added a mandatory local Compose disposable-PostgreSQL test runner for the existing provisioning integration gate.
+ - Entitlements: 45 passed; scripts: 168 passed; focused acceptance/PostgreSQL-runner tests: 25 passed; Python compileall and dashboard static validators passed in the isolated build environment.
+ - Full target-environment release certification is pending Ruff, dashboard `npm run lint && npm run build`, Docker/Compose and the actual PostgreSQL integration test. See `BUILD_STATUS-v0.43.0.md`.
++
++## v0.44.0 + v0.45.0 — 2027 customer launch increment
++
++- v0.44 full Architecture Advisor suite: 47 passed; full provisioning-service suite: 134 passed, 1 pre-existing skipped; migration validator and PostgreSQL runner regression tests passed.
++- v0.45 route check: 24 internal destinations and 44 source files; product, interactivity and customer-onboarding validators passed.
++- Additional v0.45 route/auth/read-only Python tests: 3 passed; migration and PostgreSQL runner test group: 10 passed.
++- Python compileall passed.
++- Full `make test-release-v045`, including the real PostgreSQL 16 migration-0010 gate, Ruff, dashboard TypeScript/build, Terraform and Docker image builds, must still be run in the user's WSL environment before promotion.
+diff --git a/CHANGELOG-v0.44.0.md b/CHANGELOG-v0.44.0.md
+new file mode 100644
+index 0000000..a5781ee
+--- /dev/null
++++ b/CHANGELOG-v0.44.0.md
+@@ -0,0 +1,7 @@
++# BYOC v0.44.0 — FinOps-aware infrastructure change approval
++
++- Added an owner/admin cost-impact review bound to the exact saved Terraform plan digest and target/configuration fingerprint.
++- Added a private service-to-service FinOps preflight that compares the customer-declared monthly delta with matching active budgets by organisation, cloud provider, account, region and currency.
++- Persisted immutable review evidence and an audit event in additive PostgreSQL migration `0010_cost_impact_review.sql`.
++- Rechecked the current budget at API approval time and worker apply time; unavailable required FinOps checks fail closed, and over-budget plans are blocked by default.
++- Added API, schema, migration and regression coverage. Customer estimates remain estimates, not provider price quotes or invoice guarantees.
+diff --git a/CHANGELOG-v0.45.0.md b/CHANGELOG-v0.45.0.md
+new file mode 100644
+index 0000000..6246faa
+--- /dev/null
++++ b/CHANGELOG-v0.45.0.md
+@@ -0,0 +1,7 @@
++# BYOC v0.45.0 — Customer launch readiness
++
++- Added a workspace Launch readiness page backed by live authenticated GET requests to entitlements, provisioning, GitHub, pipeline, infrastructure, FinOps, compliance and audit APIs.
++- Added truthful states for ready, attention, blocked, not configured and unable to verify; API errors and empty collections cannot become green checks.
++- Added a timestamped, read-only JSON readiness export and stale-workspace response fencing so a previous organisation's results cannot overwrite the active workspace report.
++- Registered Launch readiness in workspace navigation and added route, API-contract, interactivity and read-only behavior checks.
++- Added the 2027 product/launch/revenue plan and pilot scope notes. Readiness is an operational checklist, not a compliance certification.
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cfb9354..6b14ff9 100755
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -228,3 +228,11 @@ Added read-only service/account/region/resource-tag showback from imported daily
+ - Preserved 30% monthly uplift, 18% GST and yearly default; versioned the catalogue and persisted checkout quote audit evidence.
+ - Kept old orders/invoices immutable and made checkout idempotency replay return its original locked amount.
+ - Added the mandatory safe PostgreSQL release runner with isolated local Compose database provisioning.
++
++## v0.44.0 — FinOps-aware infrastructure change approval
++
++Added immutable, owner/admin-approved cost-impact reviews bound to a saved Terraform plan and target configuration. The FinOps service compares customer-declared monthly deltas with matching active budgets, and the API plus worker recheck before approval/apply. Added additive migration 0010. Estimates are not provider quotes.
++
++## v0.45.0 — Customer launch readiness
++
++Added a live, read-only workspace launch checklist driven by authenticated billing, cloud target, provisioning, GitHub, pipeline, infrastructure, FinOps, compliance and audit API responses. Added a timestamped JSON report, tenant-switch race protection, API-contract validation and a 2027 product/customer/revenue plan.
+diff --git a/Makefile b/Makefile
+index e911b6c..9113f5e 100755
+--- a/Makefile
++++ b/Makefile
+@@ -629,3 +629,39 @@ test-release-v043: test-release-v042 test-commercial-pricing-v043
+ 	ruff check services packages scripts
+ 	python -m compileall -q services packages scripts
+ 	cd web/dashboard && npm run lint && npm run build
++
++# v0.44.0: immutable FinOps cost-impact review bound to the saved Terraform plan hash.
++.PHONY: migrate-provisioning-v044 test-finops-change-impact-v044 validate-provisioning-migration-v044 test-release-v044
++
++# Apply only after an explicit target database URL is supplied. The migration is additive.
++migrate-provisioning-v044:
++	bash -n scripts/migrate_provisioning_cost_review_v044.sh
++	./scripts/migrate_provisioning_cost_review_v044.sh
++
++test-finops-change-impact-v044:
++	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py -k internal_change_impact
++	cd services/provisioning-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_provisioning_service.py
++	python -m compileall -q services/architecture-advisor-service/app services/provisioning-service/app
++
++validate-provisioning-migration-v044:
++	bash -n scripts/migrate_provisioning_cost_review_v044.sh
++	python scripts/validate_provisioning_migration_v044.py
++	python -m pytest -q scripts/tests/test_provisioning_cost_review_migration_v044.py scripts/tests/test_provisioning_postgres_gate_v043.py
++
++test-release-v044: test-release-v043 test-finops-change-impact-v044 validate-provisioning-migration-v044
++	BYOC_PROVISIONING_MIGRATION_MAX=10 python scripts/run_provisioning_postgres_gate_v043.py
++	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/app/schemas.py services/architecture-advisor-service/tests/test_finops.py services/provisioning-service/app/db.py services/provisioning-service/app/main.py services/provisioning-service/app/worker.py services/provisioning-service/app/schemas.py services/provisioning-service/app/config.py services/provisioning-service/tests/test_provisioning_service.py scripts/run_provisioning_postgres_gate_v043.py scripts/validate_provisioning_migration_v044.py
++	python -m compileall -q services packages scripts
++	cd web/dashboard && npm run lint && npm run build
++
++# v0.45.0: customer-facing, API-derived launch readiness and onboarding evidence.
++.PHONY: test-customer-launch-readiness-v045 test-release-v045
++
++test-customer-launch-readiness-v045:
++	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity && npm run check:onboarding
++	python -m pytest -q scripts/tests/test_customer_launch_readiness_v045.py
++
++test-release-v045: test-release-v044 test-customer-launch-readiness-v045
++	ruff check services packages scripts
++	python -m compileall -q services packages scripts
++	cd web/dashboard && npm run lint && npm run build
+diff --git a/PRODUCTION_READINESS-v0.43.0.md b/PRODUCTION_READINESS-v0.43.0.md
+index d285849..e6fe116 100644
+--- a/PRODUCTION_READINESS-v0.43.0.md
++++ b/PRODUCTION_READINESS-v0.43.0.md
+@@ -22,4 +22,4 @@ Commercial price update, checkout quote immutability and safe mandatory PostgreS
+ 
+ ## Certification status
+ 
+-The entitlements suite, scripts suite, Python compilation, dashboard static validators and package-integrity checks are run as recorded in `BUILD_STATUS-v0.43.0.md`. Full release certification remains pending execution of `make test-release-v043` in the target environment, including Ruff, the dashboard production build, Docker Compose and the real disposable PostgreSQL integration test. This patch is not represented as production-certified until those checks pass.
++The entitlements suite, scripts suite, Python compilation, dashboard static validators and package-integrity checks are run as recorded in `BUILD_STATUS-v0.43.0.md`. The user supplied a complete target-environment `make test-release-v043` run with Ruff, Python checks, service suites, dashboard lint/build, Terraform formatting/validation, all 14 Docker image builds and the mandatory disposable PostgreSQL 16 integration test passing. One existing provisioning test was skipped and deprecation warnings were emitted. This does not replace live customer-account acceptance, independent penetration testing, incident/backup drills or legal/customer contract review; it is not a blanket production certification.
+diff --git a/PRODUCTION_READINESS-v0.44.0.md b/PRODUCTION_READINESS-v0.44.0.md
+new file mode 100644
+index 0000000..472bd2a
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.44.0.md
+@@ -0,0 +1,32 @@
++# Production readiness — v0.44.0
++
++## Scope
++
++FinOps-aware managed-provisioning plan approval. The release adds a tenant-scoped estimate/budget check to an existing reviewed Terraform apply workflow.
++
++## Safeguards
++
++- Customer-declared monthly cost delta is validated as a positive decimal and paired with a three-letter currency.
++- The review is only available to organisation owners/admins and is bound to the saved plan digest, target ID/revision, organisation and stack configuration fingerprint.
++- A review is immutable per saved plan; altered retries conflict rather than silently changing the record.
++- Review evidence is append-only with a separate audit event.
++- Internal advisor requests require the shared internal service key. Required preflight fails closed on network, non-200 or invalid response.
++- The API rechecks budget at approval, and the worker rechecks immediately before apply. Over-budget status blocks by default.
++- Migration 0010 is additive and transactionally creates a constrained review table. A separate explicit-target runner validates the existing provisioning baseline, applies migration 0010 to the chosen persistent PostgreSQL database, verifies the new columns and never drops a database.
++
++## Capability boundaries
++
++- The monthly cost delta is an estimate supplied by the customer/operator. It is not a provider quote, automatic cloud-pricing calculation, invoice forecast or guaranteed saving.
++- Budget context depends on imported spend coverage, correct account/region mapping and matching currency.
++- `no_budget_configured` is reported explicitly. It is not silently described as within budget; organisational no-budget approval policy must be agreed.
++- The control plane does not mutate resources during review. Apply remains a separate owner/admin action and uses the existing execution safety controls.
++
++## Required production acceptance
++
++1. Back up the persistent provisioning database and rehearse restore. Pause provisioning writes, explicitly set `BYOC_PROVISIONING_MIGRATION_DATABASE_URL`, run `make migrate-provisioning-v044`, and verify the new table before deploying the v0.44 API/worker. Then run full `make test-release-v044` from a clean checkout; confirm real PostgreSQL 16 migration 0010 and all prior migrations.
++2. Verify owner/admin/developer/viewer permissions, cross-tenant access denial, idempotency conflicts and plan/configuration staleness.
++3. Test under-budget, over-budget, no-budget, mismatched currency/account/region, service outage and invalid internal response.
++4. Change a budget after review and before apply; prove API and worker rechecks block stale approval.
++5. Rotate the internal service key through the production secret manager and verify fail-closed behavior during mismatch.
++6. Rehearse backup/restore around migration 0010 and verify audit evidence after restore.
++7. Execute real provider staging tests in disposable accounts for only the templates enabled in that environment. Do not turn on arbitrary Terraform/HCL execution.
+diff --git a/PRODUCTION_READINESS-v0.45.0.md b/PRODUCTION_READINESS-v0.45.0.md
+new file mode 100644
+index 0000000..c3c1ab6
+--- /dev/null
++++ b/PRODUCTION_READINESS-v0.45.0.md
+@@ -0,0 +1,24 @@
++# Production readiness — v0.45.0
++
++## Scope
++
++Read-only customer launch checklist in the dashboard, derived from authenticated service API results.
++
++## Safeguards
++
++- Uses the active workspace ID and signed-in user's bearer token for each API call.
++- Retries an expired-token 401 once after forced token refresh; otherwise reports a blocked/unknown state.
++- Uses `cache: no-store` and ignores responses from superseded/unmounted workspace requests.
++- Uses only GET requests and does not start provisioning, discovery, billing, compliance scans or pipelines.
++- Reports API denial, service unavailability, missing configuration and empty result sets as non-ready states.
++- Exports a point-in-time JSON summary without access tokens or secrets.
++- Explicitly states that a successful checklist is not a compliance certification or guarantee of production safety.
++
++## Required production acceptance
++
++1. Run complete `make test-release-v045`, including the inherited v0.43 disposable PostgreSQL gate and migration 0010 gate.
++2. Run dashboard TypeScript lint and production build; exercise the page in a browser with owner, admin, developer and viewer roles.
++3. Switch rapidly between two organisations during refresh and verify no old organisation data appears in the active workspace report.
++4. Test each API independently unavailable, expired tokens, plan-gated 402/403, no-data states, large audit history and partial service coverage.
++5. Verify downloaded report contents and customer data retention controls; obtain customer consent before sharing it outside the workspace.
++6. Use the report as an operational checklist only. Complete manual security review, backup/restore drill, support runbook, incident process, customer acceptance and legal agreements separately.
+diff --git a/PRODUCTION_READINESS.md b/PRODUCTION_READINESS.md
+index 3d6d568..cb889f5 100755
+--- a/PRODUCTION_READINESS.md
++++ b/PRODUCTION_READINESS.md
+@@ -89,3 +89,11 @@ The latest release hardens the AWS cross-account target verification and S3 stat
+ ## v0.28.0 durable provisioning execution
+ 
+ v0.28.0 adds PostgreSQL per-stack operation serialization and worker lease fencing. It is suitable for controlled staging only after migration 0009 has been applied and the hosted PostgreSQL 16 integration gate has passed. It does not provide hostile-code VM isolation, exactly-once provider side effects, or disaster-recovery certification. Review `PRODUCTION_READINESS-v0.28.0.md` and `docs/provisioning/durable-execution-v0.28.0.md` before enabling provisioning for a pilot.
++
++## v0.44.0 — FinOps-aware approval
++
++See `PRODUCTION_READINESS-v0.44.0.md`. The new saved-plan review is bound to the exact Terraform plan and configuration and is checked at API approval and worker apply. This feature is not a provider quote and must be staged with real imported spend, budget and customer-account data before production use.
++
++## v0.45.0 — Customer launch readiness
++
++See `PRODUCTION_READINESS-v0.45.0.md` and `docs/releases/product-capability-matrix-v0.45.0.md`. The workspace checklist reads live tenant-scoped APIs and exports point-in-time evidence; it is not a compliance certificate. The overall platform remains subject to the customer/provider, security, backup/restore, commercial/legal and operational gates in the current capability matrix.
+diff --git a/docker-compose.yml b/docker-compose.yml
+index e57cd4b..a9d5c3e 100755
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -522,6 +522,9 @@ services:
+       ORGANIZATION_SERVICE_URL: http://organization-service:8000
+       ENTITLEMENTS_URL: http://entitlements-service:8000
+       GITHUB_INTEGRATION_URL: http://github-integration-service:8000
++      ARCHITECTURE_ADVISOR_URL: ${ARCHITECTURE_ADVISOR_URL:-http://architecture-advisor-service:8000}
++      PROVISIONING_FINOPS_PREFLIGHT_REQUIRED: ${PROVISIONING_FINOPS_PREFLIGHT_REQUIRED:-true}
++      PROVISIONING_BLOCK_OVER_BUDGET: ${PROVISIONING_BLOCK_OVER_BUDGET:-true}
+       PROVISIONING_EXTERNAL_ID_SECRET: ${PROVISIONING_EXTERNAL_ID_SECRET:-local-only-provisioning-external-id-secret-change-me}
+       PROVISIONING_PLAN_ENCRYPTION_KEY: ${PROVISIONING_PLAN_ENCRYPTION_KEY:-}
+       PROVISIONING_KMS_KEY_ID: ${PROVISIONING_KMS_KEY_ID:-}
+@@ -555,6 +558,8 @@ services:
+         condition: service_healthy
+       github-integration-service:
+         condition: service_healthy
++      architecture-advisor-service:
++        condition: service_healthy
+       keycloak:
+         condition: service_started
+     ports:
+@@ -595,6 +600,9 @@ services:
+       APP_ENV: ${APP_ENV:-development}
+       PROVISIONING_AUTO_CREATE_SCHEMA: ${PROVISIONING_AUTO_CREATE_SCHEMA:-}
+       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-me}
++      ARCHITECTURE_ADVISOR_URL: ${ARCHITECTURE_ADVISOR_URL:-http://architecture-advisor-service:8000}
++      PROVISIONING_FINOPS_PREFLIGHT_REQUIRED: ${PROVISIONING_FINOPS_PREFLIGHT_REQUIRED:-true}
++      PROVISIONING_BLOCK_OVER_BUDGET: ${PROVISIONING_BLOCK_OVER_BUDGET:-true}
+       PROVISIONING_EXTERNAL_ID_SECRET: ${PROVISIONING_EXTERNAL_ID_SECRET:-local-only-provisioning-external-id-secret-change-me}
+       PROVISIONING_PLAN_ENCRYPTION_KEY: ${PROVISIONING_PLAN_ENCRYPTION_KEY:-}
+       PROVISIONING_KMS_KEY_ID: ${PROVISIONING_KMS_KEY_ID:-}
+@@ -660,6 +668,8 @@ services:
+         condition: service_healthy
+       provisioning-service:
+         condition: service_healthy
++      architecture-advisor-service:
++        condition: service_healthy
+     healthcheck:
+       test: ["CMD", "python", "-c", "import os; from sqlalchemy import create_engine, text; e=create_engine(os.environ['DATABASE_URL'], pool_pre_ping=True); c=e.connect(); c.execute(text('SELECT 1')); c.close(); e.dispose()"]
+       interval: 15s
+diff --git a/docs/product/2027-launch-and-revenue-plan.md b/docs/product/2027-launch-and-revenue-plan.md
+new file mode 100644
+index 0000000..1e3523c
+--- /dev/null
++++ b/docs/product/2027-launch-and-revenue-plan.md
+@@ -0,0 +1,127 @@
++# BYOC Platform — 2027 product, customer and revenue plan
++
++**Planning period:** 1 January–31 December 2027
++**Commercial targets by 31 December 2027:** 10–12 paying customer organisations and at least ₹20 lakh of recognised subscription revenue before GST. Track annual contract bookings and cash collection as separate targets. These are management targets, not guaranteed outcomes.
++
++## 1. Positioning
++
++Build a customer-cloud infrastructure operations platform for engineering teams that need controlled delivery, existing-infrastructure discovery, provisioning governance and cloud cost visibility without handing ownership of their cloud accounts or provider bills to BYOC.
++
++**Proposed positioning statement:**
++
++> BYOC gives engineering teams one governed workflow to discover customer-owned infrastructure, review and execute delivery changes, and understand the budget impact before infrastructure changes are approved.
++
++Do not position BYOC as a clone of another vendor. Qovery's current public product describes Kubernetes in customer cloud accounts/on-prem, GitOps deployment, preview environments, agents, provisioning, observability, security and optimization. Humanitec documents workload specifications and a platform orchestrator that reads desired resources and provisions through drivers. Harness Cost Management describes allocation by team/workload, budget/anomaly governance and Kubernetes-level cost attribution. Those are useful category references, but BYOC's initial differentiation should be the joined workflow between a saved infrastructure plan, an explicit customer cost estimate, FinOps budget context and a final pre-apply recheck. Do not claim parity with any vendor's feature set or compliance credentials.
++
++## 2. Target customer profile
++
++Start with Indian B2B SaaS, AI product and digital businesses that:
++
++- run production workloads in AWS, Azure or GCP; existing Kubernetes/on-prem environments are initial read-only discovery conversations unless the precise adoption/deployment path has passed acceptance;
++- have roughly 5–50 engineers, no large internal platform team, and frequent deployments or infrastructure changes;
++- need customer-owned cloud accounts, audit evidence, cost ownership and a reviewable change process;
++- currently combine GitHub Actions/GitLab CI, Terraform, cloud consoles and spreadsheets, and feel operational friction across those tools.
++
++This is an initial hypothesis. Validate it through customer interviews; do not assume team size or cloud spend predicts willingness to pay.
++
++## 3. Customer outcome and first pilot
++
++Sell a scoped outcome, not a feature catalogue. A first 2–4 week pilot should select one low-risk non-production scope that is explicitly supported by the current capability matrix (for example, one of the curated provider resource templates) and produce:
++
++1. a read-only inventory of the customer's chosen cloud scope;
++2. a documented architecture/deployment path and responsibility boundary;
++3. a Git-connected pipeline only where the selected real build/deploy runtime has passed customer acceptance; otherwise document the existing pipeline integration and keep any simulated pipeline clearly labelled;
++4. one saved infrastructure plan for a supported template with a customer-reviewed cost impact;
++5. source-labelled FinOps import/coverage, currency reconciliation and an agreed budget threshold;
++6. an audit-evidence handover and an operator runbook.
++
++The customer owns the cloud account, resources, state backend and cloud-provider charges. BYOC receives only the specific short-lived/least-privilege access required by the approved workflow. The customer signs off any execution. Never run a destructive plan in a pilot.
++
++**Commercial pilot hypothesis:** a fixed-scope, paid pilot priced around one Base monthly fee (₹35,000 + GST), credited against an annual subscription if converted within an agreed window. Validate the willingness-to-pay before making it a universal policy. Do not promise free migration, unlimited engineering or production uptime outside a signed agreement.
++
++## 4. Pricing reference
++
++Current catalogue values from v0.43:
++
++| Plan | Annual commitment, monthly equivalent | Monthly billing | Annual contract value before GST |
++|---|---:|---:|---:|
++| Free | ₹0 | ₹0 | ₹0 |
++| Base | ₹35,000/month | ₹45,500/month | ₹4,20,000 |
++| Professional | ₹95,000/month | ₹1,23,500/month | ₹11,40,000 |
++| Enterprise | ₹1,75,000/month | ₹2,27,500/month | ₹21,00,000 |
++
++GST is charged additionally at the configured 18% rate. GST collections are liabilities, not revenue. Monthly billing is 30% above the yearly monthly-equivalent price. Annual subscriptions are recognized over the service period; upfront cash collection/bookings must not be reported as the same thing as recognized revenue.
++
++Illustrative pre-GST bookings: five annual Base customers would represent ₹21 lakh of annual contract value; two annual Professional customers would represent ₹22.8 lakh. Those examples do not mean the full amount is immediately recognised as revenue. For ₹20 lakh of recognised revenue at the Base annual-equivalent rate, the business needs about 58 paid customer-months (₹20,00,000 ÷ ₹35,000), before discounts and churn. For example, ten Base-equivalent customers active for six months would generate ₹21 lakh recognised revenue before GST. A quarterly cohort of 2 customers in Q1, 3 more in Q2, 3 more in Q3 and 2 more in Q4, all retained and billed at Base-equivalent rates from the start of each quarter, represents 75 customer-months or ₹26.25 lakh. This is an illustrative target scenario, not a forecast; late starts, pilots, discounts, churn and collection failures reduce it. Track booked ACV, cash collected, GST, MRR, ARR, churn, refunds and accounting revenue separately.
++
++## 5. 2027 customer acquisition milestones
++
++| Period | Product/customer milestone | Sales target (planning assumption) |
++|---|---|---|
++| Jan–Mar | Complete v0.44/v0.45 acceptance, harden one repeatable pilot path, recruit design partners | 2 paid pilots; 1–2 production conversions |
++| Apr–Jun | Publish one measurable case study, improve onboarding and deployment handover | 3–4 cumulative paying customers |
++| Jul–Sep | Standardize templates, support and cost review; add a second repeatable workload pattern | 6–8 cumulative paying customers |
++| Oct–Dec | Focus on conversion, renewal/expansion and referrals; freeze non-essential feature work | 10–12 cumulative paying customers; evaluate ₹20 lakh target against booked and recognized revenue separately |
++
++These milestones are targets only. Reforecast monthly from actual pipeline conversion, delivery capacity and retention.
++
++## 6. Weekly go-to-market operating rhythm
++
++Start with founder-led sales. Every week:
++
++- identify 20 target accounts and 2–3 relevant technical/business contacts per account;
++- send individual problem-specific outreach, not bulk feature spam;
++- conduct discovery calls and record cloud, deployment, FinOps, security and buying-owner details;
++- run demonstrations using a public sample environment, then agree on a scoped customer-owned pilot;
++- issue a written statement of work, success criteria, security boundary and price before doing customer-specific engineering;
++- log objections and lost reasons; use them to change the product or target profile.
++
++Track the funnel as a hypothesis: target accounts → positive replies → discovery meetings → qualified opportunities → technical demos → paid pilots → annual contracts. Record the real conversion rates before increasing outreach volume.
++
++## 7. Product roadmap after v0.45
++
++| Release | Product objective | Release gate |
++|---|---|---|
++| v0.44 | FinOps-aware immutable provisioning change review | PostgreSQL migration 0010, API/worker double-check, tenant/role and stale-plan tests |
++| v0.45 | Live customer launch-readiness checklist | endpoint/role/tenant checks; no mock green states; dashboard build |
++| v0.46 | Pilot acceptance pack and evidence export | customer-approved scope, backup/restore evidence, support/incident checklist |
++| v0.47 | Customer-side read-only discovery coverage | provider acceptance in disposable accounts; least-privilege and revoke tests |
++| v0.48 | Repeatable application delivery workflow | real image build/push/deploy and rollback acceptance for each advertised runtime |
++| v0.49 | FinOps data normalization and unit-cost reporting | source reconciliation, currency/credit/discount semantics, data coverage disclosure |
++| v0.50 | Enterprise access and operational governance hardening | SSO/SCIM only when actually implemented, audit/retention controls, independent testing |
++
++Do not release a feature merely because its UI exists. The current baseline only provisions a curated set of S3/ECR, Azure Storage/ACR and GCS/Artifact Registry resources under their specific identity and account controls; it is not arbitrary Terraform or complete Kubernetes/Helm PaaS parity. Existing Kubernetes/on-prem and general cloud inventory are read-only until an explicitly accepted execution path is shipped. Keep the capability matrix honest about simulated pipelines, limited adoption/import, deterministic (not autonomous) architecture guidance, and SAML/SCIM/MCP/self-hosted-control-plane features that are not shipped.
++
++## 8. Launch gates before the first production customer
++
++- Complete full release chain from a clean checkout, including PostgreSQL migrations, Docker image build, TypeScript/dashboard production build and Terraform validation.
++- Execute staging plan/approval/apply/rollback/reconciliation using a disposable AWS account; repeat for Azure/GCP only when their product claims are enabled.
++- Verify backup encryption, offsite retention, restore rehearsal, key recovery and database access policy.
++- Verify SSO/token signature validation, tenant isolation, role boundaries, secret redaction, rate limits, CORS, TLS, incident response and vulnerability handling.
++- Complete independent penetration testing and close material findings; publish only security/compliance claims supported by current evidence.
++- Execute customer acceptance and define support hours, incident escalation, data retention/deletion, DPA/subprocessors, cloud responsibility and service availability terms.
++- Have contracts, GST invoicing, payment reconciliation and accounting treatment reviewed by qualified Indian legal/tax/accounting professionals.
++
++## 9. Competitive references and the BYOC differentiation
++
++- **Qovery** is the closest BYOC/application-platform reference: its public documentation covers cloud/on-prem Kubernetes, GitOps, preview environments, agents, provisioning, observability, governance and optimization. BYOC should compete on an equally clear customer-owned cloud boundary, reviewed operations and a much tighter change-to-budget approval story—not on unverified claims of full feature parity.
++- **Humanitec** is a platform-orchestration reference: its Score/workload specification and driver model show how platform teams can expose golden paths while retaining resource governance. BYOC can evolve its architecture catalogue and supported Terraform templates toward governed workload blueprints, but should keep its provider/resource support explicit.
++- **Harness Cost Management** is a FinOps reference for allocation to teams/workloads, budgets, anomalies, Kubernetes attribution and chargeback/showback. BYOC already has imported-spend budget and allocation workflows; the differentiated near-term value is using that cost context in a plan review and checking it again before apply.
++
++The objective is a focused product wedge, not a long feature checklist. Do not copy competitor text, UI, trademarks or proprietary implementation. Reassess the product matrix quarterly using live customer feedback and actual shipped evidence.
++
++## 10. Management dashboard
++
++Review weekly: qualified pipeline value, next-step date, number of discovery calls/demos/pilots, paid conversion, MRR/ARR/ACV, cash collected, recognized revenue, GST payable, refunds, cloud/support cost, gross margin, time-to-first-success, deployments per customer, incidents, support hours and renewal risk.
++
++The north star is not the number of features shipped. It is customers who complete a safe, repeatable workflow, renew, and refer another customer.
++
++## Reference reading
++
++- Qovery product introduction: https://www.qovery.com/docs/getting-started/introduction
++- Qovery BYOC model: https://www.qovery.com/learn/byoc
++- Humanitec Platform Orchestrator overview: https://developer.humanitec.com/platform-orchestrator/docs/platform-orchestrator/overview/
++- Humanitec Score: https://developer.humanitec.com/platform-orchestrator/docs/platform-orchestrator/score/
++- Harness Cloud AI Cost Management: https://www.harness.io/products/cloud-ai-cost-management
++
++These are category references, not an endorsement or proof that BYOC has equivalent coverage.
+diff --git a/docs/product/2027-sales-outreach-and-demo-playbook.md b/docs/product/2027-sales-outreach-and-demo-playbook.md
+new file mode 100644
+index 0000000..b44cdda
+--- /dev/null
++++ b/docs/product/2027-sales-outreach-and-demo-playbook.md
+@@ -0,0 +1,36 @@
++# 2027 founder-led sales and demo playbook
++
++## 1. Discovery questions
++
++1. Which cloud account(s) own production workloads, and who pays the cloud provider?
++2. How do engineers currently request and approve infrastructure changes?
++3. How do you prevent a saved plan from being applied after its configuration has changed?
++4. How are monthly spend exports mapped to teams, services, environments and budgets?
++5. How long does it take to bring up a safe non-production environment and roll it back?
++6. What evidence does security/finance need before a change is approved?
++7. Which one workload/resource pattern could be used for a low-risk paid pilot?
++
++Do not lead with "AI agent" or promise a general-purpose PaaS. Lead with the customer's slowest/risk-prone cloud change and cost control process.
++
++## 2. 20-minute demo sequence
++
++- 0–3 minutes: explain control plane vs customer cloud account and who pays the cloud bill.
++- 3–6 minutes: show the public architecture catalogue and supported capability matrix.
++- 6–10 minutes: show customer target/inventory and explain read-only discovery limits.
++- 10–14 minutes: create/view a supported saved plan, then show cost impact review bound to plan hash.
++- 14–17 minutes: show FinOps spend coverage, budget/showback and currency boundaries.
++- 17–20 minutes: show audit evidence and launch readiness; agree a narrow next step.
++
++Only demonstrate the exact provider/resource/runtime combination currently marked shipped and accepted. Clearly label simulations and configuration-dependent capabilities.
++
++## 3. Qualification signals
++
++Qualified when a technical owner and economic buyer agree on a specific current pain, a customer-owned test account can be used, required access is achievable, there is a budget owner, and acceptance criteria can be written. Disqualify or defer when the prospect expects free migration, unrestricted production access, instant full-cloud adoption, unsupported Kubernetes/Helm execution, guaranteed savings, or a compliance certificate.
++
++## 4. Follow-up packet
++
++Send a one-page problem summary, proposed scope, exact feature/provider matrix, permission model, data handling summary, pilot milestones, acceptance tests, price/GST terms, customer responsibilities and decision date. Do not send a generic feature dump.
++
++## 5. Sales hygiene
++
++Record source, segment, contact, role, current stack, pain, annual budget/authority, technical dependencies, next action/date, stage, expected ACV, close probability and loss reason. Forecast only from qualified opportunities with a next step. Report bookings, cash, GST and recognized revenue separately.
+diff --git a/docs/product/customer-pilot-sow-template.md b/docs/product/customer-pilot-sow-template.md
+new file mode 100644
+index 0000000..ad1e4d7
+--- /dev/null
++++ b/docs/product/customer-pilot-sow-template.md
+@@ -0,0 +1,82 @@
++# Customer pilot statement of work — template
++
++> Draft template only. Have qualified counsel review the MSA, DPA, security schedule, cloud-authority and liability terms before use.
++
++## 1. Parties and period
++
++- Customer legal name: `[customer legal name]`
++- BYOC contracting entity: `[registered legal entity]`
++- Pilot start/end: `[dates]` (normally 2–4 weeks)
++- Customer project owner: `[name/role]`
++- BYOC delivery owner: `[name/role]`
++
++## 2. Customer outcome
++
++The pilot will validate one explicitly supported non-production infrastructure workflow and its operational evidence. It is not a general cloud migration, unrestricted Terraform execution, full application-platform replacement or compliance certification.
++
++## 3. In-scope work
++
++Choose and record exact items before kickoff:
++
++- [ ] Read-only discovery for specified account/project/subscription and region(s).
++- [ ] One approved resource template and exact provider/resource type.
++- [ ] One saved-plan review, with customer-supplied monthly cost delta and matching FinOps budget context.
++- [ ] GitHub connection/repository selection, limited to the agreed repository.
++- [ ] Pipeline integration or real build/deploy validation only where explicitly supported and proven in staging.
++- [ ] Source-labelled spend import and one budget/showback report.
++- [ ] Audit-evidence export and operator handover.
++
++Out-of-scope items must be listed: `[items]`.
++
++## 4. Customer responsibilities
++
++- Own and pay the cloud provider directly.
++- Create the customer-owned account/project and least-privilege roles, state backend and required quotas.
++- Review all planned resource actions and explicitly approve any apply.
++- Supply a cloud billing export or approved read-only billing access and verify source/currency/period.
++- Provide test data and an engineering contact; approve maintenance windows and rollback conditions.
++- Maintain backups and confirm that the environment is non-production unless separately agreed.
++
++## 5. BYOC responsibilities
++
++- Operate the agreed control-plane services and disclose service boundaries.
++- Use only the named permissions, supported provider/resource templates and agreed execution mode.
++- Maintain tenant scoping, audit evidence and the change-review sequence.
++- Notify the customer of blockers, failed verification and uncertain apply/reconciliation states.
++- Return pilot evidence and remove/revoke pilot access according to the agreed offboarding checklist.
++
++## 6. Acceptance criteria
++
++Acceptance must be objective and evidenced:
++
++1. Customer confirms target account identity and least-privilege access.
++2. Read-only inventory covers the exact agreed scope and shows source/last-seen timestamps.
++3. The selected plan hash, cost review and configuration binding match before approval.
++4. Customer-authorized execution completes for the exact supported template, with post-apply verification—or is safely blocked and documented if preconditions fail.
++5. FinOps totals reconcile to the provided source and remain separated by currency; estimates are clearly labelled.
++6. Audit evidence identifies actor, plan/review digests and execution outcome.
++7. A handover checklist, known limitations and rollback/offboarding instructions are delivered.
++
++A pilot is not accepted merely because the dashboard displays a green status. Customer sign-off: `[name/date]`.
++
++## 7. Commercial terms
++
++- Pilot fee (pre-GST): `[amount]`
++- GST: as invoiced under applicable tax configuration.
++- Payment milestone: `[advance/payment terms]`
++- Annual subscription conversion credit, if any: `[amount and deadline]`
++- Expenses and customer cloud charges are excluded unless agreed separately.
++
++## 8. Data, security and support
++
++- Approved environments/accounts: `[scope]`
++- Access method/role ARNs/identities: `[scope; never paste secrets here]`
++- Log and cost-data retention: `[period]`
++- Incident contact and response hours: `[details]`
++- Subprocessors/data locations: `[details]`
++- Data export/deletion date: `[date]`
++- MSA, DPA, privacy notice and security schedule: `[document references]`
++
++## 9. Exit and offboarding
++
++List access revocation, agent removal, key rotation, report delivery, data export/deletion, retained audit obligations and any customer-owned resources/state that remain. No BYOC-owned operation should silently destroy customer resources.
+diff --git a/docs/product/v0.44-finops-aware-change-approval.md b/docs/product/v0.44-finops-aware-change-approval.md
+new file mode 100644
+index 0000000..8f8b560
+--- /dev/null
++++ b/docs/product/v0.44-finops-aware-change-approval.md
+@@ -0,0 +1,45 @@
++# v0.44.0 — FinOps-aware infrastructure change approval
++
++## Product behavior
++
++v0.44 adds a second review dimension to managed provisioning. A customer operator submits the proposed plan digest, a monthly cost-delta estimate in a specified currency, a short rationale, and an explicit confirmation that the estimate is customer supplied. The control plane asks the FinOps service for the matching organisation/provider/account/region/currency budget context and persists an immutable review record tied to the saved plan digest and target/configuration binding.
++
++The approval and worker paths both verify the saved plan and binding. The API rechecks the budget before approval, and the worker performs a final recheck immediately before Terraform apply. A change marked over budget is blocked when `PROVISIONING_BLOCK_OVER_BUDGET=true` (the default). A missing budget is reported as `no_budget_configured`; it is not silently presented as within budget. Organisation owners/admins must explicitly accept the declared estimate.
++
++## Important limits
++
++- The monthly delta is an operator/customer estimate, not a live cloud-provider quote, invoice forecast or guaranteed saving.
++- A configured FinOps budget is only as accurate as the imported spend observations, account/region mapping and currency.
++- Provider pricing calculators and real-time AWS/Azure/GCP quote APIs are not queried by this review.
++- The feature does not mutate the customer's cloud resources by itself. Terraform apply remains a distinct step behind the existing execution controls.
++- The cost-review record is immutable for a saved plan. A changed plan must be reviewed again.
++
++## Configuration
++
++- `ARCHITECTURE_ADVISOR_URL` — internal FinOps API base URL.
++- `PROVISIONING_FINOPS_PREFLIGHT_REQUIRED=true` — fail closed if the FinOps preflight service is unavailable or returns an invalid response.
++- `PROVISIONING_BLOCK_OVER_BUDGET=true` — deny approval/apply when the latest budget check reports over budget.
++- `INTERNAL_SERVICE_KEY` — shared service-to-service secret; use a production secret manager and rotate it. Never use the local Compose default in production.
++
++## Database
++
++Additive migration: `services/provisioning-service/migrations/0010_cost_impact_review.sql`.
++
++Release validation applies migrations 0001–0010 to a disposable PostgreSQL 16 database. Existing provisioning rows are not rewritten. Back up and rehearse restore before applying the migration to a persistent production database.
++
++For a persistent deployment, first stop or drain provisioning mutations and ensure the v0.43 baseline migrations (0001–0009) are already applied. Ensure the PostgreSQL client (`psql`) is installed. Then set `BYOC_PROVISIONING_MIGRATION_DATABASE_URL` to the explicitly selected raw `postgres://` or `postgresql://` URL and run:
++
++```bash
++make migrate-provisioning-v044
++```
++
++The command refuses to guess the database, checks that `public.provisioning_plans` exists, applies only migration 0010 transactionally, and verifies the resulting review table columns. It never drops databases. Keep the URL in a secret manager or shell environment; do not paste it into tickets or logs. Apply the schema migration before rolling out the v0.44 API/worker processes.
++
++## Required acceptance
++
++- Confirm owner/admin role enforcement and cross-organisation isolation.
++- Attempt a changed plan digest/configuration and verify that the previous review cannot be reused.
++- Test under-budget, over-budget, no-budget-configured and FinOps-unavailable responses.
++- Revoke/disable the internal service key and verify that required preflight fails closed.
++- Change the FinOps budget between review and apply and verify the worker's final check blocks the apply.
++- Inspect the audit chain for review creation and verify that no credentials, raw Terraform contents or secrets are persisted in review evidence.
+diff --git a/docs/product/v0.45-customer-launch-readiness.md b/docs/product/v0.45-customer-launch-readiness.md
+new file mode 100644
+index 0000000..86273ec
+--- /dev/null
++++ b/docs/product/v0.45-customer-launch-readiness.md
+@@ -0,0 +1,37 @@
++# v0.45.0 — Customer launch readiness
++
++## Product behavior
++
++The workspace navigation exposes `/console/onboarding`. The page performs fresh, authenticated, tenant-scoped GET checks against the live entitlements, provisioning, GitHub integration, pipeline, infrastructure, FinOps and governance/audit APIs. It reports `ready`, `attention`, `blocked`, `not configured` or `unable to verify` states from returned evidence. It does not write onboarding status to the database or mutate customer infrastructure.
++
++A JSON report can be downloaded for a customer kickoff. The report is a point-in-time operational checklist, not an independent certification, security attestation or guarantee of production suitability.
++
++## Readiness dimensions
++
++1. Paid workspace entitlement.
++2. Verified customer-owned cloud target.
++3. Successful infrastructure deployment.
++4. GitHub App installation and repository selection.
++5. Enabled delivery pipeline and successful run.
++6. Imported FinOps observations and an active budget.
++7. Governance/compliance assessment posture.
++8. Provisioning audit-chain integrity.
++9. Existing-infrastructure discovery inventory.
++
++API failures are not reported as green. A 402/403 is identified as an access/plan gate; timeouts and unavailable services remain unknown. Empty collections indicate setup still required, not a successful check.
++
++## Data protection
++
++- Every request includes the signed-in user's bearer token and workspace ID.
++- The page uses `cache: no-store` and retries one 401 after token refresh.
++- The backend services remain responsible for verifying the token, organization membership, role and feature entitlement.
++- The downloadable report contains organization ID, timestamp, status, evidence counts and service messages; it does not contain access tokens or secrets.
++- The page uses only GET endpoints. It does not initiate cloud discovery, provisioning, pipeline runs, billing changes or compliance assessments.
++
++## Required production acceptance
++
++- Test every endpoint with owner, admin, developer and viewer roles and with an unrelated tenant ID.
++- Verify that plan-gated responses render as blocked, not ready.
++- Test expired tokens, token refresh failure, one unavailable service and partial responses.
++- Confirm the report includes only approved customer-operational evidence and is retained/handled according to the customer contract.
++- Rehearse a pilot using a customer-controlled cloud account and customer-funded resources.
+diff --git a/docs/releases/product-capability-matrix-v0.45.0.md b/docs/releases/product-capability-matrix-v0.45.0.md
+new file mode 100644
+index 0000000..3940601
+--- /dev/null
++++ b/docs/releases/product-capability-matrix-v0.45.0.md
+@@ -0,0 +1,23 @@
++# BYOC Platform — product capability matrix v0.45.0
++
++This matrix is the customer-facing truth source for the first 2027 pilot cohort. A route or UI page does not by itself imply a complete provider/runtime feature.
++
++| Area | Current state | Boundaries to disclose |
++|---|---|---|
++| BYOC ownership model | Customer-owned cloud target registration and short-lived/cross-account identity workflows exist | Customer owns and pays cloud-provider resources; exact permission scopes and cloud template combinations must be agreed |
++| Multi-cloud target and provisioning | AWS, Azure and GCP target and execution code paths exist | Managed provisioning is limited to six curated resource templates: private S3, private ECR, secure Azure Storage, Azure Container Registry, secure GCS bucket and GCP Artifact Registry; provider enablement, IAM and staging acceptance required |
++| Existing infrastructure | Read-only discovery/inventory for supported customer agents/providers | General-purpose import/adoption is limited; Kubernetes/on-prem inventory is not equivalent to arbitrary Kubernetes/Helm provisioning |
++| Provisioning change review | Saved Terraform plan hash, approval binding, cost-review evidence, API/worker pre-apply checks | Monthly delta is customer-entered; not a live provider quote; budget coverage depends on imported data |
++| Application CI/CD | Pipeline configuration/run service and worker | UI or simulated modes must be labelled; advertise a real build/push/deploy combination only after that exact runtime is verified |
++| Deployments and previews | Deployment/agent/reconciliation paths exist | Customer-side agent reachability, actual target runtime, health/rollback acceptance and public TLS endpoint are required |
++| FinOps | Imported daily spend, budgets/signals, CSV export, cost allocation/showback and plan-review budget preflight | No currency conversion; source/period coverage must be shown; provider bill semantics/credits need reconciliation; a customer estimate is not an invoice |
++| Governance/compliance | Drift and posture assessment, findings, acknowledgements and audit chain | Does not mean BYOC is SOC 2/ISO certified; report scope and evidence window must be stated |
++| Launch readiness | Live read-only checklist and downloadable point-in-time JSON report | Checklist is not certification and does not execute the missing setup steps |
++| Identity and enterprise access | OIDC, JWT verification, workspace roles and entitlement enforcement | Do not claim complete SAML/SCIM lifecycle until shipped and externally accepted |
++| AI and MCP | Deterministic Architecture Advisor and available product integrations | Autonomous operations/troubleshooting agents and a production customer-scoped MCP server are not generally shipped |
++| Self-hosted control plane | Not shipped as a supported installer/update channel | Do not sell it until installation, upgrade, recovery and support processes are validated |
++| Billing | INR Free/Base/Professional/Enterprise catalogue (Free ₹0; Base ₹35,000; Professional ₹95,000; Enterprise ₹1,75,000 monthly-equivalent on annual billing), Razorpay and manual NEFT/RTGS reconciliation code | Monthly billing is 30% higher; GST is additional. Production merchant/GST setup, refunds, webhook verification, reconciliation and tax/accounting acceptance required |
++
++## Pilot rule
++
++For the first production customers, sign a written scope limited to supported provider/template/runtime paths. Keep discovery read-only until a separate import/execution path has been accepted. Require customer-owned cloud accounts, least-privilege access, reviewable plans, explicit approval, budget context and a completed rollback/offboarding runbook.
+diff --git a/scripts/migrate_provisioning_cost_review_v044.sh b/scripts/migrate_provisioning_cost_review_v044.sh
+new file mode 100755
+index 0000000..710095a
+--- /dev/null
++++ b/scripts/migrate_provisioning_cost_review_v044.sh
+@@ -0,0 +1,48 @@
++#!/usr/bin/env bash
++# Apply the additive v0.44 provisioning cost-review migration to an explicitly
++# selected PostgreSQL database. This script never discovers or guesses a target.
++set -Eeuo pipefail
++
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
++MIGRATION="$ROOT/services/provisioning-service/migrations/0010_cost_impact_review.sql"
++
++: "${BYOC_PROVISIONING_MIGRATION_DATABASE_URL:?Set BYOC_PROVISIONING_MIGRATION_DATABASE_URL to the intended PostgreSQL database URL}"
++
++case "$BYOC_PROVISIONING_MIGRATION_DATABASE_URL" in
++  postgres://*|postgresql://*) ;;
++  *)
++    echo "ERROR: migration URL must use postgres:// or postgresql:// (not a SQLAlchemy driver URL)." >&2
++    exit 2
++    ;;
++esac
++
++if [[ ! -f "$MIGRATION" ]]; then
++  echo "ERROR: migration file not found: $MIGRATION" >&2
++  exit 2
++fi
++
++if ! command -v psql >/dev/null 2>&1; then
++  echo "ERROR: psql is required. Install the PostgreSQL client or run this from an approved migration runner." >&2
++  exit 2
++fi
++
++# Fail before DDL when pointed at the wrong database or an incomplete baseline.
++BASELINE_OK="$(psql "$BYOC_PROVISIONING_MIGRATION_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c \
++  "SELECT CASE WHEN to_regclass('public.provisioning_plans') IS NOT NULL THEN 'yes' ELSE 'no' END")"
++if [[ "$BASELINE_OK" != "yes" ]]; then
++  echo "ERROR: public.provisioning_plans is missing; apply the existing provisioning migrations first." >&2
++  exit 3
++fi
++
++# The SQL is transactional and idempotent (CREATE TABLE/INDEX IF NOT EXISTS).
++psql "$BYOC_PROVISIONING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "$MIGRATION"
++
++# Verify expected columns/indexes on the selected database after commit.
++VERIFY="$(psql "$BYOC_PROVISIONING_MIGRATION_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c \
++  "SELECT CASE WHEN COUNT(*) = 8 THEN 'yes' ELSE 'no' END FROM information_schema.columns WHERE table_schema='public' AND table_name='provisioning_plan_cost_reviews' AND column_name IN ('id','organization_id','plan_id','plan_sha256','binding_hash','monthly_cost_delta','request_fingerprint','review_sha256')")"
++if [[ "$VERIFY" != "yes" ]]; then
++  echo "ERROR: post-migration verification failed for provisioning_plan_cost_reviews." >&2
++  exit 4
++fi
++
++echo "PASS: v0.44 cost-review migration applied and verified."
+diff --git a/scripts/run_provisioning_postgres_gate_v043.py b/scripts/run_provisioning_postgres_gate_v043.py
+index bb7ad11..9034d90 100644
+--- a/scripts/run_provisioning_postgres_gate_v043.py
++++ b/scripts/run_provisioning_postgres_gate_v043.py
+@@ -65,12 +65,23 @@ def build_database_url(*, username: str, password: str, port: int, database: str
+ 
+ 
+ def migration_paths() -> list[Path]:
+-    paths = sorted(MIGRATION_DIR.glob("*.sql"))
+-    expected = [f"{number:04d}_" for number in range(1, 10)]
++    raw_limit = os.getenv("BYOC_PROVISIONING_MIGRATION_MAX", "9").strip()
++    try:
++        migration_max = int(raw_limit)
++    except ValueError as exc:
++        raise GateError("BYOC_PROVISIONING_MIGRATION_MAX must be a positive integer") from exc
++    if not 1 <= migration_max <= 9999:
++        raise GateError("BYOC_PROVISIONING_MIGRATION_MAX must be between 1 and 9999")
++    all_paths = sorted(MIGRATION_DIR.glob("*.sql"))
++    paths = [path for path in all_paths if re.match(r"^\d{4}_", path.name)
++             and int(path.name[:4]) <= migration_max]
+     names = [path.name for path in paths]
++    expected = [f"{number:04d}_" for number in range(1, migration_max + 1)]
+     missing = [prefix for prefix in expected if not any(name.startswith(prefix) for name in names)]
+     if missing:
+         raise GateError("Provisioning PostgreSQL gate cannot run; missing migrations: " + ", ".join(missing))
++    if len(paths) != migration_max:
++        raise GateError("Provisioning PostgreSQL migration chain contains unexpected duplicate or out-of-order migration numbers")
+     return paths
+ 
+ 
+diff --git a/scripts/tests/test_customer_launch_readiness_v045.py b/scripts/tests/test_customer_launch_readiness_v045.py
+new file mode 100644
+index 0000000..b9c3145
+--- /dev/null
++++ b/scripts/tests/test_customer_launch_readiness_v045.py
+@@ -0,0 +1,49 @@
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[2]
++
++
++def source(relative: str) -> str:
++    return (ROOT / relative).read_text(encoding="utf-8")
++
++
++def test_launch_readiness_uses_real_tenant_scoped_api_routes() -> None:
++    dashboard = source("web/dashboard/app/console/onboarding/page.tsx")
++    contracts = [
++        ("services/entitlements-service/app/main.py", "/v1/organizations/{org_id}/usage", "/v1/organizations/${org}/usage"),
++        ("services/provisioning-service/app/main.py", "/v1/organizations/{org_id}/provisioning/targets", "/v1/organizations/${org}/provisioning/targets"),
++        ("services/provisioning-service/app/main.py", "/v1/organizations/{org_id}/provisioning/stacks", "/v1/organizations/${org}/provisioning/stacks"),
++        ("services/github-integration-service/app/main.py", "/v1/organizations/{org_id}/github/installations", "/v1/organizations/${org}/github/installations"),
++        ("services/github-integration-service/app/main.py", "/v1/organizations/{org_id}/github/repositories", "/v1/organizations/${org}/github/repositories"),
++        ("services/pipeline-service/app/main.py", "/v1/organizations/{org_id}/pipelines/configs", "/v1/organizations/${org}/pipelines/configs"),
++        ("services/pipeline-service/app/main.py", "/v1/organizations/{org_id}/pipeline-runs", "/v1/organizations/${org}/pipeline-runs?limit=10"),
++        ("services/infrastructure-service/app/main.py", "/v1/organizations/{org_id}/infrastructure/inventory", "/v1/organizations/${org}/infrastructure/inventory?limit=100"),
++        ("services/architecture-advisor-service/app/finops.py", "/v1/finops/overview", "/v1/finops/overview?org_id=${org}"),
++        ("services/architecture-advisor-service/app/finops.py", "/v1/finops/budgets", "/v1/finops/budgets?org_id=${org}"),
++        ("services/provisioning-service/app/main.py", "/v1/organizations/{org_id}/governance/compliance/posture", "/v1/organizations/${org}/governance/compliance/posture"),
++        ("services/provisioning-service/app/main.py", "/v1/organizations/{org_id}/provisioning/audit/integrity", "/v1/organizations/${org}/provisioning/audit/integrity?limit=10000"),
++    ]
++    service_sources = {relative: source(relative) for relative, _, _ in contracts}
++    for relative, route, dashboard_path in contracts:
++        assert route in service_sources[relative], f"Missing service API contract in {relative}: {route}"
++        assert dashboard_path in dashboard, f"Dashboard does not consume API route: {route}"
++
++
++def test_launch_readiness_is_authenticated_fresh_and_read_only() -> None:
++    dashboard = source("web/dashboard/app/console/onboarding/page.tsx")
++    assert "getAccessToken" in dashboard
++    assert "Authorization: `Bearer ${accessToken}`" in dashboard
++    assert "forceRefresh: true" in dashboard
++    assert 'cache: "no-store"' in dashboard
++    assert "read_only_live_api_checks" in dashboard
++    assert "not a certification" in dashboard
++    assert 'method: "POST"' not in dashboard
++    assert 'method: "PUT"' not in dashboard
++    assert 'method: "PATCH"' not in dashboard
++    assert 'method: "DELETE"' not in dashboard
++
++
++def test_launch_readiness_is_registered_in_console_navigation() -> None:
++    navigation = source("web/dashboard/lib/console-navigation.ts")
++    assert 'href: "/console/onboarding"' in navigation
++    assert 'label: "Launch readiness"' in navigation
+diff --git a/scripts/tests/test_provisioning_cost_review_migration_v044.py b/scripts/tests/test_provisioning_cost_review_migration_v044.py
+new file mode 100644
+index 0000000..47a131e
+--- /dev/null
++++ b/scripts/tests/test_provisioning_cost_review_migration_v044.py
+@@ -0,0 +1,36 @@
++from pathlib import Path
++
++from scripts.validate_provisioning_migration_v044 import MIGRATION, REQUIRED, main
++
++
++def test_cost_review_migration_has_security_and_integrity_constraints():
++    sql = MIGRATION.read_text(encoding="utf-8")
++    assert all(requirement in sql for requirement in REQUIRED)
++    assert "ON DELETE CASCADE" in sql
++    assert "UNIQUE (organization_id, plan_id)" in sql
++    assert "review_sha256" in sql
++
++
++def test_cost_review_migration_is_non_destructive_and_transactional():
++    sql = MIGRATION.read_text(encoding="utf-8").upper()
++    assert "BEGIN;" in sql and "COMMIT;" in sql
++    assert "DROP TABLE" not in sql
++    assert "DROP COLUMN" not in sql
++    assert "TRUNCATE" not in sql
++
++
++def test_validator_passes():
++    assert main() == 0
++
++
++def test_persistent_migration_runner_requires_explicit_postgres_target_and_verifies_schema():
++    from pathlib import Path
++
++    script = Path(__file__).resolve().parents[1] / "migrate_provisioning_cost_review_v044.sh"
++    source = script.read_text(encoding="utf-8")
++    assert "BYOC_PROVISIONING_MIGRATION_DATABASE_URL" in source
++    assert "to_regclass('public.provisioning_plans')" in source
++    assert "psql \"$BYOC_PROVISIONING_MIGRATION_DATABASE_URL\"" in source
++    assert "information_schema.columns" in source
++    assert "DROP DATABASE" not in source.upper()
++    assert "dropdb" not in source.lower()
+diff --git a/scripts/tests/test_provisioning_postgres_gate_v043.py b/scripts/tests/test_provisioning_postgres_gate_v043.py
+index cbdf60b..fbad770 100644
+--- a/scripts/tests/test_provisioning_postgres_gate_v043.py
++++ b/scripts/tests/test_provisioning_postgres_gate_v043.py
+@@ -65,3 +65,16 @@ def test_cleanup_refuses_non_generated_database_names():
+ def test_release_gate_rejects_sqlite_even_if_explicitly_configured():
+     with pytest.raises(GateError, match="must use a PostgreSQL driver"):
+         _run_postgres_pytest("sqlite:///not-a-postgres-release-database.db")
++
++
++def test_migration_max_selects_only_requested_contiguous_chain(monkeypatch):
++    monkeypatch.setenv("BYOC_PROVISIONING_MIGRATION_MAX", "10")
++    names = [path.name for path in migration_paths()]
++    assert len(names) == 10
++    assert names[0].startswith("0001_")
++    assert names[-1] == "0010_cost_impact_review.sql"
++    monkeypatch.setenv("BYOC_PROVISIONING_MIGRATION_MAX", "9")
++    assert len(migration_paths()) == 9
++    monkeypatch.setenv("BYOC_PROVISIONING_MIGRATION_MAX", "not-a-number")
++    with pytest.raises(GateError, match="positive integer"):
++        migration_paths()
+diff --git a/scripts/validate_provisioning_migration_v044.py b/scripts/validate_provisioning_migration_v044.py
+new file mode 100644
+index 0000000..9ca39f2
+--- /dev/null
++++ b/scripts/validate_provisioning_migration_v044.py
+@@ -0,0 +1,40 @@
++#!/usr/bin/env python3
++"""Fail-closed structural validation for the additive v0.44 cost-review migration."""
++from __future__ import annotations
++
++from pathlib import Path
++
++MIGRATION = Path(__file__).resolve().parents[1] / "services/provisioning-service/migrations/0010_cost_impact_review.sql"
++REQUIRED = (
++    "CREATE TABLE IF NOT EXISTS provisioning_plan_cost_reviews",
++    "REFERENCES provisioning_plans(id) ON DELETE CASCADE",
++    "UNIQUE (organization_id, plan_id)",
++    "provider IN ('aws', 'azure', 'gcp')",
++    "currency ~ '^[A-Z]{3}$'",
++    "monthly_cost_delta NUMERIC(18,4) NOT NULL CHECK (monthly_cost_delta > 0)",
++    "impact_status IN ('within_budget', 'over_budget', 'no_budget_configured')",
++    "budget_snapshot_json JSONB NOT NULL",
++    "request_fingerprint VARCHAR(64) NOT NULL",
++    "review_sha256 VARCHAR(64) NOT NULL",
++    "CREATE INDEX IF NOT EXISTS ix_provisioning_cost_review_org_created",
++    "BEGIN;",
++    "COMMIT;",
++)
++
++
++def main() -> int:
++    if not MIGRATION.is_file():
++        raise SystemExit("FAIL: provisioning cost-review migration is missing")
++    sql = MIGRATION.read_text(encoding="utf-8")
++    missing = [item for item in REQUIRED if item not in sql]
++    if missing:
++        raise SystemExit("FAIL: provisioning cost-review migration is missing required constraints: " + "; ".join(missing))
++    forbidden = ("DROP TABLE", "DROP COLUMN", "TRUNCATE", "DELETE FROM provisioning_plans")
++    if any(item in sql.upper() for item in forbidden):
++        raise SystemExit("FAIL: provisioning cost-review migration contains a destructive statement")
++    print("PASS: v0.44 cost-review migration is additive, constrained and non-destructive")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/services/architecture-advisor-service/app/finops.py b/services/architecture-advisor-service/app/finops.py
+index 3731da9..da10dce 100755
+--- a/services/architecture-advisor-service/app/finops.py
++++ b/services/architecture-advisor-service/app/finops.py
+@@ -3,6 +3,7 @@ from __future__ import annotations
+ import calendar
+ import csv
+ import hashlib
++import hmac
+ import io
+ import json
+ import os
+@@ -11,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
+ from decimal import Decimal, ROUND_HALF_UP
+ from typing import Callable
+ 
+-from fastapi import Depends, FastAPI, HTTPException, Query, Response
++from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+ from fastapi.responses import JSONResponse
+ from sqlalchemy import desc, func, select
+ from sqlalchemy.exc import IntegrityError
+@@ -26,7 +27,7 @@ from app.db import (
+     FinOpsSpendObservation,
+     utcnow,
+ )
+-from app.schemas import FinOpsBudgetCreate, FinOpsBudgetUpdate, FinOpsDailySpendImport
++from app.schemas import FinOpsBudgetCreate, FinOpsBudgetUpdate, FinOpsDailySpendImport, FinOpsChangeImpactRequest
+ 
+ RoleChecker = Callable[[str, str], str | None]
+ 
+@@ -406,6 +407,65 @@ def _build_overview(db: Session, org_id: str, today: date) -> dict:
+ 
+ 
+ def register_finops_routes(app: FastAPI) -> None:
++    @app.post("/v1/internal/finops/change-impact")
++    def internal_finops_change_impact(
++        payload: FinOpsChangeImpactRequest,
++        x_internal_service_key: str = Header(default="", alias="X-Internal-Service-Key"),
++    ) -> dict:
++        expected_key = getattr(app.state, "_finops_internal_service_key", "") or os.getenv("INTERNAL_SERVICE_KEY", "")
++        if not expected_key or len(expected_key) < 16 or not hmac.compare_digest(expected_key, x_internal_service_key):
++            raise HTTPException(status_code=401, detail="Valid internal service authentication is required")
++        today = _today(app)
++        with app.state.session_factory() as db:
++            candidates = db.scalars(select(FinOpsBudget).where(
++                FinOpsBudget.org_id == payload.org_id,
++                FinOpsBudget.provider == payload.provider,
++                FinOpsBudget.currency == payload.currency,
++                FinOpsBudget.active.is_(True),
++            ).order_by(FinOpsBudget.created_at, FinOpsBudget.id)).all()
++            budgets = [row for row in candidates if
++                       (row.account_id is None or row.account_id == payload.account_id) and
++                       (row.region is None or row.region == payload.region)]
++            if not budgets:
++                return {
++                    "status": "no_budget_configured", "org_id": payload.org_id,
++                    "provider": payload.provider, "currency": payload.currency,
++                    "as_of": today.isoformat(), "budgets": [],
++                    "message": "No active budget matches this organization, provider, account, region and currency. The change can proceed only under the organization's no-budget policy.",
++                    "estimate_source": "customer_declared",
++                }
++            results = []
++            over_budget = False
++            for budget in budgets:
++                metrics = _budget_metrics(db, budget, today)
++                actual = Decimal(str(metrics["actual_month_to_date"] or 0))
++                forecast_value = metrics.get("forecast_month_end")
++                baseline = Decimal(str(forecast_value)) if forecast_value is not None else actual
++                projected = (baseline + payload.monthly_cost_delta).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
++                limit = Decimal(str(budget.monthly_limit))
++                is_over = projected > limit
++                over_budget = over_budget or is_over
++                results.append({
++                    "budget_id": budget.id, "name": budget.name,
++                    "monthly_limit": _as_float(limit), "actual_month_to_date": metrics["actual_month_to_date"],
++                    "forecast_month_end": metrics["forecast_month_end"],
++                    "forecast_available": forecast_value is not None,
++                    "projected_month_end_with_change": _as_float(projected),
++                    "monthly_cost_delta": _as_float(payload.monthly_cost_delta),
++                    "currency": budget.currency, "period_start": metrics["period_start"],
++                    "period_end": metrics["period_end"], "status": "over_budget" if is_over else "within_budget",
++                })
++            return {
++                "status": "over_budget" if over_budget else "within_budget",
++                "org_id": payload.org_id, "provider": payload.provider,
++                "account_id": payload.account_id, "region": payload.region,
++                "currency": payload.currency, "as_of": today.isoformat(),
++                "budgets": results,
++                "message": "At least one matching budget would be exceeded by the declared monthly cost delta." if over_budget else "The declared monthly cost delta remains within all matching active budgets.",
++                "estimate_source": "customer_declared",
++                "disclaimer": "This is a planning estimate using imported spend observations; it is not a cloud-provider quote or guaranteed bill.",
++            }
++
+     @app.get("/v1/finops/overview")
+     def finops_overview(org_id: str = Query(min_length=3, max_length=128), user: dict = Depends(get_current_user)) -> dict:
+         _require_finops(app, org_id, user, "finops_dashboard")
+diff --git a/services/architecture-advisor-service/app/main.py b/services/architecture-advisor-service/app/main.py
+index c7040a8..8db7fce 100755
+--- a/services/architecture-advisor-service/app/main.py
++++ b/services/architecture-advisor-service/app/main.py
+@@ -169,6 +169,7 @@ def create_app(
+     app.state.entitlement_checker = entitlement_checker
+     app.state.membership_checker = membership_checker
+     app.state.role_checker = role_checker
++    app.state._finops_internal_service_key = os.getenv("INTERNAL_SERVICE_KEY", "")
+     engine = build_engine(database_url)
+     auto_create = os.getenv("ARCHITECTURE_AUTO_CREATE_SCHEMA", "true").strip().lower() in {"1", "true", "yes", "on"}
+     # Unit tests use an isolated in-memory SQLite database. Development may opt in to
+diff --git a/services/architecture-advisor-service/app/schemas.py b/services/architecture-advisor-service/app/schemas.py
+index 71aacce..cf86262 100755
+--- a/services/architecture-advisor-service/app/schemas.py
++++ b/services/architecture-advisor-service/app/schemas.py
+@@ -232,3 +232,13 @@ class FinOpsDailySpendImport(BaseModel):
+             if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", self.account_id):
+                 raise ValueError("GCP account_id must be a valid project ID")
+         return self
++
++
++class FinOpsChangeImpactRequest(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++    org_id: str = Field(min_length=3, max_length=128)
++    provider: Literal["aws", "azure", "gcp"]
++    account_id: str = Field(min_length=2, max_length=128)
++    region: str = Field(min_length=2, max_length=64)
++    currency: str = Field(pattern=r"^[A-Z]{3}$")
++    monthly_cost_delta: Decimal = Field(gt=0, max_digits=18, decimal_places=4)
+diff --git a/services/architecture-advisor-service/tests/test_finops.py b/services/architecture-advisor-service/tests/test_finops.py
+index d5e625d..dea5036 100755
+--- a/services/architecture-advisor-service/tests/test_finops.py
++++ b/services/architecture-advisor-service/tests/test_finops.py
+@@ -33,6 +33,7 @@ def role_for(org_id: str, subject: str) -> str | None:
+ def client(monkeypatch, subject: str = "owner_test", entitlement_checker=allow_entitlement, membership_checker=allow_membership, role_checker=role_for, today_provider=None):
+     monkeypatch.setenv("APP_ENV", "test")
+     monkeypatch.setenv("FINOPS_FORECAST_MIN_DAYS", "7")
++    monkeypatch.setenv("INTERNAL_SERVICE_KEY", "unit-test-internal-service-key")
+     app = create_app(entitlement_checker, membership_checker, database_url="sqlite://", role_checker=role_checker)
+     if today_provider is not None:
+         app.state.finops_today_provider = today_provider
+@@ -573,3 +574,29 @@ def test_cost_allocation_requires_membership_and_actual_spend_entitlement(monkey
+ 
+     assert no_entitlement.status_code == 403
+     assert no_membership.status_code == 404
++
++
++def test_internal_change_impact_requires_service_auth_and_checks_budget(monkeypatch):
++    today = stable_reporting_day()
++    payload = {
++        "org_id": "org_test", "provider": "aws", "account_id": "123456789012",
++        "region": "all", "currency": "USD", "monthly_cost_delta": "20.00",
++    }
++    with client(monkeypatch, today_provider=lambda: today) as api:
++        for offset in range(7, -1, -1):
++            imported = api.post("/v1/finops/spend/daily", json=spend_payload(today - timedelta(days=offset), "10.00"))
++            assert imported.status_code == 201, imported.text
++        budget = create_budget(api, "200.00")
++        assert budget.status_code == 201, budget.text
++        denied = api.post("/v1/internal/finops/change-impact", json=payload)
++        invalid = api.post("/v1/internal/finops/change-impact", headers={"X-Internal-Service-Key": "wrong-service-key"}, json=payload)
++        allowed = api.post("/v1/internal/finops/change-impact", headers={"X-Internal-Service-Key": "unit-test-internal-service-key"}, json=payload)
++        missing_currency_budget = api.post("/v1/internal/finops/change-impact", headers={"X-Internal-Service-Key": "unit-test-internal-service-key"}, json={**payload, "currency": "EUR"})
++
++    assert denied.status_code == 401
++    assert invalid.status_code == 401
++    assert allowed.status_code == 200, allowed.text
++    assert allowed.json()["status"] == "over_budget"
++    assert allowed.json()["budgets"][0]["projected_month_end_with_change"] > allowed.json()["budgets"][0]["monthly_limit"]
++    assert missing_currency_budget.status_code == 200
++    assert missing_currency_budget.json()["status"] == "no_budget_configured"
+diff --git a/services/provisioning-service/app/config.py b/services/provisioning-service/app/config.py
+index daf1601..a9412e1 100755
+--- a/services/provisioning-service/app/config.py
++++ b/services/provisioning-service/app/config.py
+@@ -93,6 +93,9 @@ class Settings:
+     kubernetes_api_url: str = ""
+     kubernetes_token_file: str = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+     kubernetes_ca_file: str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
++    finops_api_url: str = "http://architecture-advisor-service:8000"
++    finops_preflight_required: bool = True
++    block_over_budget_changes: bool = True
+ 
+     @classmethod
+     def from_env(cls) -> "Settings":
+@@ -102,6 +105,9 @@ class Settings:
+             organization_service_url=os.getenv("ORGANIZATION_SERVICE_URL", "http://organization-service:8000").rstrip("/"),
+             entitlements_url=os.getenv("ENTITLEMENTS_URL", "http://entitlements-service:8000").rstrip("/"),
+             github_integration_url=os.getenv("GITHUB_INTEGRATION_URL", "http://github-integration-service:8000").rstrip("/"),
++            finops_api_url=os.getenv("ARCHITECTURE_ADVISOR_URL", "http://architecture-advisor-service:8000").rstrip("/"),
++            finops_preflight_required=os.getenv("PROVISIONING_FINOPS_PREFLIGHT_REQUIRED", "true").strip().lower() in {"1", "true", "yes", "on"},
++            block_over_budget_changes=os.getenv("PROVISIONING_BLOCK_OVER_BUDGET", "true").strip().lower() in {"1", "true", "yes", "on"},
+             app_env=os.getenv("APP_ENV", "development").strip().lower(),
+             external_id_secret=os.getenv("PROVISIONING_EXTERNAL_ID_SECRET", ""),
+             plan_encryption_key=os.getenv("PROVISIONING_PLAN_ENCRYPTION_KEY", ""),
+diff --git a/services/provisioning-service/app/db.py b/services/provisioning-service/app/db.py
+index 6124c25..60311c7 100755
+--- a/services/provisioning-service/app/db.py
++++ b/services/provisioning-service/app/db.py
+@@ -2,8 +2,9 @@ from __future__ import annotations
+ 
+ import os
+ from datetime import datetime, timezone
++from decimal import Decimal
+ from sqlalchemy import (
+-    CheckConstraint, DateTime, ForeignKey, Index, Integer, BigInteger, JSON, String, text,
++    CheckConstraint, DateTime, ForeignKey, Index, Integer, BigInteger, JSON, Numeric, String, text,
+     Text, UniqueConstraint, create_engine, inspect,
+ )
+ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+@@ -100,6 +101,31 @@ class ProvisioningPlan(Base):
+     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+ 
+ 
++class ProvisioningPlanCostReview(Base):
++    __tablename__ = "provisioning_plan_cost_reviews"
++    __table_args__ = (
++        UniqueConstraint("organization_id", "plan_id", name="uq_provisioning_cost_review_org_plan"),
++        Index("ix_provisioning_cost_review_org_created", "organization_id", "created_at"),
++        CheckConstraint("monthly_cost_delta > 0", name="ck_provisioning_cost_review_positive_delta"),
++        CheckConstraint("impact_status IN ('within_budget', 'over_budget', 'no_budget_configured')", name="ck_provisioning_cost_review_status"),
++    )
++    id: Mapped[str] = mapped_column(String(64), primary_key=True)
++    organization_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
++    plan_id: Mapped[str] = mapped_column(ForeignKey("provisioning_plans.id", ondelete="CASCADE"), nullable=False)
++    reviewer_sub: Mapped[str] = mapped_column(String(255), nullable=False)
++    plan_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
++    binding_hash: Mapped[str] = mapped_column(String(64), nullable=False)
++    provider: Mapped[str] = mapped_column(String(16), nullable=False)
++    currency: Mapped[str] = mapped_column(String(3), nullable=False)
++    monthly_cost_delta: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
++    rationale: Mapped[str] = mapped_column(String(500), nullable=False)
++    impact_status: Mapped[str] = mapped_column(String(32), nullable=False)
++    budget_snapshot_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
++    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
++    review_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
++
++
+ class ProvisioningJob(Base):
+     __tablename__ = "provisioning_jobs"
+     __table_args__ = (
+diff --git a/services/provisioning-service/app/main.py b/services/provisioning-service/app/main.py
+index 02c4215..46103c7 100755
+--- a/services/provisioning-service/app/main.py
++++ b/services/provisioning-service/app/main.py
+@@ -12,6 +12,7 @@ import os
+ import httpx
+ from contextlib import asynccontextmanager
+ from datetime import datetime
++from decimal import Decimal
+ from io import BytesIO
+ from typing import Any, Callable
+ 
+@@ -28,7 +29,7 @@ from app.config import Settings
+ from app.crypto import ArtifactCipher
+ from app.audit_integrity import GENESIS_HASH, append_audit_event, verify_audit_chain
+ from app.db import (
+-    CloudTarget, AuditChainHead, ProvisioningAuditEvent, ProvisioningDelivery, ProvisioningJob, ProvisioningPlan,
++    CloudTarget, AuditChainHead, ProvisioningAuditEvent, ProvisioningDelivery, ProvisioningJob, ProvisioningPlan, ProvisioningPlanCostReview,
+     ProvisioningStack, GovernancePolicy, DriftAssessment, GovernanceFinding, RemediationProposal,
+     ComplianceMonitor, ComplianceAssessment, ComplianceFinding,
+     apply_migrations, as_utc, build_engine, utc_now,
+@@ -37,13 +38,14 @@ from app.delivery import build_source_export
+ from app.executor import TEMPLATES, validate_template_inputs
+ from app.governance import DEFAULT_POLICY, normalize_policy
+ from app.compliance import RULE_CATALOG
+-from app.schemas import (CustomerDeliveryStatus, GitHubPullRequestCreate, PlanApprove, StackCreate, TargetCreate,
++from app.schemas import (CustomerDeliveryStatus, GitHubPullRequestCreate, PlanApprove, PlanCostReview, StackCreate, TargetCreate,
+                          GovernancePolicyUpdate, DriftScanCreate, RemediationProposalCreate, RemediationProposalDecision,
+                          ComplianceMonitorCreate, ComplianceMonitorUpdate, ComplianceAssessmentCreate)
+ from app.security import hash_lease, remote_entitlement_checker, remote_membership_checker, request_fingerprint, safe_error
+ 
+ MembershipChecker = Callable[[str, str], dict[str, Any] | None]
+ EntitlementChecker = Callable[[str], dict[str, Any]]
++FinOpsCostChecker = Callable[[str, str, str, str, str, str], dict[str, Any]]
+ 
+ 
+ def _target_payload(row: CloudTarget, external_id: str | None = None) -> dict[str, Any]:
+@@ -79,6 +81,19 @@ def _stack_payload(row: ProvisioningStack) -> dict[str, Any]:
+     }
+ 
+ 
++def _cost_review_payload(row: ProvisioningPlanCostReview | None) -> dict[str, Any] | None:
++    if row is None:
++        return None
++    return {
++        "id": row.id, "plan_id": row.plan_id, "reviewer_sub": row.reviewer_sub,
++        "plan_sha256": row.plan_sha256, "binding_hash": row.binding_hash,
++        "provider": row.provider, "currency": row.currency,
++        "monthly_cost_delta": str(row.monthly_cost_delta), "rationale": row.rationale,
++        "impact_status": row.impact_status, "budget_snapshot": row.budget_snapshot_json or {},
++        "review_sha256": row.review_sha256, "created_at": as_utc(row.created_at).isoformat(),
++    }
++
++
+ def _plan_payload(row: ProvisioningPlan) -> dict[str, Any]:
+     return {
+         "id": row.id, "stack_id": row.stack_id, "target_id": row.target_id,
+@@ -158,6 +173,7 @@ def create_app(
+     membership_checker: MembershipChecker | None = None,
+     entitlement_checker: EntitlementChecker | None = None,
+     cipher: ArtifactCipher | None = None,
++    finops_cost_checker: FinOpsCostChecker | None = None,
+ ) -> FastAPI:
+     configured = settings or Settings.from_env()
+     engine = build_engine(database_url or configured.database_url)
+@@ -170,6 +186,30 @@ def create_app(
+             artifact_cipher = ArtifactCipher(configured)
+         return artifact_cipher
+ 
++    def finops_cost_impact(org_id: str, provider: str, account_id: str, region: str, currency: str, amount: str) -> dict[str, Any]:
++        if finops_cost_checker is not None:
++            return finops_cost_checker(org_id, provider, account_id, region, currency, amount)
++        try:
++            response = httpx.post(
++                f"{configured.finops_api_url}/v1/internal/finops/change-impact",
++                headers={"X-Internal-Service-Key": configured.internal_service_key},
++                json={"org_id": org_id, "provider": provider, "account_id": account_id,
++                      "region": region, "currency": currency, "monthly_cost_delta": amount},
++                timeout=4.0,
++            )
++        except httpx.RequestError as exc:
++            if configured.finops_preflight_required:
++                raise HTTPException(status_code=503, detail="FinOps cost preflight is unavailable; infrastructure approval is blocked") from exc
++            return {"status": "no_budget_configured", "budgets": [], "message": "FinOps preflight unavailable; no-budget policy permits review."}
++        if response.status_code != 200:
++            if not configured.finops_preflight_required:
++                return {"status": "no_budget_configured", "budgets": [], "message": "FinOps preflight returned no usable budget context."}
++            raise HTTPException(status_code=503, detail="FinOps could not evaluate the current organization budget; approval is blocked")
++        result = response.json()
++        if not isinstance(result, dict) or result.get("status") not in {"within_budget", "over_budget", "no_budget_configured"}:
++            raise HTTPException(status_code=502, detail="FinOps preflight returned an invalid response")
++        return result
++
+     def membership(org_id: str, subject: str):
+         if membership_checker:
+             return membership_checker(org_id, subject)
+@@ -645,7 +685,12 @@ def create_app(
+         plans = db.scalars(select(ProvisioningPlan).where(
+             ProvisioningPlan.organization_id == org_id, ProvisioningPlan.stack_id == stack_id,
+         ).order_by(ProvisioningPlan.created_at.desc()).limit(10)).all()
+-        return {"stack": _stack_payload(row), "plans": [_plan_payload(plan) for plan in plans]}
++        reviews = db.scalars(select(ProvisioningPlanCostReview).where(
++            ProvisioningPlanCostReview.organization_id == org_id,
++            ProvisioningPlanCostReview.plan_id.in_([plan.id for plan in plans] or ["__none__"]),
++        )).all()
++        review_by_plan = {review.plan_id: review for review in reviews}
++        return {"stack": _stack_payload(row), "plans": [{**_plan_payload(plan), "cost_review": _cost_review_payload(review_by_plan.get(plan.id))} for plan in plans]}
+ 
+     @app.post("/v1/organizations/{org_id}/provisioning/stacks/{stack_id}/plan", status_code=202)
+     def request_plan(
+@@ -689,6 +734,113 @@ def create_app(
+             raise HTTPException(status_code=404, detail="Provisioning job not found")
+         return _job_payload(row)
+ 
++    @app.post("/v1/organizations/{org_id}/provisioning/plans/{plan_id}/cost-review")
++    def review_plan_cost(
++        org_id: str, plan_id: str, payload: PlanCostReview,
++        user: dict = Depends(get_current_user), db: Session = Depends(get_db),
++    ):
++        require_access(org_id, user, mutate=True, approve=True)
++        if not payload.confirm_customer_estimate:
++            raise HTTPException(status_code=400, detail="Confirm that this is a customer-declared planning estimate, not a cloud-provider quote")
++        _expire_old_plans(db, org_id)
++        plan = db.scalar(select(ProvisioningPlan).where(
++            ProvisioningPlan.id == plan_id, ProvisioningPlan.organization_id == org_id,
++        ))
++        if plan is None:
++            raise HTTPException(status_code=404, detail="Provisioning plan not found")
++        now = utc_now()
++        if plan.status != "planned" or as_utc(plan.expires_at) <= now:
++            raise HTTPException(status_code=409, detail="Only an unexpired pending plan can receive a cost review")
++        if not hmac.compare_digest(plan.plan_sha256, payload.plan_sha256):
++            raise HTTPException(status_code=409, detail="Plan SHA-256 does not match the exact saved Terraform plan")
++        stack = db.scalar(select(ProvisioningStack).where(
++            ProvisioningStack.id == plan.stack_id, ProvisioningStack.organization_id == org_id,
++        ))
++        target = db.scalar(select(CloudTarget).where(
++            CloudTarget.id == plan.target_id, CloudTarget.organization_id == org_id,
++        ))
++        if stack is None or target is None or target.status != "verified":
++            raise HTTPException(status_code=409, detail="Stack or verified cloud target is no longer available")
++        expected_binding = hashlib.sha256((
++            f"{org_id}|{target.id}|{target.account_id}|{target.config_revision}|{stack.config_hash}|{plan.plan_sha256}"
++        ).encode()).hexdigest()
++        if not hmac.compare_digest(plan.binding_hash, expected_binding):
++            raise HTTPException(status_code=409, detail="Plan is stale because its target or stack configuration changed")
++        estimate = format(payload.monthly_cost_delta.quantize(Decimal("0.0001")), "f")
++        fingerprint = request_fingerprint({
++            "org_id": org_id, "plan_id": plan.id, "plan_sha256": plan.plan_sha256,
++            "binding_hash": plan.binding_hash, "monthly_cost_delta": estimate,
++            "currency": payload.currency, "rationale": payload.rationale,
++        })
++        existing = db.scalar(select(ProvisioningPlanCostReview).where(
++            ProvisioningPlanCostReview.organization_id == org_id,
++            ProvisioningPlanCostReview.plan_id == plan.id,
++        ))
++        if existing is not None:
++            if not hmac.compare_digest(existing.request_fingerprint, fingerprint):
++                raise HTTPException(status_code=409, detail="This plan already has an immutable cost review. Generate a new Terraform plan to submit a different estimate.")
++            blocking = existing.impact_status == "over_budget" and configured.block_over_budget_changes
++            return {"review": _cost_review_payload(existing), "can_approve": not blocking, "reused": True}
++        impact = finops_cost_impact(org_id, target.provider, target.account_id, target.region, payload.currency, estimate)
++        status = impact.get("status")
++        if status not in {"within_budget", "over_budget", "no_budget_configured"}:
++            raise HTTPException(status_code=502, detail="FinOps preflight returned an unsupported budget status")
++        snapshot = {
++            "status": status, "as_of": impact.get("as_of"),
++            "budgets": impact.get("budgets", []), "message": str(impact.get("message", ""))[:1000],
++            "estimate_source": "customer_declared",
++            "disclaimer": "Planning estimate supplied by the customer; not a cloud-provider quote or guaranteed bill.",
++        }
++        canonical = json.dumps({
++            "organization_id": org_id, "plan_id": plan.id, "plan_sha256": plan.plan_sha256,
++            "binding_hash": plan.binding_hash, "reviewer_sub": user["sub"],
++            "provider": target.provider, "currency": payload.currency,
++            "monthly_cost_delta": estimate, "rationale": payload.rationale,
++            "budget_snapshot": snapshot,
++        }, sort_keys=True, separators=(",", ":"))
++        review = ProvisioningPlanCostReview(
++            id=f"pcr_{uuid.uuid4().hex}", organization_id=org_id, plan_id=plan.id,
++            reviewer_sub=user["sub"], plan_sha256=plan.plan_sha256, binding_hash=plan.binding_hash,
++            provider=target.provider, currency=payload.currency, monthly_cost_delta=payload.monthly_cost_delta,
++            rationale=payload.rationale, impact_status=status, budget_snapshot_json=snapshot,
++            request_fingerprint=fingerprint, review_sha256=hashlib.sha256(canonical.encode()).hexdigest(),
++            created_at=now,
++        )
++        db.add(review)
++        try:
++            db.flush()
++        except IntegrityError:
++            db.rollback()
++            concurrent = db.scalar(select(ProvisioningPlanCostReview).where(
++                ProvisioningPlanCostReview.organization_id == org_id,
++                ProvisioningPlanCostReview.plan_id == plan.id,
++            ))
++            if concurrent is not None and hmac.compare_digest(concurrent.request_fingerprint, fingerprint):
++                blocking = concurrent.impact_status == "over_budget" and configured.block_over_budget_changes
++                return {"review": _cost_review_payload(concurrent), "can_approve": not blocking, "reused": True}
++            raise HTTPException(status_code=409, detail="A conflicting cost review already exists for this exact plan")
++        blocking = status == "over_budget" and configured.block_over_budget_changes
++        _audit(db, org_id, user["sub"], "provisioning.plan_cost_reviewed",
++               "Customer-declared monthly cost estimate compared with matching FinOps budgets",
++               plan.id, {"review_id": review.id, "plan_sha256": plan.plan_sha256,
++                         "review_sha256": review.review_sha256, "provider": target.provider,
++                         "currency": payload.currency, "monthly_cost_delta": estimate,
++                         "impact_status": status, "blocking": blocking})
++        db.commit()
++        db.refresh(review)
++        return {"review": _cost_review_payload(review), "can_approve": not blocking, "reused": False}
++
++    @app.get("/v1/organizations/{org_id}/provisioning/plans/{plan_id}/cost-review")
++    def get_plan_cost_review(
++        org_id: str, plan_id: str, user: dict = Depends(get_current_user), db: Session = Depends(get_db),
++    ):
++        require_access(org_id, user)
++        review = db.scalar(select(ProvisioningPlanCostReview).where(
++            ProvisioningPlanCostReview.organization_id == org_id,
++            ProvisioningPlanCostReview.plan_id == plan_id,
++        ))
++        return {"review": _cost_review_payload(review)}
++
+     @app.post("/v1/organizations/{org_id}/provisioning/plans/{plan_id}/approve")
+     def approve_plan(
+         org_id: str, plan_id: str, payload: PlanApprove,
+@@ -706,6 +858,28 @@ def create_app(
+             raise HTTPException(status_code=409, detail="Plan SHA-256 does not match the exact saved Terraform plan")
+         if not payload.confirm_resource_actions:
+             raise HTTPException(status_code=400, detail="confirm_resource_actions must be true after reviewing the change summary")
++        cost_review = db.scalar(select(ProvisioningPlanCostReview).where(
++            ProvisioningPlanCostReview.organization_id == org_id,
++            ProvisioningPlanCostReview.plan_id == plan.id,
++        ))
++        if cost_review is None:
++            raise HTTPException(status_code=409, detail="Complete the FinOps cost-impact review before approving this plan")
++        if (not hmac.compare_digest(cost_review.plan_sha256, plan.plan_sha256)
++                or not hmac.compare_digest(cost_review.binding_hash, plan.binding_hash)):
++            raise HTTPException(status_code=409, detail="FinOps cost review is bound to a different plan or configuration")
++        if cost_review.impact_status == "over_budget" and configured.block_over_budget_changes:
++            raise HTTPException(status_code=409, detail="The reviewed change exceeds a matching active FinOps budget. Generate a new plan after addressing the budget impact.")
++        review_target = db.scalar(select(CloudTarget).where(
++            CloudTarget.id == plan.target_id, CloudTarget.organization_id == org_id,
++        ))
++        if review_target is None or review_target.status != "verified":
++            raise HTTPException(status_code=409, detail="The reviewed cloud target is no longer verified")
++        latest_impact = finops_cost_impact(
++            org_id, review_target.provider, review_target.account_id, review_target.region,
++            cost_review.currency, format(cost_review.monthly_cost_delta, "f"),
++        )
++        if latest_impact.get("status") == "over_budget" and configured.block_over_budget_changes:
++            raise HTTPException(status_code=409, detail="Current FinOps data now predicts a budget breach; approval is blocked. Create a fresh plan after resolving the cost impact.")
+         if plan.summary_json.get("blocked_addresses") or not plan.summary_json.get("applyable"):
+             raise HTTPException(status_code=409, detail="Only create-only plans with at least one resource creation may be approved")
+         stack = db.get(ProvisioningStack, plan.stack_id)
+@@ -720,7 +894,7 @@ def create_app(
+         plan.status = "approved"
+         plan.approved_by_sub = user["sub"]
+         plan.approved_at = now
+-        _audit(db, org_id, user["sub"], "provisioning.plan_approved", "Owner/admin approved the exact saved plan SHA-256", plan.id, {"plan_sha256": plan.plan_sha256, "role": role})
++        _audit(db, org_id, user["sub"], "provisioning.plan_approved", "Owner/admin approved the exact saved plan SHA-256 after FinOps review", plan.id, {"plan_sha256": plan.plan_sha256, "role": role, "cost_review_id": cost_review.id, "cost_review_sha256": cost_review.review_sha256})
+         db.commit()
+         return {"plan": _plan_payload(plan), "approval_binding": "exact_plan_sha256_and_target_config"}
+ 
+@@ -736,7 +910,15 @@ def create_app(
+         plan = db.scalar(select(ProvisioningPlan).where(ProvisioningPlan.id == plan_id, ProvisioningPlan.organization_id == org_id))
+         if plan is None:
+             raise HTTPException(status_code=404, detail="Provisioning plan not found")
+-        fingerprint = request_fingerprint({"kind": "apply", "plan_id": plan.id, "plan_sha256": plan.plan_sha256, "binding_hash": plan.binding_hash})
++        cost_review = db.scalar(select(ProvisioningPlanCostReview).where(
++            ProvisioningPlanCostReview.organization_id == org_id,
++            ProvisioningPlanCostReview.plan_id == plan.id,
++        ))
++        if cost_review is None or not hmac.compare_digest(cost_review.plan_sha256, plan.plan_sha256) or not hmac.compare_digest(cost_review.binding_hash, plan.binding_hash):
++            raise HTTPException(status_code=409, detail="A matching FinOps cost review is required before applying this plan")
++        if cost_review.impact_status == "over_budget" and configured.block_over_budget_changes:
++            raise HTTPException(status_code=409, detail="Apply is blocked because the reviewed monthly cost estimate exceeds an active FinOps budget")
++        fingerprint = request_fingerprint({"kind": "apply", "plan_id": plan.id, "plan_sha256": plan.plan_sha256, "binding_hash": plan.binding_hash, "cost_review_sha256": cost_review.review_sha256})
+         replay = db.scalar(select(ProvisioningJob).where(
+             ProvisioningJob.organization_id == org_id,
+             ProvisioningJob.idempotency_key == key,
+diff --git a/services/provisioning-service/app/schemas.py b/services/provisioning-service/app/schemas.py
+index 522100e..2278da5 100755
+--- a/services/provisioning-service/app/schemas.py
++++ b/services/provisioning-service/app/schemas.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ from typing import Any, Literal
++from decimal import Decimal
+ import ipaddress
+ import re
+ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+@@ -202,3 +203,20 @@ class ComplianceMonitorUpdate(BaseModel):
+ class ComplianceAssessmentCreate(BaseModel):
+     model_config = ConfigDict(extra="forbid")
+     stack_id: str = Field(min_length=8, max_length=64)
++
++
++class PlanCostReview(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
++    monthly_cost_delta: Decimal = Field(gt=0, max_digits=18, decimal_places=4)
++    currency: str = Field(pattern=r"^[A-Z]{3}$")
++    rationale: str = Field(min_length=12, max_length=500)
++    confirm_customer_estimate: bool = Field(default=False)
++
++    @field_validator("rationale")
++    @classmethod
++    def clean_cost_rationale(cls, value: str) -> str:
++        value = value.strip()
++        if len(value) < 12:
++            raise ValueError("Cost rationale must contain at least 12 non-whitespace characters")
++        return value
+diff --git a/services/provisioning-service/app/worker.py b/services/provisioning-service/app/worker.py
+index 18d6acb..2f1d280 100755
+--- a/services/provisioning-service/app/worker.py
++++ b/services/provisioning-service/app/worker.py
+@@ -6,6 +6,7 @@ import secrets
+ import time
+ import uuid
+ import os
++import httpx
+ import threading
+ from datetime import timedelta
+ 
+@@ -16,7 +17,7 @@ from app.config import Settings
+ from app.crypto import ArtifactCipher
+ from app.audit_integrity import append_audit_event
+ from app.db import (
+-    CloudTarget, ProvisioningAuditEvent, ProvisioningJob, ProvisioningPlan,
++    CloudTarget, ProvisioningAuditEvent, ProvisioningJob, ProvisioningPlan, ProvisioningPlanCostReview,
+     ProvisioningStack, GovernancePolicy, DriftAssessment, GovernanceFinding,
+     ComplianceMonitor, ComplianceAssessment, ComplianceFinding,
+     apply_migrations, as_utc, build_engine, utc_now,
+@@ -621,6 +622,37 @@ def process_job(
+                         raise TerraformError("TARGET_NOT_VERIFIED", "Cloud target is not verified for the registered provider account/subscription")
+                     if plan.status != "approved" or as_utc(plan.expires_at) <= now:
+                         raise TerraformError("PLAN_NOT_APPROVED_OR_EXPIRED", "Plan approval is missing or has expired")
++                    cost_review = db.scalar(select(ProvisioningPlanCostReview).where(
++                        ProvisioningPlanCostReview.organization_id == job.organization_id,
++                        ProvisioningPlanCostReview.plan_id == plan.id,
++                    ))
++                    if (cost_review is None
++                            or not secrets.compare_digest(cost_review.plan_sha256, plan.plan_sha256)
++                            or not secrets.compare_digest(cost_review.binding_hash, plan.binding_hash)):
++                        raise TerraformError("FINOPS_REVIEW_MISSING_OR_STALE", "A matching FinOps cost review is required before cloud apply")
++                    if cost_review.impact_status == "over_budget" and settings.block_over_budget_changes:
++                        raise TerraformError("FINOPS_BUDGET_EXCEEDED", "Cloud apply is blocked by the reviewed FinOps budget impact")
++                    if settings.finops_preflight_required:
++                        try:
++                            impact_response = httpx.post(
++                                f"{settings.finops_api_url}/v1/internal/finops/change-impact",
++                                headers={"X-Internal-Service-Key": settings.internal_service_key},
++                                json={
++                                    "org_id": job.organization_id, "provider": target.provider,
++                                    "account_id": target.account_id, "region": target.region,
++                                    "currency": cost_review.currency,
++                                    "monthly_cost_delta": str(cost_review.monthly_cost_delta),
++                                }, timeout=4.0,
++                            )
++                        except httpx.RequestError as exc:
++                            raise TerraformError("FINOPS_PREFLIGHT_UNAVAILABLE", "FinOps budget recheck is unavailable; cloud apply is blocked") from exc
++                        if impact_response.status_code != 200:
++                            raise TerraformError("FINOPS_PREFLIGHT_UNAVAILABLE", "FinOps budget recheck failed; cloud apply is blocked")
++                        fresh_impact = impact_response.json()
++                        if not isinstance(fresh_impact, dict) or fresh_impact.get("status") not in {"within_budget", "over_budget", "no_budget_configured"}:
++                            raise TerraformError("FINOPS_PREFLIGHT_INVALID", "FinOps budget recheck returned an invalid response")
++                        if fresh_impact["status"] == "over_budget" and settings.block_over_budget_changes:
++                            raise TerraformError("FINOPS_BUDGET_EXCEEDED", "The latest FinOps budget recheck blocks this cloud apply")
+                     if plan.summary_json.get("blocked_addresses") or not plan.summary_json.get("applyable"):
+                         raise TerraformError("PLAN_POLICY_REJECTED", "Plan no longer satisfies the create-only policy")
+                     expected_binding = hashlib.sha256((
+diff --git a/services/provisioning-service/migrations/0010_cost_impact_review.sql b/services/provisioning-service/migrations/0010_cost_impact_review.sql
+new file mode 100644
+index 0000000..e0b3d3a
+--- /dev/null
++++ b/services/provisioning-service/migrations/0010_cost_impact_review.sql
+@@ -0,0 +1,27 @@
++BEGIN;
++
++CREATE TABLE IF NOT EXISTS provisioning_plan_cost_reviews (
++    id VARCHAR(64) PRIMARY KEY,
++    organization_id VARCHAR(128) NOT NULL,
++    plan_id VARCHAR(64) NOT NULL REFERENCES provisioning_plans(id) ON DELETE CASCADE,
++    reviewer_sub VARCHAR(255) NOT NULL,
++    plan_sha256 VARCHAR(64) NOT NULL,
++    binding_hash VARCHAR(64) NOT NULL,
++    provider VARCHAR(16) NOT NULL CHECK (provider IN ('aws', 'azure', 'gcp')),
++    currency VARCHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
++    monthly_cost_delta NUMERIC(18,4) NOT NULL CHECK (monthly_cost_delta > 0),
++    rationale VARCHAR(500) NOT NULL,
++    impact_status VARCHAR(32) NOT NULL CHECK (impact_status IN ('within_budget', 'over_budget', 'no_budget_configured')),
++    budget_snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
++    request_fingerprint VARCHAR(64) NOT NULL,
++    review_sha256 VARCHAR(64) NOT NULL,
++    created_at TIMESTAMPTZ NOT NULL,
++    CONSTRAINT uq_provisioning_cost_review_org_plan UNIQUE (organization_id, plan_id)
++);
++
++CREATE INDEX IF NOT EXISTS ix_provisioning_cost_review_org_created
++    ON provisioning_plan_cost_reviews (organization_id, created_at DESC);
++CREATE INDEX IF NOT EXISTS ix_provisioning_cost_review_plan_sha
++    ON provisioning_plan_cost_reviews (plan_id, plan_sha256);
++
++COMMIT;
+diff --git a/services/provisioning-service/tests/test_provisioning_service.py b/services/provisioning-service/tests/test_provisioning_service.py
+index 01d003b..58984c0 100755
+--- a/services/provisioning-service/tests/test_provisioning_service.py
++++ b/services/provisioning-service/tests/test_provisioning_service.py
+@@ -58,10 +58,12 @@ def settings_for(db_url):
+         worker_timeout_seconds=120,
+         plan_ttl_seconds=1800,
+         max_attempts=2,
++        finops_preflight_required=False,
++        block_over_budget_changes=True,
+     )
+ 
+ 
+-def client_for(tmp_path, role="owner", enabled=True):
++def client_for(tmp_path, role="owner", enabled=True, impact_checker=None):
+     tmp_path.mkdir(parents=True, exist_ok=True)
+     db_url = f"sqlite:///{tmp_path / 'provisioning.db'}"
+     settings = settings_for(db_url)
+@@ -71,6 +73,9 @@ def client_for(tmp_path, role="owner", enabled=True):
+         membership_checker=lambda org, sub: {"organization_id": org, "subject": sub, "role": role} if org == "org-1" else None,
+         entitlement_checker=lambda org: {"is_active": True, "features": {"infrastructure_provisioning": enabled, "github_integration": True}},
+         cipher=cipher,
++        finops_cost_checker=impact_checker or (lambda org, provider, account, region, currency, amount: {
++            "status": "no_budget_configured", "budgets": [], "message": "Unit-test workspace has no configured FinOps budgets"
++        }),
+     )
+     app.dependency_overrides[get_current_user] = lambda: {"sub": "unit-user"}
+     return TestClient(app), settings, cipher
+@@ -175,10 +180,25 @@ def test_full_target_plan_owner_approval_and_apply_flow(tmp_path):
+         plan = stack_detail["plans"][0]
+         assert plan["status"] == "planned"
+         assert plan["summary"]["create_count"] == 1
+-        approved = client.post(
+-            f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/approve",
+-            json={"plan_sha256": plan["plan_sha256"], "confirm_resource_actions": True},
+-        )
++        approve_path = f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/approve"
++        approve_payload = {"plan_sha256": plan["plan_sha256"], "confirm_resource_actions": True}
++        missing_review = client.post(approve_path, json=approve_payload)
++        assert missing_review.status_code == 409
++        review_path = f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/cost-review"
++        review_payload = {
++            "plan_sha256": plan["plan_sha256"], "monthly_cost_delta": "25.00",
++            "currency": "INR", "rationale": "Customer estimate for initial cloud storage infrastructure",
++            "confirm_customer_estimate": True,
++        }
++        reviewed = client.post(review_path, json=review_payload)
++        assert reviewed.status_code == 200, reviewed.text
++        assert reviewed.json()["review"]["impact_status"] == "no_budget_configured"
++        assert reviewed.json()["can_approve"] is True
++        review_replay = client.post(review_path, json=review_payload)
++        assert review_replay.status_code == 200 and review_replay.json()["reused"] is True
++        conflicting_review = client.post(review_path, json={**review_payload, "monthly_cost_delta": "35.00"})
++        assert conflicting_review.status_code == 409
++        approved = client.post(approve_path, json=approve_payload)
+         assert approved.status_code == 200, approved.text
+         apply_path = f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/apply"
+         apply = client.post(apply_path, headers={"Idempotency-Key": "apply-plan-0001"}, json={})
+@@ -204,6 +224,12 @@ def test_only_owner_or_admin_can_approve(tmp_path):
+             json={"plan_sha256": "a" * 64, "confirm_resource_actions": True},
+         )
+         assert response.status_code == 403
++        review = client.post(
++            "/v1/organizations/org-1/provisioning/plans/fake-plan/cost-review",
++            json={"plan_sha256": "a" * 64, "monthly_cost_delta": "20.00", "currency": "INR",
++                  "rationale": "Customer estimate for planned cloud infrastructure", "confirm_customer_estimate": True},
++        )
++        assert review.status_code == 403
+ 
+ 
+ def test_health_and_provider_scope_are_explicit(tmp_path):
+@@ -529,3 +555,32 @@ def test_free_workspace_cannot_read_provisioning_targets(tmp_path):
+     with client:
+         response = client.get("/v1/organizations/org-1/provisioning/targets")
+         assert response.status_code == 403, response.text
++
++
++def test_over_budget_cost_review_blocks_approval(tmp_path):
++    client, settings, cipher = client_for(
++        tmp_path, impact_checker=lambda *args: {"status": "over_budget", "budgets": [{"budget_id": "budget-1"}], "message": "Budget exceeded"},
++    )
++    executor = FakeTerraformExecutor()
++    with client:
++        target = create_target(client).json()
++        path = f"/v1/organizations/org-1/provisioning/targets/{target['id']}/verify"
++        assert client.post(path, headers={"Idempotency-Key": "v044-verify"}, json={}).status_code == 202
++        assert run_once(settings, role_provider=FakeRoleProvider(), executor=executor, cipher=cipher)
++        stack = client.post("/v1/organizations/org-1/provisioning/stacks", headers={"Idempotency-Key": "v044-stack"},
++                            json={"target_id": target["id"], "name": "Over budget stack", "template_key": "private_s3_bucket", "inputs": {"bucket_name": "byoc-overbudget-123"}}).json()
++        plan_job = client.post(f"/v1/organizations/org-1/provisioning/stacks/{stack['id']}/plan",
++                               headers={"Idempotency-Key": "v044-plan"}, json={})
++        assert plan_job.status_code == 202
++        assert run_once(settings, role_provider=FakeRoleProvider(), executor=executor, cipher=cipher)
++        plan = client.get(f"/v1/organizations/org-1/provisioning/stacks/{stack['id']}").json()["plans"][0]
++        review = client.post(f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/cost-review", json={
++            "plan_sha256": plan["plan_sha256"], "monthly_cost_delta": "250.00", "currency": "INR",
++            "rationale": "Expected cost for production storage and application resources", "confirm_customer_estimate": True,
++        })
++        assert review.status_code == 200
++        assert review.json()["can_approve"] is False
++        approval = client.post(f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/approve", json={
++            "plan_sha256": plan["plan_sha256"], "confirm_resource_actions": True,
++        })
++        assert approval.status_code == 409
+diff --git a/web/dashboard/app/console/onboarding/page.tsx b/web/dashboard/app/console/onboarding/page.tsx
+new file mode 100644
+index 0000000..7cd7ac9
+--- /dev/null
++++ b/web/dashboard/app/console/onboarding/page.tsx
+@@ -0,0 +1,294 @@
++"use client";
++
++import Link from "next/link";
++import { useCallback, useEffect, useMemo, useRef, useState } from "react";
++import { useAuth } from "../../../components/auth-provider";
++import { useConsoleWorkspace } from "../../../components/console-shell";
++
++const API = {
++  entitlements: process.env.NEXT_PUBLIC_ENTITLEMENTS_API ?? "http://localhost:8003",
++  github: process.env.NEXT_PUBLIC_GITHUB_API ?? "http://localhost:8005",
++  pipelines: process.env.NEXT_PUBLIC_PIPELINES_API ?? "http://localhost:8006",
++  infrastructure: process.env.NEXT_PUBLIC_INFRASTRUCTURE_API ?? "http://localhost:8008",
++  provisioning: process.env.NEXT_PUBLIC_PROVISIONING_API ?? "http://localhost:8009",
++  finops: process.env.NEXT_PUBLIC_ADVISOR_API ?? "http://localhost:8002",
++};
++
++type JsonObject = Record<string, unknown>;
++type Probe = { data: JsonObject | null; error: string | null; status: number | null };
++type CheckStatus = "ready" | "attention" | "blocked" | "not_configured" | "unknown";
++type ReadinessCheck = {
++  id: string;
++  title: string;
++  description: string;
++  status: CheckStatus;
++  evidence: string;
++  actionLabel: string;
++  actionHref: string;
++};
++
++type Report = {
++  organization_id: string;
++  generated_at: string;
++  mode: "read_only_live_api_checks";
++  checks: ReadinessCheck[];
++};
++
++function records(data: JsonObject | null, key = "items"): JsonObject[] {
++  const value = data?.[key];
++  return Array.isArray(value) ? value.filter((item): item is JsonObject => !!item && typeof item === "object") : [];
++}
++
++function textValue(value: unknown, fallback = "") {
++  return typeof value === "string" ? value : fallback;
++}
++
++function countLabel(value: unknown) {
++  return typeof value === "number" ? String(value) : "0";
++}
++
++function statusLabel(status: CheckStatus) {
++  switch (status) {
++    case "ready": return "Ready";
++    case "attention": return "Needs attention";
++    case "blocked": return "Plan / access required";
++    case "not_configured": return "Not configured";
++    default: return "Unable to verify";
++  }
++}
++
++function statusClass(status: CheckStatus) {
++  if (status === "ready") return "success";
++  if (status === "attention" || status === "not_configured") return "pending";
++  if (status === "blocked") return "error";
++  return "neutral";
++}
++
++export default function OnboardingPage() {
++  const { activeOrgId, activeOrganization } = useConsoleWorkspace();
++  const { getAccessToken } = useAuth();
++  const [checks, setChecks] = useState<ReadinessCheck[]>([]);
++  const [loading, setLoading] = useState(false);
++  const [error, setError] = useState("");
++  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
++  const requestGeneration = useRef(0);
++
++  const request = useCallback(async (base: string, path: string): Promise<JsonObject> => {
++    let token = await getAccessToken();
++    if (!token) throw new Error("Your sign-in session is unavailable. Sign in again.");
++    const send = (accessToken: string) => fetch(`${base}${path}`, {
++      headers: { Authorization: `Bearer ${accessToken}` },
++      cache: "no-store",
++    });
++    let response = await send(token);
++    if (response.status === 401) {
++      token = await getAccessToken({ forceRefresh: true }) ?? "";
++      if (token) response = await send(token);
++    }
++    const body = await response.json().catch(() => ({})) as JsonObject;
++    if (!response.ok) {
++      const detail = textValue(body.detail, `Service request failed (${response.status})`);
++      const failure = new Error(detail) as Error & { status?: number };
++      failure.status = response.status;
++      throw failure;
++    }
++    return body;
++  }, [getAccessToken]);
++
++  const probe = useCallback(async (base: string, path: string): Promise<Probe> => {
++    try {
++      return { data: await request(base, path), error: null, status: 200 };
++    } catch (caught) {
++      const failure = caught as Error & { status?: number };
++      return { data: null, error: failure.message, status: failure.status ?? null };
++    }
++  }, [request]);
++
++  const refresh = useCallback(async () => {
++    const generation = ++requestGeneration.current;
++    if (!activeOrgId) {
++      setChecks([]);
++      setGeneratedAt(null);
++      setLoading(false);
++      return;
++    }
++    setLoading(true);
++    setError("");
++    const org = encodeURIComponent(activeOrgId);
++    try {
++      const [usage, targets, stacks, installations, repositories, pipelineConfigs, pipelineRuns,
++        inventory, finopsOverview, finopsBudgets, compliance, audit] = await Promise.all([
++        probe(API.entitlements, `/v1/organizations/${org}/usage`),
++        probe(API.provisioning, `/v1/organizations/${org}/provisioning/targets`),
++        probe(API.provisioning, `/v1/organizations/${org}/provisioning/stacks`),
++        probe(API.github, `/v1/organizations/${org}/github/installations`),
++        probe(API.github, `/v1/organizations/${org}/github/repositories`),
++        probe(API.pipelines, `/v1/organizations/${org}/pipelines/configs`),
++        probe(API.pipelines, `/v1/organizations/${org}/pipeline-runs?limit=10`),
++        probe(API.infrastructure, `/v1/organizations/${org}/infrastructure/inventory?limit=100`),
++        probe(API.finops, `/v1/finops/overview?org_id=${org}`),
++        probe(API.finops, `/v1/finops/budgets?org_id=${org}`),
++        probe(API.provisioning, `/v1/organizations/${org}/governance/compliance/posture`),
++        probe(API.provisioning, `/v1/organizations/${org}/provisioning/audit/integrity?limit=10000`),
++      ]);
++
++      if (generation !== requestGeneration.current) return;
++
++      const next: ReadinessCheck[] = [];
++      const failureState = (result: Probe): CheckStatus => result.status === 402 || result.status === 403 ? "blocked" : "unknown";
++      const failureEvidence = (result: Probe) => result.status === 402 || result.status === 403
++        ? "The live API denied access for the current plan or role. Review entitlements and workspace permissions."
++        : result.error ?? "The service did not return a verifiable response.";
++
++      if (!usage.data) {
++        next.push({ id: "subscription", title: "Paid workspace entitlement", description: "A verified paid subscription unlocks premium cloud operations.", status: failureState(usage), evidence: failureEvidence(usage), actionLabel: "Review billing", actionHref: "/console/billing" });
++      } else {
++        const entitlement = (usage.data.entitlement ?? {}) as JsonObject;
++        const billing = (usage.data.billing ?? {}) as JsonObject;
++        const active = entitlement.is_active === true && billing.subscription_status === "active";
++        const plan = textValue(entitlement.plan, textValue(usage.data.plan, "Unknown plan"));
++        next.push({
++          id: "subscription", title: "Paid workspace entitlement", description: "A verified paid subscription unlocks premium cloud operations.",
++          status: active ? "ready" : "blocked",
++          evidence: active ? `${plan} subscription is active; premium access is reported by the entitlement API.` : `${plan} is not currently reported as an active paid subscription. Public catalogue and free workspace access remain available.`,
++          actionLabel: active ? "View billing" : "Choose a plan", actionHref: active ? "/console/billing" : "/pricing",
++        });
++      }
++
++      const targetItems = records(targets.data);
++      const verifiedTargets = targetItems.filter((item) => item.status === "verified");
++      next.push({ id: "cloud_target", title: "Customer cloud account", description: "Connect and verify at least one customer-owned AWS, Azure or GCP target.", status: !targets.data ? failureState(targets) : verifiedTargets.length ? "ready" : targetItems.length ? "attention" : "not_configured", evidence: !targets.data ? failureEvidence(targets) : `${countLabel(verifiedTargets.length)} verified target(s) out of ${countLabel(targetItems.length)} registered. BYOC does not own or pay for these cloud resources.`, actionLabel: "Manage cloud targets", actionHref: "/console/provisioning" });
++
++      const stackItems = records(stacks.data);
++      const deployedStacks = stackItems.filter((item) => item.status === "deployed");
++      const failedStacks = stackItems.filter((item) => ["failed", "reconciliation_required"].includes(textValue(item.status)));
++      next.push({ id: "first_workload", title: "First infrastructure deployment", description: "Complete a reviewed Terraform plan and verify the resulting resources.", status: !stacks.data ? failureState(stacks) : deployedStacks.length ? "ready" : failedStacks.length ? "attention" : "not_configured", evidence: !stacks.data ? failureEvidence(stacks) : `${countLabel(deployedStacks.length)} deployed stack(s), ${countLabel(failedStacks.length)} failed or reconciliation-required stack(s), ${countLabel(stackItems.length)} total.`, actionLabel: "Open provisioning", actionHref: "/console/provisioning" });
++
++      const repoItems = records(repositories.data);
++      const selectedRepos = repoItems.filter((item) => item.available === true && item.selected === true && item.archived !== true);
++      const installItems = records(installations.data);
++      next.push({ id: "source_control", title: "Source control integration", description: "Install the GitHub App and select at least one repository for the workspace.", status: !repositories.data || !installations.data ? failureState(!repositories.data ? repositories : installations) : selectedRepos.length ? "ready" : "not_configured", evidence: !repositories.data || !installations.data ? failureEvidence(!repositories.data ? repositories : installations) : `${countLabel(installItems.length)} installation(s), ${countLabel(selectedRepos.length)} active selected repository(ies).`, actionLabel: "Connect GitHub", actionHref: "/console/integrations" });
++
++      const configItems = records(pipelineConfigs.data);
++      const enabledConfigs = configItems.filter((item) => item.enabled === true);
++      const runItems = records(pipelineRuns.data);
++      const successfulRuns = runItems.filter((item) => ["succeeded", "success"].includes(textValue(item.status).toLowerCase()));
++      next.push({ id: "delivery_pipeline", title: "Application delivery pipeline", description: "Enable a real delivery configuration and complete a successful pipeline run.", status: !pipelineConfigs.data || !pipelineRuns.data ? failureState(!pipelineConfigs.data ? pipelineConfigs : pipelineRuns) : successfulRuns.length ? "ready" : enabledConfigs.length ? "attention" : "not_configured", evidence: !pipelineConfigs.data || !pipelineRuns.data ? failureEvidence(!pipelineConfigs.data ? pipelineConfigs : pipelineRuns) : `${countLabel(enabledConfigs.length)} enabled configuration(s), ${countLabel(successfulRuns.length)} successful run(s) in the latest ${countLabel(runItems.length)} returned run(s).`, actionLabel: "Configure pipelines", actionHref: "/console/pipelines" });
++
++      const finopsData = (finopsOverview.data?.data_coverage ?? {}) as JsonObject;
++      const budgetItems = records(finopsBudgets.data);
++      const activeBudgets = budgetItems.filter((item) => item.active === true);
++      const currencies = records(finopsOverview.data, "actual_spend_by_currency");
++      const observedCount = Number(finopsData.observation_count ?? 0);
++      const finopsReady = observedCount > 0 && activeBudgets.length > 0;
++      next.push({ id: "finops", title: "FinOps spend and budgets", description: "Import source-labelled cloud spend and configure matching budgets for cost-aware approvals.", status: !finopsOverview.data || !finopsBudgets.data ? failureState(!finopsOverview.data ? finopsOverview : finopsBudgets) : finopsReady ? "ready" : "attention", evidence: !finopsOverview.data || !finopsBudgets.data ? failureEvidence(!finopsOverview.data ? finopsOverview : finopsBudgets) : `${countLabel(observedCount)} daily observations across ${countLabel(currencies.length)} currency group(s); ${countLabel(activeBudgets.length)} active budget(s). Currency totals are not converted or combined.`, actionLabel: "Open FinOps", actionHref: "/console/finops" });
++
++      const complianceCount = Number(compliance.data?.assessed_stack_count ?? 0);
++      const nonCompliantCount = Number(compliance.data?.non_compliant_count ?? 0) + Number(compliance.data?.attention_required_count ?? 0) + Number(compliance.data?.failed_assessment_count ?? 0);
++      next.push({ id: "compliance", title: "Governance and compliance posture", description: "Run assessments for deployed stacks and resolve findings before production rollout.", status: !compliance.data ? failureState(compliance) : complianceCount === 0 ? "not_configured" : nonCompliantCount === 0 ? "ready" : "attention", evidence: !compliance.data ? failureEvidence(compliance) : `${countLabel(complianceCount)} assessed stack(s); ${countLabel(nonCompliantCount)} stack assessment(s) require attention or have failed. This is a live posture snapshot, not a certification.`, actionLabel: "Review compliance", actionHref: "/console/compliance" });
++
++      next.push({ id: "audit", title: "Audit-chain integrity", description: "Verify the provisioning audit history before inviting a production customer.", status: !audit.data ? failureState(audit) : audit.data.verified === true ? "ready" : "attention", evidence: !audit.data ? failureEvidence(audit) : `Integrity status: ${textValue(audit.data.status, "unknown")}; ${countLabel(audit.data.checked_count)} events checked; ${countLabel(audit.data.total_chained_count)} chained events.`, actionLabel: "Open audit logs", actionHref: "/console/audit-logs" });
++
++      const inventoryItems = records(inventory.data);
++      next.push({ id: "discovery", title: "Existing infrastructure inventory", description: "For existing environments, complete read-only discovery before assessing adoption or migration.", status: !inventory.data ? failureState(inventory) : inventoryItems.length ? "ready" : "not_configured", evidence: !inventory.data ? failureEvidence(inventory) : `${countLabel(inventoryItems.length)} resource(s) returned by the live inventory API. Zero resources may simply mean discovery has not been run yet.`, actionLabel: "Open infrastructure inventory", actionHref: "/console/infrastructure" });
++
++      setChecks(next);
++      setGeneratedAt(new Date().toISOString());
++    } catch (caught) {
++      if (generation === requestGeneration.current) {
++        setError(caught instanceof Error ? caught.message : "Could not evaluate customer launch readiness");
++      }
++    } finally {
++      if (generation === requestGeneration.current) setLoading(false);
++    }
++  }, [activeOrgId, probe]);
++
++  useEffect(() => {
++    void refresh();
++    return () => { requestGeneration.current += 1; };
++  }, [refresh]);
++
++  const summary = useMemo(() => ({
++    ready: checks.filter((item) => item.status === "ready").length,
++    attention: checks.filter((item) => ["attention", "not_configured"].includes(item.status)).length,
++    blocked: checks.filter((item) => ["blocked", "unknown"].includes(item.status)).length,
++  }), [checks]);
++
++  const report: Report | null = activeOrgId && generatedAt ? {
++    organization_id: activeOrgId,
++    generated_at: generatedAt,
++    mode: "read_only_live_api_checks",
++    checks,
++  } : null;
++
++  function downloadReport() {
++    if (!report) return;
++    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
++    const url = window.URL.createObjectURL(blob);
++    const anchor = document.createElement("a");
++    anchor.href = url;
++    anchor.download = `byoc-launch-readiness-${activeOrgId}.json`;
++    document.body.appendChild(anchor);
++    anchor.click();
++    anchor.remove();
++    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
++  }
++
++  const finalReadiness = checks.length > 0 && checks.every((item) => item.status === "ready");
++
++  return (
++    <main className="console-page">
++      <div className="console-page-heading">
++        <div>
++          <div className="console-kicker">CUSTOMER ONBOARDING · PRODUCTION READINESS</div>
++          <h1>Launch readiness</h1>
++          <p>Live, read-only checks across this workspace's billing, cloud, delivery, FinOps, governance and audit services.</p>
++        </div>
++        <div className="console-inline-actions">
++          <button className="console-button secondary" disabled={loading || !activeOrgId} onClick={() => void refresh()}>{loading ? "Checking…" : "Refresh checks"}</button>
++          <button className="console-button primary" disabled={!report || loading} onClick={downloadReport}>Download readiness report</button>
++        </div>
++      </div>
++
++      {!activeOrgId && <div className="console-global-alert error">Select a workspace to check its readiness.</div>}
++      {error && <div className="console-global-alert error">{error}</div>}
++      {report && <div className="console-notice-card">
++        <div className="console-kicker">ACTIVE WORKSPACE</div>
++        <strong>{activeOrganization?.name ?? activeOrgId}</strong>
++        <p className="console-help">Generated {new Date(generatedAt ?? "").toLocaleString()}. Results are derived from live APIs and are not stored as a readiness certification.</p>
++      </div>}
++
++      <section className="console-metric-grid" aria-label="Launch readiness summary">
++        <article className="console-metric-card"><span className="console-metric-label">Ready</span><strong>{loading ? "—" : summary.ready}</strong><span className="console-metric-note">Checks verified live</span></article>
++        <article className="console-metric-card"><span className="console-metric-label">Attention</span><strong>{loading ? "—" : summary.attention}</strong><span className="console-metric-note">Setup or remediation needed</span></article>
++        <article className="console-metric-card"><span className="console-metric-label">Blocked / unknown</span><strong>{loading ? "—" : summary.blocked}</strong><span className="console-metric-note">Access or service response unavailable</span></article>
++        <article className="console-metric-card"><span className="console-metric-label">Overall</span><strong className="metric-word">{loading ? "Checking" : finalReadiness ? "Ready to pilot" : "In progress"}</strong><span className="console-metric-note">A checklist, not a guarantee of production safety</span></article>
++      </section>
++
++      <section className="console-section-card">
++        <div className="console-section-heading"><div><div className="console-kicker">LIVE CUSTOMER CHECKLIST</div><h2>Workspace launch gates</h2></div><span className="console-count-pill">{checks.length} checks</span></div>
++        <p className="console-help">Every status below comes from a real authenticated service response. An empty result is treated as setup work, not a successful check. Some checks may be unavailable until the selected plan includes the feature.</p>
++        {loading && <p className="console-empty-state">Checking workspace services…</p>}
++        {!loading && checks.map((item) => <article className="console-notice-card" key={item.id}>
++          <div className="console-section-heading"><div><strong>{item.title}</strong><p className="console-help">{item.description}</p></div><span className={`console-status ${statusClass(item.status)}`}>{statusLabel(item.status)}</span></div>
++          <p>{item.evidence}</p>
++          <Link href={item.actionHref}>{item.actionLabel} →</Link>
++        </article>)}
++        {!loading && !checks.length && activeOrgId && <p className="console-empty-state">No checks completed. Refresh to query the live services.</p>}
++      </section>
++
++      <section className="console-section-card">
++        <div className="console-kicker">HOW TO USE THIS REPORT</div>
++        <h2>Run a controlled customer pilot</h2>
++        <p>Use this checklist to agree on scope with the customer: verify their cloud account, connect source control, run a reviewed deployment, import actual spend, set budgets and examine audit evidence. Keep cloud ownership and provider billing with the customer.</p>
++        <p className="console-help">A green checklist does not mean the platform is SOC 2 certified, that a cloud bill is guaranteed, or that every customer's application is secure. Complete your own security review, customer acceptance, backup/restore rehearsal and operational runbook before production.</p>
++        <div className="console-inline-actions">
++          <Link className="console-button secondary" href="/console/provisioning">Provisioning</Link>
++          <Link className="console-button secondary" href="/console/finops">FinOps</Link>
++          <Link className="console-button secondary" href="/console/compliance">Compliance posture</Link>
++          <Link className="console-button secondary" href="/console/audit-logs">Audit logs</Link>
++        </div>
++      </section>
++    </main>
++  );
++}
+diff --git a/web/dashboard/app/console/provisioning/page.tsx b/web/dashboard/app/console/provisioning/page.tsx
+index 8c2fcd6..b674398 100755
+--- a/web/dashboard/app/console/provisioning/page.tsx
++++ b/web/dashboard/app/console/provisioning/page.tsx
+@@ -20,9 +20,16 @@ type Stack = {
+   id: string; name: string; target_id: string; template_key: string; template_version: string;
+   inputs: Record<string, string>; state_key: string; status: string; created_at: string;
+ };
++type PlanCostReview = {
++  id: string; currency: string; monthly_cost_delta: string; rationale: string;
++  impact_status: "within_budget" | "over_budget" | "no_budget_configured";
++  budget_snapshot: { message?: string; budgets?: Array<{ budget_id?: string; name?: string; monthly_limit?: number; projected_month_end_with_change?: number; currency?: string; status?: string }> };
++  review_sha256: string; created_at: string;
++};
+ type Plan = {
+   id: string; stack_id: string; plan_sha256: string; status: string; expires_at: string;
+-  approved_by_sub: string | null; summary: { create_count?: number; no_op_count?: number; resource_changes?: Array<{ address: string; actions: string[] }>; blocked_addresses?: string[]; applyable?: boolean };
++  approved_by_sub: string | null; cost_review?: PlanCostReview | null;
++  summary: { create_count?: number; no_op_count?: number; resource_changes?: Array<{ address: string; actions: string[] }>; blocked_addresses?: string[]; applyable?: boolean };
+ };
+ type Job = { id: string; kind: string; status: string; error_code: string | null; error_summary: string | null };
+ type Delivery = {
+@@ -96,6 +103,9 @@ export default function ProvisioningPage() {
+   const [targetId, setTargetId] = useState("");
+   const [templateKey, setTemplateKey] = useState<"private_s3_bucket" | "private_ecr_repository" | "secure_azure_storage_account" | "azure_container_registry" | "secure_gcp_storage_bucket" | "gcp_artifact_registry">("private_s3_bucket");
+   const [resourceName, setResourceName] = useState("");
++  const [costEstimate, setCostEstimate] = useState("50.00");
++  const [costCurrency, setCostCurrency] = useState("INR");
++  const [costRationale, setCostRationale] = useState("Customer estimate for the expected monthly infrastructure cost increase");
+ 
+   const role = activeOrganization?.role ?? "viewer";
+   const canCreate = ["owner", "admin", "developer"].includes(role);
+@@ -272,12 +282,34 @@ export default function ProvisioningPage() {
+     if (!activeOrgId || !canApprove) return;
+     setBusy(`approve:${plan.id}`); setError(""); setNotice("");
+     try {
++      let costReview = plan.cost_review;
++      if (!costReview) {
++        const estimate = Number(costEstimate);
++        if (!Number.isFinite(estimate) || estimate <= 0 || !costRationale.trim() || costRationale.trim().length < 12) {
++          throw new Error("Enter a positive monthly cost estimate and at least 12 characters of rationale.");
++        }
++        const reviewed = await api(`/v1/organizations/${activeOrgId}/provisioning/plans/${plan.id}/cost-review`, {
++          method: "POST", body: JSON.stringify({
++            plan_sha256: plan.plan_sha256, monthly_cost_delta: costEstimate,
++            currency: costCurrency, rationale: costRationale.trim(), confirm_customer_estimate: true,
++          }),
++        });
++        costReview = reviewed.review as PlanCostReview;
++        if (!reviewed.can_approve) {
++          setNotice("Cost review saved. Approval is blocked because the declared change would exceed an active FinOps budget. Adjust the design or budget and generate a fresh Terraform plan.");
++          await loadStack(selectedStackId);
++          return;
++        }
++      }
++      if (costReview?.impact_status === "over_budget") {
++        throw new Error("This immutable cost review is over budget. Generate a fresh Terraform plan after resolving the budget impact.");
++      }
+       await api(`/v1/organizations/${activeOrgId}/provisioning/plans/${plan.id}/approve`, {
+         method: "POST", body: JSON.stringify({ plan_sha256: plan.plan_sha256, confirm_resource_actions: true }),
+       });
+-      setNotice("Exact plan hash approved by your owner/admin account. Apply remains a separate action.");
++      setNotice("FinOps cost review completed and exact plan hash approved by your owner/admin account. Apply remains a separate action.");
+       await loadStack(selectedStackId);
+-    } catch (err) { setError(err instanceof Error ? err.message : "Could not approve plan"); }
++    } catch (err) { setError(err instanceof Error ? err.message : "Could not review or approve plan"); }
+     finally { setBusy(""); }
+   }
+ 
+@@ -420,7 +452,21 @@ export default function ProvisioningPage() {
+           <div className="console-section-heading"><div><strong>Plan {plan.id}</strong><p className="console-help">SHA-256: <code>{plan.plan_sha256}</code></p></div><span className={`console-status ${stateClass(plan.status)}`}>{plan.status.replaceAll("_", " ")}</span></div>
+           <p>Creates: {plan.summary.create_count ?? 0} · No-op: {plan.summary.no_op_count ?? 0} · Expires: {new Date(plan.expires_at).toLocaleString()}</p>
+           <div className="console-table-wrap"><table className="console-table"><thead><tr><th>Terraform address</th><th>Actions</th></tr></thead><tbody>{(plan.summary.resource_changes ?? []).map((change) => <tr key={change.address}><td><code>{change.address}</code></td><td>{change.actions.join(", ")}</td></tr>)}</tbody></table></div>
+-          {plan.status === "planned" && canApprove && <button className="console-button primary" disabled={busy === `approve:${plan.id}`} onClick={() => void approvePlan(plan)}>Approve exact plan hash</button>}
++          {plan.cost_review && <div className="console-notice-card">
++            <strong>FinOps cost-impact review · {plan.cost_review.impact_status.replaceAll("_", " ")}</strong>
++            <p>Customer-declared monthly delta: {plan.cost_review.currency} {plan.cost_review.monthly_cost_delta}. Review SHA-256: <code>{plan.cost_review.review_sha256.slice(0, 16)}…</code></p>
++            <p className="console-help">{plan.cost_review.budget_snapshot.message ?? "Estimate checked against the matching active budgets."} This planning estimate is not a provider quote or guaranteed bill.</p>
++            {plan.cost_review.budget_snapshot.budgets?.map((budget) => <p key={budget.budget_id ?? budget.name}>{budget.name ?? budget.budget_id}: projected {budget.currency} {budget.projected_month_end_with_change ?? "—"} / limit {budget.monthly_limit ?? "—"}</p>)}
++          </div>}
++          {plan.status === "planned" && canApprove && !plan.cost_review && <div className="console-form infra-form-grid">
++            <label>Estimated monthly cost increase<input type="number" min="0.01" step="0.01" required value={costEstimate} onChange={(event) => setCostEstimate(event.target.value)} /></label>
++            <label>Estimate currency<select value={costCurrency} onChange={(event) => setCostCurrency(event.target.value)}><option value="INR">INR · Indian Rupee</option><option value="USD">USD · US Dollar</option><option value="EUR">EUR · Euro</option><option value="GBP">GBP · Pound Sterling</option></select></label>
++            <label className="infra-field-wide">Estimate rationale<input required minLength={12} maxLength={500} value={costRationale} onChange={(event) => setCostRationale(event.target.value)} /></label>
++            <p className="console-help infra-field-wide">This is a planning estimate supplied by your team. BYOC compares it to imported spend and matching active budgets; it is not a cloud-provider price quote.</p>
++            <div className="infra-field-wide"><button className="console-button primary" disabled={busy === `approve:${plan.id}`} onClick={() => void approvePlan(plan)}>{busy === `approve:${plan.id}` ? "Reviewing cost impact…" : "Review cost impact and approve"}</button></div>
++          </div>}
++          {plan.status === "planned" && canApprove && plan.cost_review && plan.cost_review.impact_status !== "over_budget" && <button className="console-button primary" disabled={busy === `approve:${plan.id}`} onClick={() => void approvePlan(plan)}>Approve reviewed plan</button>}
++          {plan.cost_review?.impact_status === "over_budget" && <p className="console-global-alert error">Approval blocked by FinOps budget guardrail. Generate a new plan after revising the infrastructure or the approved budget.</p>}
+           {plan.status === "approved" && canApprove && <button className="console-button primary" disabled={busy === `apply:${plan.id}`} onClick={() => void applyPlan(plan)}>Apply approved plan</button>}
+           {plan.status === "reconciliation_required" && <p className="console-global-alert error">Do not retry automatically. Inspect the provider resources and the customer's Terraform state before recovery.</p>}
+         </div>)}
+diff --git a/web/dashboard/lib/console-navigation.ts b/web/dashboard/lib/console-navigation.ts
+index 742204f..85426fc 100755
+--- a/web/dashboard/lib/console-navigation.ts
++++ b/web/dashboard/lib/console-navigation.ts
+@@ -28,6 +28,7 @@ export const consoleNavigationGroups: ConsoleNavigationGroup[] = [
+     description: "Your organization, projects, environments and workspace activity.",
+     items: [
+       { href: "/console/overview", label: "Overview", description: "Workspace activity, projects and setup checklist." },
++      { href: "/console/onboarding", label: "Launch readiness", description: "Verify live billing, cloud, delivery, FinOps, governance and audit checks before a customer pilot." },
+       { href: "/console/clusters", label: "Clusters & environments", description: "Open live cloud connections, customer-side agents and discovered inventory." },
+       { href: "/capabilities", label: "Platform capabilities", description: "See what is available, limited, configuration-dependent or not shipped." },
+     ],
+diff --git a/web/dashboard/package.json b/web/dashboard/package.json
+index 97fc21b..2c170e5 100755
+--- a/web/dashboard/package.json
++++ b/web/dashboard/package.json
+@@ -6,10 +6,11 @@
+     "dev": "next dev --hostname 0.0.0.0",
+     "build": "next build",
+     "start": "next start --hostname 0.0.0.0",
+-    "lint": "tsc --noEmit && npm run check:routes && npm run check:product && npm run check:interactivity",
++    "lint": "tsc --noEmit && npm run check:routes && npm run check:product && npm run check:interactivity && npm run check:onboarding",
+     "check:routes": "node scripts/check-routes.mjs",
+     "check:product": "node scripts/check-product-surface.mjs",
+-    "check:interactivity": "node scripts/check-console-interactivity.mjs"
++    "check:interactivity": "node scripts/check-console-interactivity.mjs",
++    "check:onboarding": "node scripts/check-onboarding.mjs"
+   },
+   "dependencies": {
+     "next": "16.5.0",
+diff --git a/web/dashboard/scripts/check-console-interactivity.mjs b/web/dashboard/scripts/check-console-interactivity.mjs
+index 4fd573a..36d9d3e 100644
+--- a/web/dashboard/scripts/check-console-interactivity.mjs
++++ b/web/dashboard/scripts/check-console-interactivity.mjs
+@@ -19,7 +19,7 @@ for (const [relative, needles] of [
+   ["app/console/integrations/page.tsx", ["onClick={connectGitHub}", "onChange={(event) => void changeSelection"]],
+   ["app/console/pipelines/page.tsx", ["onSubmit={saveConfig}", "onChange={(event) => setRegistryId"]],
+   ["app/console/finops/page.tsx", ["onSubmit={(event) => void createBudget(event)}", "onSubmit={(event) => void importSpend(event)}", "/v1/finops/allocations", "onClick={() => void loadAllocationReport()}"]],
+-  ["app/console/provisioning/page.tsx", ["onSubmit={createTarget}", "onSubmit={createStack}"]],
++  ["app/console/provisioning/page.tsx", ["onSubmit={createTarget}", "onSubmit={createStack}", "/cost-review", "confirm_customer_estimate: true", "monthly_cost_delta: costEstimate"]],
+ ]) {
+   const content = read(relative);
+   for (const needle of needles) if (!content.includes(needle)) failures.push(`${relative}: expected interactive control wiring is missing: ${needle}`);
+@@ -32,9 +32,16 @@ for (const needle of ["/ready", "Test all 9 services", "onSubmit={runControlChec
+ const navigation = read("lib/console-navigation.ts");
+ if (!navigation.includes('/console/diagnostics')) failures.push("Diagnostics route must be discoverable from the console navigation.");
+ 
++const onboarding = read("app/console/onboarding/page.tsx");
++for (const needle of ["getAccessToken", "forceRefresh: true", "/provisioning/targets", "/pipeline-runs?limit=10", "/infrastructure/inventory?limit=100", "/finops/overview?org_id=", "/governance/compliance/posture", "/provisioning/audit/integrity?limit=10000", "read_only_live_api_checks", "Download readiness report", "not a certification"]) {
++  if (!onboarding.includes(needle)) failures.push(`Launch readiness must use live authenticated read-only checks: missing ${needle}`);
++}
++if (/fetch\([^\n]*method\s*:\s*["'](?:POST|PUT|PATCH|DELETE)["']/i.test(onboarding)) failures.push("Launch readiness must not mutate customer resources or configuration.");
++if (!navigation.includes('/console/onboarding')) failures.push("Launch readiness must be discoverable from workspace navigation.");
++
+ if (failures.length) {
+   console.error(`Console interactivity validation failed (${failures.length} issue(s)):`);
+   for (const failure of failures) console.error(` - ${failure}`);
+   process.exit(1);
+ }
+-console.log("Console interactivity validation passed: entitlement preview is non-inert, core forms remain wired, FinOps allocation reporting is connected, and diagnostics tests all 9 APIs.");
++console.log("Console interactivity validation passed: entitlement preview is non-inert, core forms remain wired, FinOps allocation reporting, plan cost-review approval gates and read-only customer launch checks are connected, and diagnostics tests all 9 APIs.");
+diff --git a/web/dashboard/scripts/check-onboarding.mjs b/web/dashboard/scripts/check-onboarding.mjs
+new file mode 100644
+index 0000000..23a24a9
+--- /dev/null
++++ b/web/dashboard/scripts/check-onboarding.mjs
+@@ -0,0 +1,39 @@
++import fs from "node:fs";
++import path from "node:path";
++import { fileURLToPath } from "node:url";
++
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
++const pagePath = path.join(root, "app/console/onboarding/page.tsx");
++const navigationPath = path.join(root, "lib/console-navigation.ts");
++const page = fs.readFileSync(pagePath, "utf8");
++const navigation = fs.readFileSync(navigationPath, "utf8");
++const required = [
++  ["/v1/organizations/${org}/usage", "billing entitlement must be read from the entitlements API"],
++  ["/v1/organizations/${org}/provisioning/targets", "cloud target status must come from provisioning API"],
++  ["/v1/organizations/${org}/provisioning/stacks", "deployed stack status must come from provisioning API"],
++  ["/v1/organizations/${org}/github/installations", "GitHub installation status must come from GitHub integration API"],
++  ["/v1/organizations/${org}/github/repositories", "repository selection must come from GitHub integration API"],
++  ["/v1/organizations/${org}/pipelines/configs", "pipeline configuration must come from pipeline API"],
++  ["/v1/organizations/${org}/pipeline-runs?limit=10", "pipeline run status must come from pipeline API"],
++  ["/v1/organizations/${org}/infrastructure/inventory?limit=100", "inventory status must come from infrastructure API"],
++  ["/v1/finops/overview?org_id=${org}", "FinOps spend coverage must come from the FinOps API"],
++  ["/v1/finops/budgets?org_id=${org}", "FinOps budgets must come from the FinOps API"],
++  ["/v1/organizations/${org}/governance/compliance/posture", "compliance posture must come from provisioning API"],
++  ["/v1/organizations/${org}/provisioning/audit/integrity?limit=10000", "audit-chain integrity must come from provisioning API"],
++  ["cache: \"no-store\"", "readiness checks must not use cached authorization or service responses"],
++  ["read_only_live_api_checks", "downloaded report must declare read-only provenance"],
++  ["not a certification", "the page must not imply readiness is a certification"],
++  ["requestGeneration", "stale responses from a previous workspace must never overwrite the active workspace report"],
++  ["window.setTimeout(() => window.URL.revokeObjectURL(url), 1000)", "download object URL must remain valid long enough for the browser to start the file download"],
++];
++const failures = [];
++for (const [needle, message] of required) if (!page.includes(needle)) failures.push(message);
++if (!navigation.includes('/console/onboarding')) failures.push("launch readiness must be present in canonical console navigation");
++if (/method\s*:\s*["'](?:POST|PUT|PATCH|DELETE)["']/i.test(page)) failures.push("launch readiness must remain read-only");
++if (/status\s*:\s*["']ready["'][^\n]*mock|mock[^\n]*status\s*:\s*["']ready["']/i.test(page)) failures.push("launch readiness must not fabricate success statuses");
++if (failures.length) {
++  console.error(`Customer onboarding validation failed (${failures.length} issue(s)):`);
++  for (const failure of failures) console.error(` - ${failure}`);
++  process.exit(1);
++}
++console.log(`Customer onboarding validation passed: ${required.length} live API, authorization, read-only and truthfulness contracts checked.`);

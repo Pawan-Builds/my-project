@@ -28,6 +28,7 @@ export const consoleNavigationGroups: ConsoleNavigationGroup[] = [
     description: "Your organization, projects, environments and workspace activity.",
     items: [
       { href: "/console/overview", label: "Overview", description: "Workspace activity, projects and setup checklist." },
+      { href: "/console/onboarding", label: "Launch readiness", description: "Verify live billing, cloud, delivery, FinOps, governance and audit checks before a customer pilot." },
       { href: "/console/clusters", label: "Clusters & environments", description: "Open live cloud connections, customer-side agents and discovered inventory." },
       { href: "/capabilities", label: "Platform capabilities", description: "See what is available, limited, configuration-dependent or not shipped." },
     ],

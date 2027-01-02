@@ -251,3 +251,11 @@ Implemented tenant-scoped, audited read-only showback reporting by service, acco
 - Added a mandatory local Compose disposable-PostgreSQL test runner for the existing provisioning integration gate.
 - Entitlements: 45 passed; scripts: 168 passed; focused acceptance/PostgreSQL-runner tests: 25 passed; Python compileall and dashboard static validators passed in the isolated build environment.
 - Full target-environment release certification is pending Ruff, dashboard `npm run lint && npm run build`, Docker/Compose and the actual PostgreSQL integration test. See `BUILD_STATUS-v0.43.0.md`.
+
+## v0.44.0 + v0.45.0 — 2027 customer launch increment
+
+- v0.44 full Architecture Advisor suite: 47 passed; full provisioning-service suite: 134 passed, 1 pre-existing skipped; migration validator and PostgreSQL runner regression tests passed.
+- v0.45 route check: 24 internal destinations and 44 source files; product, interactivity and customer-onboarding validators passed.
+- Additional v0.45 route/auth/read-only Python tests: 3 passed; migration and PostgreSQL runner test group: 10 passed.
+- Python compileall passed.
+- Full `make test-release-v045`, including the real PostgreSQL 16 migration-0010 gate, Ruff, dashboard TypeScript/build, Terraform and Docker image builds, must still be run in the user's WSL environment before promotion.

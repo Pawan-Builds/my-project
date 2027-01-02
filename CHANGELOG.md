@@ -228,3 +228,11 @@ Added read-only service/account/region/resource-tag showback from imported daily
 - Preserved 30% monthly uplift, 18% GST and yearly default; versioned the catalogue and persisted checkout quote audit evidence.
 - Kept old orders/invoices immutable and made checkout idempotency replay return its original locked amount.
 - Added the mandatory safe PostgreSQL release runner with isolated local Compose database provisioning.
+
+## v0.44.0 — FinOps-aware infrastructure change approval
+
+Added immutable, owner/admin-approved cost-impact reviews bound to a saved Terraform plan and target configuration. The FinOps service compares customer-declared monthly deltas with matching active budgets, and the API plus worker recheck before approval/apply. Added additive migration 0010. Estimates are not provider quotes.
+
+## v0.45.0 — Customer launch readiness
+
+Added a live, read-only workspace launch checklist driven by authenticated billing, cloud target, provisioning, GitHub, pipeline, infrastructure, FinOps, compliance and audit API responses. Added a timestamped JSON report, tenant-switch race protection, API-contract validation and a 2027 product/customer/revenue plan.

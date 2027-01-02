@@ -3,6 +3,7 @@ from __future__ import annotations
 import calendar
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -11,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
@@ -26,7 +27,7 @@ from app.db import (
     FinOpsSpendObservation,
     utcnow,
 )
-from app.schemas import FinOpsBudgetCreate, FinOpsBudgetUpdate, FinOpsDailySpendImport
+from app.schemas import FinOpsBudgetCreate, FinOpsBudgetUpdate, FinOpsDailySpendImport, FinOpsChangeImpactRequest
 
 RoleChecker = Callable[[str, str], str | None]
 
@@ -406,6 +407,65 @@ def _build_overview(db: Session, org_id: str, today: date) -> dict:
 
 
 def register_finops_routes(app: FastAPI) -> None:
+    @app.post("/v1/internal/finops/change-impact")
+    def internal_finops_change_impact(
+        payload: FinOpsChangeImpactRequest,
+        x_internal_service_key: str = Header(default="", alias="X-Internal-Service-Key"),
+    ) -> dict:
+        expected_key = getattr(app.state, "_finops_internal_service_key", "") or os.getenv("INTERNAL_SERVICE_KEY", "")
+        if not expected_key or len(expected_key) < 16 or not hmac.compare_digest(expected_key, x_internal_service_key):
+            raise HTTPException(status_code=401, detail="Valid internal service authentication is required")
+        today = _today(app)
+        with app.state.session_factory() as db:
+            candidates = db.scalars(select(FinOpsBudget).where(
+                FinOpsBudget.org_id == payload.org_id,
+                FinOpsBudget.provider == payload.provider,
+                FinOpsBudget.currency == payload.currency,
+                FinOpsBudget.active.is_(True),
+            ).order_by(FinOpsBudget.created_at, FinOpsBudget.id)).all()
+            budgets = [row for row in candidates if
+                       (row.account_id is None or row.account_id == payload.account_id) and
+                       (row.region is None or row.region == payload.region)]
+            if not budgets:
+                return {
+                    "status": "no_budget_configured", "org_id": payload.org_id,
+                    "provider": payload.provider, "currency": payload.currency,
+                    "as_of": today.isoformat(), "budgets": [],
+                    "message": "No active budget matches this organization, provider, account, region and currency. The change can proceed only under the organization's no-budget policy.",
+                    "estimate_source": "customer_declared",
+                }
+            results = []
+            over_budget = False
+            for budget in budgets:
+                metrics = _budget_metrics(db, budget, today)
+                actual = Decimal(str(metrics["actual_month_to_date"] or 0))
+                forecast_value = metrics.get("forecast_month_end")
+                baseline = Decimal(str(forecast_value)) if forecast_value is not None else actual
+                projected = (baseline + payload.monthly_cost_delta).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                limit = Decimal(str(budget.monthly_limit))
+                is_over = projected > limit
+                over_budget = over_budget or is_over
+                results.append({
+                    "budget_id": budget.id, "name": budget.name,
+                    "monthly_limit": _as_float(limit), "actual_month_to_date": metrics["actual_month_to_date"],
+                    "forecast_month_end": metrics["forecast_month_end"],
+                    "forecast_available": forecast_value is not None,
+                    "projected_month_end_with_change": _as_float(projected),
+                    "monthly_cost_delta": _as_float(payload.monthly_cost_delta),
+                    "currency": budget.currency, "period_start": metrics["period_start"],
+                    "period_end": metrics["period_end"], "status": "over_budget" if is_over else "within_budget",
+                })
+            return {
+                "status": "over_budget" if over_budget else "within_budget",
+                "org_id": payload.org_id, "provider": payload.provider,
+                "account_id": payload.account_id, "region": payload.region,
+                "currency": payload.currency, "as_of": today.isoformat(),
+                "budgets": results,
+                "message": "At least one matching budget would be exceeded by the declared monthly cost delta." if over_budget else "The declared monthly cost delta remains within all matching active budgets.",
+                "estimate_source": "customer_declared",
+                "disclaimer": "This is a planning estimate using imported spend observations; it is not a cloud-provider quote or guaranteed bill.",
+            }
+
     @app.get("/v1/finops/overview")
     def finops_overview(org_id: str = Query(min_length=3, max_length=128), user: dict = Depends(get_current_user)) -> dict:
         _require_finops(app, org_id, user, "finops_dashboard")

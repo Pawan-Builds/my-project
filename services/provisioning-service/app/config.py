@@ -93,6 +93,9 @@ class Settings:
     kubernetes_api_url: str = ""
     kubernetes_token_file: str = "/var/run/secrets/kubernetes.io/serviceaccount/token"
     kubernetes_ca_file: str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    finops_api_url: str = "http://architecture-advisor-service:8000"
+    finops_preflight_required: bool = True
+    block_over_budget_changes: bool = True
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -102,6 +105,9 @@ class Settings:
             organization_service_url=os.getenv("ORGANIZATION_SERVICE_URL", "http://organization-service:8000").rstrip("/"),
             entitlements_url=os.getenv("ENTITLEMENTS_URL", "http://entitlements-service:8000").rstrip("/"),
             github_integration_url=os.getenv("GITHUB_INTEGRATION_URL", "http://github-integration-service:8000").rstrip("/"),
+            finops_api_url=os.getenv("ARCHITECTURE_ADVISOR_URL", "http://architecture-advisor-service:8000").rstrip("/"),
+            finops_preflight_required=os.getenv("PROVISIONING_FINOPS_PREFLIGHT_REQUIRED", "true").strip().lower() in {"1", "true", "yes", "on"},
+            block_over_budget_changes=os.getenv("PROVISIONING_BLOCK_OVER_BUDGET", "true").strip().lower() in {"1", "true", "yes", "on"},
             app_env=os.getenv("APP_ENV", "development").strip().lower(),
             external_id_secret=os.getenv("PROVISIONING_EXTERNAL_ID_SECRET", ""),
             plan_encryption_key=os.getenv("PROVISIONING_PLAN_ENCRYPTION_KEY", ""),

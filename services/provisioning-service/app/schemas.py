@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
+from decimal import Decimal
 import ipaddress
 import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -202,3 +203,20 @@ class ComplianceMonitorUpdate(BaseModel):
 class ComplianceAssessmentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     stack_id: str = Field(min_length=8, max_length=64)
+
+
+class PlanCostReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    monthly_cost_delta: Decimal = Field(gt=0, max_digits=18, decimal_places=4)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    rationale: str = Field(min_length=12, max_length=500)
+    confirm_customer_estimate: bool = Field(default=False)
+
+    @field_validator("rationale")
+    @classmethod
+    def clean_cost_rationale(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 12:
+            raise ValueError("Cost rationale must contain at least 12 non-whitespace characters")
+        return value

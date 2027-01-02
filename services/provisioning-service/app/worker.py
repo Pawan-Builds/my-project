@@ -6,6 +6,7 @@ import secrets
 import time
 import uuid
 import os
+import httpx
 import threading
 from datetime import timedelta
 
@@ -16,7 +17,7 @@ from app.config import Settings
 from app.crypto import ArtifactCipher
 from app.audit_integrity import append_audit_event
 from app.db import (
-    CloudTarget, ProvisioningAuditEvent, ProvisioningJob, ProvisioningPlan,
+    CloudTarget, ProvisioningAuditEvent, ProvisioningJob, ProvisioningPlan, ProvisioningPlanCostReview,
     ProvisioningStack, GovernancePolicy, DriftAssessment, GovernanceFinding,
     ComplianceMonitor, ComplianceAssessment, ComplianceFinding,
     apply_migrations, as_utc, build_engine, utc_now,
@@ -621,6 +622,37 @@ def process_job(
                         raise TerraformError("TARGET_NOT_VERIFIED", "Cloud target is not verified for the registered provider account/subscription")
                     if plan.status != "approved" or as_utc(plan.expires_at) <= now:
                         raise TerraformError("PLAN_NOT_APPROVED_OR_EXPIRED", "Plan approval is missing or has expired")
+                    cost_review = db.scalar(select(ProvisioningPlanCostReview).where(
+                        ProvisioningPlanCostReview.organization_id == job.organization_id,
+                        ProvisioningPlanCostReview.plan_id == plan.id,
+                    ))
+                    if (cost_review is None
+                            or not secrets.compare_digest(cost_review.plan_sha256, plan.plan_sha256)
+                            or not secrets.compare_digest(cost_review.binding_hash, plan.binding_hash)):
+                        raise TerraformError("FINOPS_REVIEW_MISSING_OR_STALE", "A matching FinOps cost review is required before cloud apply")
+                    if cost_review.impact_status == "over_budget" and settings.block_over_budget_changes:
+                        raise TerraformError("FINOPS_BUDGET_EXCEEDED", "Cloud apply is blocked by the reviewed FinOps budget impact")
+                    if settings.finops_preflight_required:
+                        try:
+                            impact_response = httpx.post(
+                                f"{settings.finops_api_url}/v1/internal/finops/change-impact",
+                                headers={"X-Internal-Service-Key": settings.internal_service_key},
+                                json={
+                                    "org_id": job.organization_id, "provider": target.provider,
+                                    "account_id": target.account_id, "region": target.region,
+                                    "currency": cost_review.currency,
+                                    "monthly_cost_delta": str(cost_review.monthly_cost_delta),
+                                }, timeout=4.0,
+                            )
+                        except httpx.RequestError as exc:
+                            raise TerraformError("FINOPS_PREFLIGHT_UNAVAILABLE", "FinOps budget recheck is unavailable; cloud apply is blocked") from exc
+                        if impact_response.status_code != 200:
+                            raise TerraformError("FINOPS_PREFLIGHT_UNAVAILABLE", "FinOps budget recheck failed; cloud apply is blocked")
+                        fresh_impact = impact_response.json()
+                        if not isinstance(fresh_impact, dict) or fresh_impact.get("status") not in {"within_budget", "over_budget", "no_budget_configured"}:
+                            raise TerraformError("FINOPS_PREFLIGHT_INVALID", "FinOps budget recheck returned an invalid response")
+                        if fresh_impact["status"] == "over_budget" and settings.block_over_budget_changes:
+                            raise TerraformError("FINOPS_BUDGET_EXCEEDED", "The latest FinOps budget recheck blocks this cloud apply")
                     if plan.summary_json.get("blocked_addresses") or not plan.summary_json.get("applyable"):
                         raise TerraformError("PLAN_POLICY_REJECTED", "Plan no longer satisfies the create-only policy")
                     expected_binding = hashlib.sha256((

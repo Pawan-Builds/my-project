@@ -169,6 +169,7 @@ def create_app(
     app.state.entitlement_checker = entitlement_checker
     app.state.membership_checker = membership_checker
     app.state.role_checker = role_checker
+    app.state._finops_internal_service_key = os.getenv("INTERNAL_SERVICE_KEY", "")
     engine = build_engine(database_url)
     auto_create = os.getenv("ARCHITECTURE_AUTO_CREATE_SCHEMA", "true").strip().lower() in {"1", "true", "yes", "on"}
     # Unit tests use an isolated in-memory SQLite database. Development may opt in to

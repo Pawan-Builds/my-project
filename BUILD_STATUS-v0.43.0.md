@@ -1,6 +1,6 @@
 # Build status — v0.43.0
 
-Baseline: v0.42.0 (user-reported full chain passed through Terraform, Docker image build, dashboard production build and all service suites; its final mandatory PostgreSQL gate stopped because `BYOC_PROVISIONING_TEST_DATABASE_URL` was missing).
+Baseline: v0.42.0. The user subsequently supplied the complete `make test-release-v043` output, including a successful disposable PostgreSQL 16 integration run.
 
 ## Implemented
 
@@ -9,7 +9,7 @@ Baseline: v0.42.0 (user-reported full chain passed through Terraform, Docker ima
 - Mandatory PostgreSQL release runner with local Compose temporary database mode and external disposable-URL mode.
 - Regression tests and operational/apply documentation.
 
-## Validation run in the isolated build environment
+## Validation recorded from the user's WSL release run
 
 | Check | Result |
 |---|---:|
@@ -20,13 +20,16 @@ Baseline: v0.42.0 (user-reported full chain passed through Terraform, Docker ima
 | Dashboard route validation | Passed |
 | Dashboard product-surface validation | Passed |
 | Dashboard interactivity validation | Passed |
-| Make release target dry-run | Passed; v0.42 mandatory PostgreSQL gate remains in the v0.43 dependency chain |
-| Ruff | Not run: Ruff executable unavailable in this build environment |
-| TypeScript/lint + Next.js production build | Not run: dashboard `node_modules` not present in this build environment |
-| Docker Compose PostgreSQL setup and real PostgreSQL integration test | Not run: Docker executable unavailable in this build environment |
+| Ruff | Passed |
+| TypeScript, dashboard lint and Next.js production build | Passed; 37 routes generated |
+| Terraform provider template formatting/validation | Passed for AWS, Azure and GCP templates |
+| Docker Compose config and build | Passed; all 14 images built |
+| Worker sandbox policy | Passed for all four background workers |
+| Disposable PostgreSQL 16 provisioning migration gate | Passed; migrations 0001–0009 applied, 1 real integration test passed, temporary database dropped |
+| Provisioning security/restore/migration tests | Passed as shown in the supplied log |
 
-The focused PostgreSQL gate unit tests pass. They do not replace the real PostgreSQL integration test. The local release environment must run `make test-release-v043` with Docker Compose available; the PostgreSQL gate is mandatory and fails closed if its setup or real integration test fails.
+The supplied log confirms the real PostgreSQL integration test ran successfully against a disposable PostgreSQL 16 database and that the runner dropped only its temporary database. The provisioning suite also reported one intentional skip and deprecation warnings; no test failures were shown.
 
 ## Release decision
 
-Source changes and unit/integration-independent regressions are validated. Full production release certification is pending the target environment's Ruff, dashboard build, Docker/Compose and real PostgreSQL release gate. Do not label the complete v0.43 release as fully green until `make test-release-v043` exits successfully in that environment.
+The supplied target-environment `make test-release-v043` log is green across the listed release gates. This is release-test evidence, not independent production certification: live customer-account acceptance, penetration testing, operational readiness and legal/customer contract review remain separate launch gates.

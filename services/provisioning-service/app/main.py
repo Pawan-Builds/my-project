@@ -12,6 +12,7 @@ import os
 import httpx
 from contextlib import asynccontextmanager
 from datetime import datetime
+from decimal import Decimal
 from io import BytesIO
 from typing import Any, Callable
 
@@ -28,7 +29,7 @@ from app.config import Settings
 from app.crypto import ArtifactCipher
 from app.audit_integrity import GENESIS_HASH, append_audit_event, verify_audit_chain
 from app.db import (
-    CloudTarget, AuditChainHead, ProvisioningAuditEvent, ProvisioningDelivery, ProvisioningJob, ProvisioningPlan,
+    CloudTarget, AuditChainHead, ProvisioningAuditEvent, ProvisioningDelivery, ProvisioningJob, ProvisioningPlan, ProvisioningPlanCostReview,
     ProvisioningStack, GovernancePolicy, DriftAssessment, GovernanceFinding, RemediationProposal,
     ComplianceMonitor, ComplianceAssessment, ComplianceFinding,
     apply_migrations, as_utc, build_engine, utc_now,
@@ -37,13 +38,14 @@ from app.delivery import build_source_export
 from app.executor import TEMPLATES, validate_template_inputs
 from app.governance import DEFAULT_POLICY, normalize_policy
 from app.compliance import RULE_CATALOG
-from app.schemas import (CustomerDeliveryStatus, GitHubPullRequestCreate, PlanApprove, StackCreate, TargetCreate,
+from app.schemas import (CustomerDeliveryStatus, GitHubPullRequestCreate, PlanApprove, PlanCostReview, StackCreate, TargetCreate,
                          GovernancePolicyUpdate, DriftScanCreate, RemediationProposalCreate, RemediationProposalDecision,
                          ComplianceMonitorCreate, ComplianceMonitorUpdate, ComplianceAssessmentCreate)
 from app.security import hash_lease, remote_entitlement_checker, remote_membership_checker, request_fingerprint, safe_error
 
 MembershipChecker = Callable[[str, str], dict[str, Any] | None]
 EntitlementChecker = Callable[[str], dict[str, Any]]
+FinOpsCostChecker = Callable[[str, str, str, str, str, str], dict[str, Any]]
 
 
 def _target_payload(row: CloudTarget, external_id: str | None = None) -> dict[str, Any]:
@@ -76,6 +78,19 @@ def _stack_payload(row: ProvisioningStack) -> dict[str, Any]:
         "verified_at": row.verified_at.isoformat() if row.verified_at else None,
         "created_at": row.created_at.isoformat(),
         "updated_at": row.updated_at.isoformat(),
+    }
+
+
+def _cost_review_payload(row: ProvisioningPlanCostReview | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {
+        "id": row.id, "plan_id": row.plan_id, "reviewer_sub": row.reviewer_sub,
+        "plan_sha256": row.plan_sha256, "binding_hash": row.binding_hash,
+        "provider": row.provider, "currency": row.currency,
+        "monthly_cost_delta": str(row.monthly_cost_delta), "rationale": row.rationale,
+        "impact_status": row.impact_status, "budget_snapshot": row.budget_snapshot_json or {},
+        "review_sha256": row.review_sha256, "created_at": as_utc(row.created_at).isoformat(),
     }
 
 
@@ -158,6 +173,7 @@ def create_app(
     membership_checker: MembershipChecker | None = None,
     entitlement_checker: EntitlementChecker | None = None,
     cipher: ArtifactCipher | None = None,
+    finops_cost_checker: FinOpsCostChecker | None = None,
 ) -> FastAPI:
     configured = settings or Settings.from_env()
     engine = build_engine(database_url or configured.database_url)
@@ -169,6 +185,30 @@ def create_app(
         if artifact_cipher is None:
             artifact_cipher = ArtifactCipher(configured)
         return artifact_cipher
+
+    def finops_cost_impact(org_id: str, provider: str, account_id: str, region: str, currency: str, amount: str) -> dict[str, Any]:
+        if finops_cost_checker is not None:
+            return finops_cost_checker(org_id, provider, account_id, region, currency, amount)
+        try:
+            response = httpx.post(
+                f"{configured.finops_api_url}/v1/internal/finops/change-impact",
+                headers={"X-Internal-Service-Key": configured.internal_service_key},
+                json={"org_id": org_id, "provider": provider, "account_id": account_id,
+                      "region": region, "currency": currency, "monthly_cost_delta": amount},
+                timeout=4.0,
+            )
+        except httpx.RequestError as exc:
+            if configured.finops_preflight_required:
+                raise HTTPException(status_code=503, detail="FinOps cost preflight is unavailable; infrastructure approval is blocked") from exc
+            return {"status": "no_budget_configured", "budgets": [], "message": "FinOps preflight unavailable; no-budget policy permits review."}
+        if response.status_code != 200:
+            if not configured.finops_preflight_required:
+                return {"status": "no_budget_configured", "budgets": [], "message": "FinOps preflight returned no usable budget context."}
+            raise HTTPException(status_code=503, detail="FinOps could not evaluate the current organization budget; approval is blocked")
+        result = response.json()
+        if not isinstance(result, dict) or result.get("status") not in {"within_budget", "over_budget", "no_budget_configured"}:
+            raise HTTPException(status_code=502, detail="FinOps preflight returned an invalid response")
+        return result
 
     def membership(org_id: str, subject: str):
         if membership_checker:
@@ -645,7 +685,12 @@ def create_app(
         plans = db.scalars(select(ProvisioningPlan).where(
             ProvisioningPlan.organization_id == org_id, ProvisioningPlan.stack_id == stack_id,
         ).order_by(ProvisioningPlan.created_at.desc()).limit(10)).all()
-        return {"stack": _stack_payload(row), "plans": [_plan_payload(plan) for plan in plans]}
+        reviews = db.scalars(select(ProvisioningPlanCostReview).where(
+            ProvisioningPlanCostReview.organization_id == org_id,
+            ProvisioningPlanCostReview.plan_id.in_([plan.id for plan in plans] or ["__none__"]),
+        )).all()
+        review_by_plan = {review.plan_id: review for review in reviews}
+        return {"stack": _stack_payload(row), "plans": [{**_plan_payload(plan), "cost_review": _cost_review_payload(review_by_plan.get(plan.id))} for plan in plans]}
 
     @app.post("/v1/organizations/{org_id}/provisioning/stacks/{stack_id}/plan", status_code=202)
     def request_plan(
@@ -689,6 +734,113 @@ def create_app(
             raise HTTPException(status_code=404, detail="Provisioning job not found")
         return _job_payload(row)
 
+    @app.post("/v1/organizations/{org_id}/provisioning/plans/{plan_id}/cost-review")
+    def review_plan_cost(
+        org_id: str, plan_id: str, payload: PlanCostReview,
+        user: dict = Depends(get_current_user), db: Session = Depends(get_db),
+    ):
+        require_access(org_id, user, mutate=True, approve=True)
+        if not payload.confirm_customer_estimate:
+            raise HTTPException(status_code=400, detail="Confirm that this is a customer-declared planning estimate, not a cloud-provider quote")
+        _expire_old_plans(db, org_id)
+        plan = db.scalar(select(ProvisioningPlan).where(
+            ProvisioningPlan.id == plan_id, ProvisioningPlan.organization_id == org_id,
+        ))
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Provisioning plan not found")
+        now = utc_now()
+        if plan.status != "planned" or as_utc(plan.expires_at) <= now:
+            raise HTTPException(status_code=409, detail="Only an unexpired pending plan can receive a cost review")
+        if not hmac.compare_digest(plan.plan_sha256, payload.plan_sha256):
+            raise HTTPException(status_code=409, detail="Plan SHA-256 does not match the exact saved Terraform plan")
+        stack = db.scalar(select(ProvisioningStack).where(
+            ProvisioningStack.id == plan.stack_id, ProvisioningStack.organization_id == org_id,
+        ))
+        target = db.scalar(select(CloudTarget).where(
+            CloudTarget.id == plan.target_id, CloudTarget.organization_id == org_id,
+        ))
+        if stack is None or target is None or target.status != "verified":
+            raise HTTPException(status_code=409, detail="Stack or verified cloud target is no longer available")
+        expected_binding = hashlib.sha256((
+            f"{org_id}|{target.id}|{target.account_id}|{target.config_revision}|{stack.config_hash}|{plan.plan_sha256}"
+        ).encode()).hexdigest()
+        if not hmac.compare_digest(plan.binding_hash, expected_binding):
+            raise HTTPException(status_code=409, detail="Plan is stale because its target or stack configuration changed")
+        estimate = format(payload.monthly_cost_delta.quantize(Decimal("0.0001")), "f")
+        fingerprint = request_fingerprint({
+            "org_id": org_id, "plan_id": plan.id, "plan_sha256": plan.plan_sha256,
+            "binding_hash": plan.binding_hash, "monthly_cost_delta": estimate,
+            "currency": payload.currency, "rationale": payload.rationale,
+        })
+        existing = db.scalar(select(ProvisioningPlanCostReview).where(
+            ProvisioningPlanCostReview.organization_id == org_id,
+            ProvisioningPlanCostReview.plan_id == plan.id,
+        ))
+        if existing is not None:
+            if not hmac.compare_digest(existing.request_fingerprint, fingerprint):
+                raise HTTPException(status_code=409, detail="This plan already has an immutable cost review. Generate a new Terraform plan to submit a different estimate.")
+            blocking = existing.impact_status == "over_budget" and configured.block_over_budget_changes
+            return {"review": _cost_review_payload(existing), "can_approve": not blocking, "reused": True}
+        impact = finops_cost_impact(org_id, target.provider, target.account_id, target.region, payload.currency, estimate)
+        status = impact.get("status")
+        if status not in {"within_budget", "over_budget", "no_budget_configured"}:
+            raise HTTPException(status_code=502, detail="FinOps preflight returned an unsupported budget status")
+        snapshot = {
+            "status": status, "as_of": impact.get("as_of"),
+            "budgets": impact.get("budgets", []), "message": str(impact.get("message", ""))[:1000],
+            "estimate_source": "customer_declared",
+            "disclaimer": "Planning estimate supplied by the customer; not a cloud-provider quote or guaranteed bill.",
+        }
+        canonical = json.dumps({
+            "organization_id": org_id, "plan_id": plan.id, "plan_sha256": plan.plan_sha256,
+            "binding_hash": plan.binding_hash, "reviewer_sub": user["sub"],
+            "provider": target.provider, "currency": payload.currency,
+            "monthly_cost_delta": estimate, "rationale": payload.rationale,
+            "budget_snapshot": snapshot,
+        }, sort_keys=True, separators=(",", ":"))
+        review = ProvisioningPlanCostReview(
+            id=f"pcr_{uuid.uuid4().hex}", organization_id=org_id, plan_id=plan.id,
+            reviewer_sub=user["sub"], plan_sha256=plan.plan_sha256, binding_hash=plan.binding_hash,
+            provider=target.provider, currency=payload.currency, monthly_cost_delta=payload.monthly_cost_delta,
+            rationale=payload.rationale, impact_status=status, budget_snapshot_json=snapshot,
+            request_fingerprint=fingerprint, review_sha256=hashlib.sha256(canonical.encode()).hexdigest(),
+            created_at=now,
+        )
+        db.add(review)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            concurrent = db.scalar(select(ProvisioningPlanCostReview).where(
+                ProvisioningPlanCostReview.organization_id == org_id,
+                ProvisioningPlanCostReview.plan_id == plan.id,
+            ))
+            if concurrent is not None and hmac.compare_digest(concurrent.request_fingerprint, fingerprint):
+                blocking = concurrent.impact_status == "over_budget" and configured.block_over_budget_changes
+                return {"review": _cost_review_payload(concurrent), "can_approve": not blocking, "reused": True}
+            raise HTTPException(status_code=409, detail="A conflicting cost review already exists for this exact plan")
+        blocking = status == "over_budget" and configured.block_over_budget_changes
+        _audit(db, org_id, user["sub"], "provisioning.plan_cost_reviewed",
+               "Customer-declared monthly cost estimate compared with matching FinOps budgets",
+               plan.id, {"review_id": review.id, "plan_sha256": plan.plan_sha256,
+                         "review_sha256": review.review_sha256, "provider": target.provider,
+                         "currency": payload.currency, "monthly_cost_delta": estimate,
+                         "impact_status": status, "blocking": blocking})
+        db.commit()
+        db.refresh(review)
+        return {"review": _cost_review_payload(review), "can_approve": not blocking, "reused": False}
+
+    @app.get("/v1/organizations/{org_id}/provisioning/plans/{plan_id}/cost-review")
+    def get_plan_cost_review(
+        org_id: str, plan_id: str, user: dict = Depends(get_current_user), db: Session = Depends(get_db),
+    ):
+        require_access(org_id, user)
+        review = db.scalar(select(ProvisioningPlanCostReview).where(
+            ProvisioningPlanCostReview.organization_id == org_id,
+            ProvisioningPlanCostReview.plan_id == plan_id,
+        ))
+        return {"review": _cost_review_payload(review)}
+
     @app.post("/v1/organizations/{org_id}/provisioning/plans/{plan_id}/approve")
     def approve_plan(
         org_id: str, plan_id: str, payload: PlanApprove,
@@ -706,6 +858,28 @@ def create_app(
             raise HTTPException(status_code=409, detail="Plan SHA-256 does not match the exact saved Terraform plan")
         if not payload.confirm_resource_actions:
             raise HTTPException(status_code=400, detail="confirm_resource_actions must be true after reviewing the change summary")
+        cost_review = db.scalar(select(ProvisioningPlanCostReview).where(
+            ProvisioningPlanCostReview.organization_id == org_id,
+            ProvisioningPlanCostReview.plan_id == plan.id,
+        ))
+        if cost_review is None:
+            raise HTTPException(status_code=409, detail="Complete the FinOps cost-impact review before approving this plan")
+        if (not hmac.compare_digest(cost_review.plan_sha256, plan.plan_sha256)
+                or not hmac.compare_digest(cost_review.binding_hash, plan.binding_hash)):
+            raise HTTPException(status_code=409, detail="FinOps cost review is bound to a different plan or configuration")
+        if cost_review.impact_status == "over_budget" and configured.block_over_budget_changes:
+            raise HTTPException(status_code=409, detail="The reviewed change exceeds a matching active FinOps budget. Generate a new plan after addressing the budget impact.")
+        review_target = db.scalar(select(CloudTarget).where(
+            CloudTarget.id == plan.target_id, CloudTarget.organization_id == org_id,
+        ))
+        if review_target is None or review_target.status != "verified":
+            raise HTTPException(status_code=409, detail="The reviewed cloud target is no longer verified")
+        latest_impact = finops_cost_impact(
+            org_id, review_target.provider, review_target.account_id, review_target.region,
+            cost_review.currency, format(cost_review.monthly_cost_delta, "f"),
+        )
+        if latest_impact.get("status") == "over_budget" and configured.block_over_budget_changes:
+            raise HTTPException(status_code=409, detail="Current FinOps data now predicts a budget breach; approval is blocked. Create a fresh plan after resolving the cost impact.")
         if plan.summary_json.get("blocked_addresses") or not plan.summary_json.get("applyable"):
             raise HTTPException(status_code=409, detail="Only create-only plans with at least one resource creation may be approved")
         stack = db.get(ProvisioningStack, plan.stack_id)
@@ -720,7 +894,7 @@ def create_app(
         plan.status = "approved"
         plan.approved_by_sub = user["sub"]
         plan.approved_at = now
-        _audit(db, org_id, user["sub"], "provisioning.plan_approved", "Owner/admin approved the exact saved plan SHA-256", plan.id, {"plan_sha256": plan.plan_sha256, "role": role})
+        _audit(db, org_id, user["sub"], "provisioning.plan_approved", "Owner/admin approved the exact saved plan SHA-256 after FinOps review", plan.id, {"plan_sha256": plan.plan_sha256, "role": role, "cost_review_id": cost_review.id, "cost_review_sha256": cost_review.review_sha256})
         db.commit()
         return {"plan": _plan_payload(plan), "approval_binding": "exact_plan_sha256_and_target_config"}
 
@@ -736,7 +910,15 @@ def create_app(
         plan = db.scalar(select(ProvisioningPlan).where(ProvisioningPlan.id == plan_id, ProvisioningPlan.organization_id == org_id))
         if plan is None:
             raise HTTPException(status_code=404, detail="Provisioning plan not found")
-        fingerprint = request_fingerprint({"kind": "apply", "plan_id": plan.id, "plan_sha256": plan.plan_sha256, "binding_hash": plan.binding_hash})
+        cost_review = db.scalar(select(ProvisioningPlanCostReview).where(
+            ProvisioningPlanCostReview.organization_id == org_id,
+            ProvisioningPlanCostReview.plan_id == plan.id,
+        ))
+        if cost_review is None or not hmac.compare_digest(cost_review.plan_sha256, plan.plan_sha256) or not hmac.compare_digest(cost_review.binding_hash, plan.binding_hash):
+            raise HTTPException(status_code=409, detail="A matching FinOps cost review is required before applying this plan")
+        if cost_review.impact_status == "over_budget" and configured.block_over_budget_changes:
+            raise HTTPException(status_code=409, detail="Apply is blocked because the reviewed monthly cost estimate exceeds an active FinOps budget")
+        fingerprint = request_fingerprint({"kind": "apply", "plan_id": plan.id, "plan_sha256": plan.plan_sha256, "binding_hash": plan.binding_hash, "cost_review_sha256": cost_review.review_sha256})
         replay = db.scalar(select(ProvisioningJob).where(
             ProvisioningJob.organization_id == org_id,
             ProvisioningJob.idempotency_key == key,

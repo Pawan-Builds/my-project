@@ -65,12 +65,23 @@ def build_database_url(*, username: str, password: str, port: int, database: str
 
 
 def migration_paths() -> list[Path]:
-    paths = sorted(MIGRATION_DIR.glob("*.sql"))
-    expected = [f"{number:04d}_" for number in range(1, 10)]
+    raw_limit = os.getenv("BYOC_PROVISIONING_MIGRATION_MAX", "9").strip()
+    try:
+        migration_max = int(raw_limit)
+    except ValueError as exc:
+        raise GateError("BYOC_PROVISIONING_MIGRATION_MAX must be a positive integer") from exc
+    if not 1 <= migration_max <= 9999:
+        raise GateError("BYOC_PROVISIONING_MIGRATION_MAX must be between 1 and 9999")
+    all_paths = sorted(MIGRATION_DIR.glob("*.sql"))
+    paths = [path for path in all_paths if re.match(r"^\d{4}_", path.name)
+             and int(path.name[:4]) <= migration_max]
     names = [path.name for path in paths]
+    expected = [f"{number:04d}_" for number in range(1, migration_max + 1)]
     missing = [prefix for prefix in expected if not any(name.startswith(prefix) for name in names)]
     if missing:
         raise GateError("Provisioning PostgreSQL gate cannot run; missing migrations: " + ", ".join(missing))
+    if len(paths) != migration_max:
+        raise GateError("Provisioning PostgreSQL migration chain contains unexpected duplicate or out-of-order migration numbers")
     return paths
 
 

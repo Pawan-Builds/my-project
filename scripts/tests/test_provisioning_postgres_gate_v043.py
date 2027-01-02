@@ -65,3 +65,16 @@ def test_cleanup_refuses_non_generated_database_names():
 def test_release_gate_rejects_sqlite_even_if_explicitly_configured():
     with pytest.raises(GateError, match="must use a PostgreSQL driver"):
         _run_postgres_pytest("sqlite:///not-a-postgres-release-database.db")
+
+
+def test_migration_max_selects_only_requested_contiguous_chain(monkeypatch):
+    monkeypatch.setenv("BYOC_PROVISIONING_MIGRATION_MAX", "10")
+    names = [path.name for path in migration_paths()]
+    assert len(names) == 10
+    assert names[0].startswith("0001_")
+    assert names[-1] == "0010_cost_impact_review.sql"
+    monkeypatch.setenv("BYOC_PROVISIONING_MIGRATION_MAX", "9")
+    assert len(migration_paths()) == 9
+    monkeypatch.setenv("BYOC_PROVISIONING_MIGRATION_MAX", "not-a-number")
+    with pytest.raises(GateError, match="positive integer"):
+        migration_paths()

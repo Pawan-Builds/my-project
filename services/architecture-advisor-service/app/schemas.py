@@ -232,3 +232,13 @@ class FinOpsDailySpendImport(BaseModel):
             if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", self.account_id):
                 raise ValueError("GCP account_id must be a valid project ID")
         return self
+
+
+class FinOpsChangeImpactRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    org_id: str = Field(min_length=3, max_length=128)
+    provider: Literal["aws", "azure", "gcp"]
+    account_id: str = Field(min_length=2, max_length=128)
+    region: str = Field(min_length=2, max_length=64)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    monthly_cost_delta: Decimal = Field(gt=0, max_digits=18, decimal_places=4)

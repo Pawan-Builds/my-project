@@ -89,3 +89,11 @@ The latest release hardens the AWS cross-account target verification and S3 stat
 ## v0.28.0 durable provisioning execution
 
 v0.28.0 adds PostgreSQL per-stack operation serialization and worker lease fencing. It is suitable for controlled staging only after migration 0009 has been applied and the hosted PostgreSQL 16 integration gate has passed. It does not provide hostile-code VM isolation, exactly-once provider side effects, or disaster-recovery certification. Review `PRODUCTION_READINESS-v0.28.0.md` and `docs/provisioning/durable-execution-v0.28.0.md` before enabling provisioning for a pilot.
+
+## v0.44.0 — FinOps-aware approval
+
+See `PRODUCTION_READINESS-v0.44.0.md`. The new saved-plan review is bound to the exact Terraform plan and configuration and is checked at API approval and worker apply. This feature is not a provider quote and must be staged with real imported spend, budget and customer-account data before production use.
+
+## v0.45.0 — Customer launch readiness
+
+See `PRODUCTION_READINESS-v0.45.0.md` and `docs/releases/product-capability-matrix-v0.45.0.md`. The workspace checklist reads live tenant-scoped APIs and exports point-in-time evidence; it is not a compliance certificate. The overall platform remains subject to the customer/provider, security, backup/restore, commercial/legal and operational gates in the current capability matrix.

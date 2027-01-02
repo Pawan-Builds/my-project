@@ -629,3 +629,39 @@ test-release-v043: test-release-v042 test-commercial-pricing-v043
 	ruff check services packages scripts
 	python -m compileall -q services packages scripts
 	cd web/dashboard && npm run lint && npm run build
+
+# v0.44.0: immutable FinOps cost-impact review bound to the saved Terraform plan hash.
+.PHONY: migrate-provisioning-v044 test-finops-change-impact-v044 validate-provisioning-migration-v044 test-release-v044
+
+# Apply only after an explicit target database URL is supplied. The migration is additive.
+migrate-provisioning-v044:
+	bash -n scripts/migrate_provisioning_cost_review_v044.sh
+	./scripts/migrate_provisioning_cost_review_v044.sh
+
+test-finops-change-impact-v044:
+	cd services/architecture-advisor-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_finops.py -k internal_change_impact
+	cd services/provisioning-service && PYTHONPATH=$$PWD:../../packages/platform-common python -m pytest -q tests/test_provisioning_service.py
+	python -m compileall -q services/architecture-advisor-service/app services/provisioning-service/app
+
+validate-provisioning-migration-v044:
+	bash -n scripts/migrate_provisioning_cost_review_v044.sh
+	python scripts/validate_provisioning_migration_v044.py
+	python -m pytest -q scripts/tests/test_provisioning_cost_review_migration_v044.py scripts/tests/test_provisioning_postgres_gate_v043.py
+
+test-release-v044: test-release-v043 test-finops-change-impact-v044 validate-provisioning-migration-v044
+	BYOC_PROVISIONING_MIGRATION_MAX=10 python scripts/run_provisioning_postgres_gate_v043.py
+	ruff check services/architecture-advisor-service/app/finops.py services/architecture-advisor-service/app/schemas.py services/architecture-advisor-service/tests/test_finops.py services/provisioning-service/app/db.py services/provisioning-service/app/main.py services/provisioning-service/app/worker.py services/provisioning-service/app/schemas.py services/provisioning-service/app/config.py services/provisioning-service/tests/test_provisioning_service.py scripts/run_provisioning_postgres_gate_v043.py scripts/validate_provisioning_migration_v044.py
+	python -m compileall -q services packages scripts
+	cd web/dashboard && npm run lint && npm run build
+
+# v0.45.0: customer-facing, API-derived launch readiness and onboarding evidence.
+.PHONY: test-customer-launch-readiness-v045 test-release-v045
+
+test-customer-launch-readiness-v045:
+	cd web/dashboard && npm run check:routes && npm run check:product && npm run check:interactivity && npm run check:onboarding
+	python -m pytest -q scripts/tests/test_customer_launch_readiness_v045.py
+
+test-release-v045: test-release-v044 test-customer-launch-readiness-v045
+	ruff check services packages scripts
+	python -m compileall -q services packages scripts
+	cd web/dashboard && npm run lint && npm run build

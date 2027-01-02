@@ -20,9 +20,16 @@ type Stack = {
   id: string; name: string; target_id: string; template_key: string; template_version: string;
   inputs: Record<string, string>; state_key: string; status: string; created_at: string;
 };
+type PlanCostReview = {
+  id: string; currency: string; monthly_cost_delta: string; rationale: string;
+  impact_status: "within_budget" | "over_budget" | "no_budget_configured";
+  budget_snapshot: { message?: string; budgets?: Array<{ budget_id?: string; name?: string; monthly_limit?: number; projected_month_end_with_change?: number; currency?: string; status?: string }> };
+  review_sha256: string; created_at: string;
+};
 type Plan = {
   id: string; stack_id: string; plan_sha256: string; status: string; expires_at: string;
-  approved_by_sub: string | null; summary: { create_count?: number; no_op_count?: number; resource_changes?: Array<{ address: string; actions: string[] }>; blocked_addresses?: string[]; applyable?: boolean };
+  approved_by_sub: string | null; cost_review?: PlanCostReview | null;
+  summary: { create_count?: number; no_op_count?: number; resource_changes?: Array<{ address: string; actions: string[] }>; blocked_addresses?: string[]; applyable?: boolean };
 };
 type Job = { id: string; kind: string; status: string; error_code: string | null; error_summary: string | null };
 type Delivery = {
@@ -96,6 +103,9 @@ export default function ProvisioningPage() {
   const [targetId, setTargetId] = useState("");
   const [templateKey, setTemplateKey] = useState<"private_s3_bucket" | "private_ecr_repository" | "secure_azure_storage_account" | "azure_container_registry" | "secure_gcp_storage_bucket" | "gcp_artifact_registry">("private_s3_bucket");
   const [resourceName, setResourceName] = useState("");
+  const [costEstimate, setCostEstimate] = useState("50.00");
+  const [costCurrency, setCostCurrency] = useState("INR");
+  const [costRationale, setCostRationale] = useState("Customer estimate for the expected monthly infrastructure cost increase");
 
   const role = activeOrganization?.role ?? "viewer";
   const canCreate = ["owner", "admin", "developer"].includes(role);
@@ -272,12 +282,34 @@ export default function ProvisioningPage() {
     if (!activeOrgId || !canApprove) return;
     setBusy(`approve:${plan.id}`); setError(""); setNotice("");
     try {
+      let costReview = plan.cost_review;
+      if (!costReview) {
+        const estimate = Number(costEstimate);
+        if (!Number.isFinite(estimate) || estimate <= 0 || !costRationale.trim() || costRationale.trim().length < 12) {
+          throw new Error("Enter a positive monthly cost estimate and at least 12 characters of rationale.");
+        }
+        const reviewed = await api(`/v1/organizations/${activeOrgId}/provisioning/plans/${plan.id}/cost-review`, {
+          method: "POST", body: JSON.stringify({
+            plan_sha256: plan.plan_sha256, monthly_cost_delta: costEstimate,
+            currency: costCurrency, rationale: costRationale.trim(), confirm_customer_estimate: true,
+          }),
+        });
+        costReview = reviewed.review as PlanCostReview;
+        if (!reviewed.can_approve) {
+          setNotice("Cost review saved. Approval is blocked because the declared change would exceed an active FinOps budget. Adjust the design or budget and generate a fresh Terraform plan.");
+          await loadStack(selectedStackId);
+          return;
+        }
+      }
+      if (costReview?.impact_status === "over_budget") {
+        throw new Error("This immutable cost review is over budget. Generate a fresh Terraform plan after resolving the budget impact.");
+      }
       await api(`/v1/organizations/${activeOrgId}/provisioning/plans/${plan.id}/approve`, {
         method: "POST", body: JSON.stringify({ plan_sha256: plan.plan_sha256, confirm_resource_actions: true }),
       });
-      setNotice("Exact plan hash approved by your owner/admin account. Apply remains a separate action.");
+      setNotice("FinOps cost review completed and exact plan hash approved by your owner/admin account. Apply remains a separate action.");
       await loadStack(selectedStackId);
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not approve plan"); }
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not review or approve plan"); }
     finally { setBusy(""); }
   }
 
@@ -420,7 +452,21 @@ export default function ProvisioningPage() {
           <div className="console-section-heading"><div><strong>Plan {plan.id}</strong><p className="console-help">SHA-256: <code>{plan.plan_sha256}</code></p></div><span className={`console-status ${stateClass(plan.status)}`}>{plan.status.replaceAll("_", " ")}</span></div>
           <p>Creates: {plan.summary.create_count ?? 0} · No-op: {plan.summary.no_op_count ?? 0} · Expires: {new Date(plan.expires_at).toLocaleString()}</p>
           <div className="console-table-wrap"><table className="console-table"><thead><tr><th>Terraform address</th><th>Actions</th></tr></thead><tbody>{(plan.summary.resource_changes ?? []).map((change) => <tr key={change.address}><td><code>{change.address}</code></td><td>{change.actions.join(", ")}</td></tr>)}</tbody></table></div>
-          {plan.status === "planned" && canApprove && <button className="console-button primary" disabled={busy === `approve:${plan.id}`} onClick={() => void approvePlan(plan)}>Approve exact plan hash</button>}
+          {plan.cost_review && <div className="console-notice-card">
+            <strong>FinOps cost-impact review · {plan.cost_review.impact_status.replaceAll("_", " ")}</strong>
+            <p>Customer-declared monthly delta: {plan.cost_review.currency} {plan.cost_review.monthly_cost_delta}. Review SHA-256: <code>{plan.cost_review.review_sha256.slice(0, 16)}…</code></p>
+            <p className="console-help">{plan.cost_review.budget_snapshot.message ?? "Estimate checked against the matching active budgets."} This planning estimate is not a provider quote or guaranteed bill.</p>
+            {plan.cost_review.budget_snapshot.budgets?.map((budget) => <p key={budget.budget_id ?? budget.name}>{budget.name ?? budget.budget_id}: projected {budget.currency} {budget.projected_month_end_with_change ?? "—"} / limit {budget.monthly_limit ?? "—"}</p>)}
+          </div>}
+          {plan.status === "planned" && canApprove && !plan.cost_review && <div className="console-form infra-form-grid">
+            <label>Estimated monthly cost increase<input type="number" min="0.01" step="0.01" required value={costEstimate} onChange={(event) => setCostEstimate(event.target.value)} /></label>
+            <label>Estimate currency<select value={costCurrency} onChange={(event) => setCostCurrency(event.target.value)}><option value="INR">INR · Indian Rupee</option><option value="USD">USD · US Dollar</option><option value="EUR">EUR · Euro</option><option value="GBP">GBP · Pound Sterling</option></select></label>
+            <label className="infra-field-wide">Estimate rationale<input required minLength={12} maxLength={500} value={costRationale} onChange={(event) => setCostRationale(event.target.value)} /></label>
+            <p className="console-help infra-field-wide">This is a planning estimate supplied by your team. BYOC compares it to imported spend and matching active budgets; it is not a cloud-provider price quote.</p>
+            <div className="infra-field-wide"><button className="console-button primary" disabled={busy === `approve:${plan.id}`} onClick={() => void approvePlan(plan)}>{busy === `approve:${plan.id}` ? "Reviewing cost impact…" : "Review cost impact and approve"}</button></div>
+          </div>}
+          {plan.status === "planned" && canApprove && plan.cost_review && plan.cost_review.impact_status !== "over_budget" && <button className="console-button primary" disabled={busy === `approve:${plan.id}`} onClick={() => void approvePlan(plan)}>Approve reviewed plan</button>}
+          {plan.cost_review?.impact_status === "over_budget" && <p className="console-global-alert error">Approval blocked by FinOps budget guardrail. Generate a new plan after revising the infrastructure or the approved budget.</p>}
           {plan.status === "approved" && canApprove && <button className="console-button primary" disabled={busy === `apply:${plan.id}`} onClick={() => void applyPlan(plan)}>Apply approved plan</button>}
           {plan.status === "reconciliation_required" && <p className="console-global-alert error">Do not retry automatically. Inspect the provider resources and the customer's Terraform state before recovery.</p>}
         </div>)}

@@ -58,10 +58,12 @@ def settings_for(db_url):
         worker_timeout_seconds=120,
         plan_ttl_seconds=1800,
         max_attempts=2,
+        finops_preflight_required=False,
+        block_over_budget_changes=True,
     )
 
 
-def client_for(tmp_path, role="owner", enabled=True):
+def client_for(tmp_path, role="owner", enabled=True, impact_checker=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     db_url = f"sqlite:///{tmp_path / 'provisioning.db'}"
     settings = settings_for(db_url)
@@ -71,6 +73,9 @@ def client_for(tmp_path, role="owner", enabled=True):
         membership_checker=lambda org, sub: {"organization_id": org, "subject": sub, "role": role} if org == "org-1" else None,
         entitlement_checker=lambda org: {"is_active": True, "features": {"infrastructure_provisioning": enabled, "github_integration": True}},
         cipher=cipher,
+        finops_cost_checker=impact_checker or (lambda org, provider, account, region, currency, amount: {
+            "status": "no_budget_configured", "budgets": [], "message": "Unit-test workspace has no configured FinOps budgets"
+        }),
     )
     app.dependency_overrides[get_current_user] = lambda: {"sub": "unit-user"}
     return TestClient(app), settings, cipher
@@ -175,10 +180,25 @@ def test_full_target_plan_owner_approval_and_apply_flow(tmp_path):
         plan = stack_detail["plans"][0]
         assert plan["status"] == "planned"
         assert plan["summary"]["create_count"] == 1
-        approved = client.post(
-            f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/approve",
-            json={"plan_sha256": plan["plan_sha256"], "confirm_resource_actions": True},
-        )
+        approve_path = f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/approve"
+        approve_payload = {"plan_sha256": plan["plan_sha256"], "confirm_resource_actions": True}
+        missing_review = client.post(approve_path, json=approve_payload)
+        assert missing_review.status_code == 409
+        review_path = f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/cost-review"
+        review_payload = {
+            "plan_sha256": plan["plan_sha256"], "monthly_cost_delta": "25.00",
+            "currency": "INR", "rationale": "Customer estimate for initial cloud storage infrastructure",
+            "confirm_customer_estimate": True,
+        }
+        reviewed = client.post(review_path, json=review_payload)
+        assert reviewed.status_code == 200, reviewed.text
+        assert reviewed.json()["review"]["impact_status"] == "no_budget_configured"
+        assert reviewed.json()["can_approve"] is True
+        review_replay = client.post(review_path, json=review_payload)
+        assert review_replay.status_code == 200 and review_replay.json()["reused"] is True
+        conflicting_review = client.post(review_path, json={**review_payload, "monthly_cost_delta": "35.00"})
+        assert conflicting_review.status_code == 409
+        approved = client.post(approve_path, json=approve_payload)
         assert approved.status_code == 200, approved.text
         apply_path = f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/apply"
         apply = client.post(apply_path, headers={"Idempotency-Key": "apply-plan-0001"}, json={})
@@ -204,6 +224,12 @@ def test_only_owner_or_admin_can_approve(tmp_path):
             json={"plan_sha256": "a" * 64, "confirm_resource_actions": True},
         )
         assert response.status_code == 403
+        review = client.post(
+            "/v1/organizations/org-1/provisioning/plans/fake-plan/cost-review",
+            json={"plan_sha256": "a" * 64, "monthly_cost_delta": "20.00", "currency": "INR",
+                  "rationale": "Customer estimate for planned cloud infrastructure", "confirm_customer_estimate": True},
+        )
+        assert review.status_code == 403
 
 
 def test_health_and_provider_scope_are_explicit(tmp_path):
@@ -529,3 +555,32 @@ def test_free_workspace_cannot_read_provisioning_targets(tmp_path):
     with client:
         response = client.get("/v1/organizations/org-1/provisioning/targets")
         assert response.status_code == 403, response.text
+
+
+def test_over_budget_cost_review_blocks_approval(tmp_path):
+    client, settings, cipher = client_for(
+        tmp_path, impact_checker=lambda *args: {"status": "over_budget", "budgets": [{"budget_id": "budget-1"}], "message": "Budget exceeded"},
+    )
+    executor = FakeTerraformExecutor()
+    with client:
+        target = create_target(client).json()
+        path = f"/v1/organizations/org-1/provisioning/targets/{target['id']}/verify"
+        assert client.post(path, headers={"Idempotency-Key": "v044-verify"}, json={}).status_code == 202
+        assert run_once(settings, role_provider=FakeRoleProvider(), executor=executor, cipher=cipher)
+        stack = client.post("/v1/organizations/org-1/provisioning/stacks", headers={"Idempotency-Key": "v044-stack"},
+                            json={"target_id": target["id"], "name": "Over budget stack", "template_key": "private_s3_bucket", "inputs": {"bucket_name": "byoc-overbudget-123"}}).json()
+        plan_job = client.post(f"/v1/organizations/org-1/provisioning/stacks/{stack['id']}/plan",
+                               headers={"Idempotency-Key": "v044-plan"}, json={})
+        assert plan_job.status_code == 202
+        assert run_once(settings, role_provider=FakeRoleProvider(), executor=executor, cipher=cipher)
+        plan = client.get(f"/v1/organizations/org-1/provisioning/stacks/{stack['id']}").json()["plans"][0]
+        review = client.post(f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/cost-review", json={
+            "plan_sha256": plan["plan_sha256"], "monthly_cost_delta": "250.00", "currency": "INR",
+            "rationale": "Expected cost for production storage and application resources", "confirm_customer_estimate": True,
+        })
+        assert review.status_code == 200
+        assert review.json()["can_approve"] is False
+        approval = client.post(f"/v1/organizations/org-1/provisioning/plans/{plan['id']}/approve", json={
+            "plan_sha256": plan["plan_sha256"], "confirm_resource_actions": True,
+        })
+        assert approval.status_code == 409

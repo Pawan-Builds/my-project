@@ -33,6 +33,7 @@ def role_for(org_id: str, subject: str) -> str | None:
 def client(monkeypatch, subject: str = "owner_test", entitlement_checker=allow_entitlement, membership_checker=allow_membership, role_checker=role_for, today_provider=None):
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("FINOPS_FORECAST_MIN_DAYS", "7")
+    monkeypatch.setenv("INTERNAL_SERVICE_KEY", "unit-test-internal-service-key")
     app = create_app(entitlement_checker, membership_checker, database_url="sqlite://", role_checker=role_checker)
     if today_provider is not None:
         app.state.finops_today_provider = today_provider
@@ -573,3 +574,29 @@ def test_cost_allocation_requires_membership_and_actual_spend_entitlement(monkey
 
     assert no_entitlement.status_code == 403
     assert no_membership.status_code == 404
+
+
+def test_internal_change_impact_requires_service_auth_and_checks_budget(monkeypatch):
+    today = stable_reporting_day()
+    payload = {
+        "org_id": "org_test", "provider": "aws", "account_id": "123456789012",
+        "region": "all", "currency": "USD", "monthly_cost_delta": "20.00",
+    }
+    with client(monkeypatch, today_provider=lambda: today) as api:
+        for offset in range(7, -1, -1):
+            imported = api.post("/v1/finops/spend/daily", json=spend_payload(today - timedelta(days=offset), "10.00"))
+            assert imported.status_code == 201, imported.text
+        budget = create_budget(api, "200.00")
+        assert budget.status_code == 201, budget.text
+        denied = api.post("/v1/internal/finops/change-impact", json=payload)
+        invalid = api.post("/v1/internal/finops/change-impact", headers={"X-Internal-Service-Key": "wrong-service-key"}, json=payload)
+        allowed = api.post("/v1/internal/finops/change-impact", headers={"X-Internal-Service-Key": "unit-test-internal-service-key"}, json=payload)
+        missing_currency_budget = api.post("/v1/internal/finops/change-impact", headers={"X-Internal-Service-Key": "unit-test-internal-service-key"}, json={**payload, "currency": "EUR"})
+
+    assert denied.status_code == 401
+    assert invalid.status_code == 401
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["status"] == "over_budget"
+    assert allowed.json()["budgets"][0]["projected_month_end_with_change"] > allowed.json()["budgets"][0]["monthly_limit"]
+    assert missing_currency_budget.status_code == 200
+    assert missing_currency_budget.json()["status"] == "no_budget_configured"

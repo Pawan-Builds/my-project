@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from decimal import Decimal
 from sqlalchemy import (
-    CheckConstraint, DateTime, ForeignKey, Index, Integer, BigInteger, JSON, String, text,
+    CheckConstraint, DateTime, ForeignKey, Index, Integer, BigInteger, JSON, Numeric, String, text,
     Text, UniqueConstraint, create_engine, inspect,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -97,6 +98,31 @@ class ProvisioningPlan(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     apply_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ProvisioningPlanCostReview(Base):
+    __tablename__ = "provisioning_plan_cost_reviews"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "plan_id", name="uq_provisioning_cost_review_org_plan"),
+        Index("ix_provisioning_cost_review_org_created", "organization_id", "created_at"),
+        CheckConstraint("monthly_cost_delta > 0", name="ck_provisioning_cost_review_positive_delta"),
+        CheckConstraint("impact_status IN ('within_budget', 'over_budget', 'no_budget_configured')", name="ck_provisioning_cost_review_status"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("provisioning_plans.id", ondelete="CASCADE"), nullable=False)
+    reviewer_sub: Mapped[str] = mapped_column(String(255), nullable=False)
+    plan_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    binding_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    monthly_cost_delta: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    rationale: Mapped[str] = mapped_column(String(500), nullable=False)
+    impact_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    budget_snapshot_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    review_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
