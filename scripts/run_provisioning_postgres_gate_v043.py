@@ -124,7 +124,7 @@ def _wait_for_postgres() -> None:
         try:
             _compose(
                 "exec", "-T", "postgres", "sh", "-lc",
-                f'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+                'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
                 timeout=10,
             )
             return

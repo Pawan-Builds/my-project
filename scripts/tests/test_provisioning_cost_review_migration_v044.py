@@ -24,7 +24,6 @@ def test_validator_passes():
 
 
 def test_persistent_migration_runner_requires_explicit_postgres_target_and_verifies_schema():
-    from pathlib import Path
 
     script = Path(__file__).resolve().parents[1] / "migrate_provisioning_cost_review_v044.sh"
     source = script.read_text(encoding="utf-8")
